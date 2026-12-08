@@ -15,6 +15,7 @@ import type {
   StepLogEntry
 } from '../../shared/types'
 import { getPartitionForSite } from '../../shared/session-utils'
+import { countConsecutiveSiteFaultDays } from '../../shared/site-utils'
 import type { AppRepository } from '../storage/repository'
 import type { SiteExecutionContext } from './site-executor'
 
@@ -433,6 +434,7 @@ export class CheckinOrchestrator {
           password,
           settings,
           signal,
+          evidenceDir: this.repo.getEvidenceDir(),
           deferToManualQueue: shouldDeferManual,
           otherAccountPartitions: task.otherAccountPartitions,
           onStatus: (status: SiteRunStatus, message: string) => {
@@ -528,7 +530,9 @@ export class CheckinOrchestrator {
             message: result.message,
             updatedAt: result.finishedAt,
             durationMs: result.durationMs,
-            balance: result.balance
+            balance: result.balance,
+            siteFault: result.siteFault,
+            verification: result.verification
           },
           ledgerKey
         )
@@ -560,6 +564,30 @@ export class CheckinOrchestrator {
         results
       }
       this.repo.addRun(runRecord)
+
+      // Auto-pause sites that suffer a provider-side OAuth client fault (e.g. unauthorized_client) on 3 consecutive days
+      const checkedFaultSites = new Set<string>()
+      for (const res of results) {
+        if (!res.siteFault || checkedFaultSites.has(res.siteId)) continue
+        checkedFaultSites.add(res.siteId)
+        const streakDays = countConsecutiveSiteFaultDays(this.repo.getRuns(), res.siteId)
+        if (streakDays >= 3) {
+          const rawSite = this.repo.getSiteByIdRaw(res.siteId)
+          if (rawSite?.enabled) {
+            this.repo.toggleSite(res.siteId, false)
+            const pauseMsg = `连续 ${streakDays} 天命中目标站 OAuth 故障 (${res.siteFault.code})，已自动暂停`
+            this.repo.setSiteDailyStatus({
+              siteId: res.siteId,
+              date: today,
+              status: 'failed',
+              message: pauseMsg,
+              updatedAt: new Date().toISOString(),
+              siteFault: res.siteFault
+            })
+          }
+        }
+      }
+
       this.notifier?.onRunComplete(runRecord)
 
       return runRecord

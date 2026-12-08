@@ -235,6 +235,24 @@ export interface BalanceSnapshot {
   unit?: string
 }
 
+export interface FailureEvidence {
+  capturedAt: string
+  url: string
+  title?: string
+  /** Safe basename inside <dataDir>/evidence/ */
+  screenshotFile?: string
+  alerts?: string[]
+  visibleButtons?: string[]
+  bodySnippet?: string
+}
+
+export interface SiteFaultInfo {
+  code: string
+  label: string
+}
+
+export type VerificationLevel = 'balance_verified' | 'action_verified' | 'passive_unverified'
+
 export interface SiteDailyStatus {
   siteId: string
   accountId?: string
@@ -245,6 +263,8 @@ export interface SiteDailyStatus {
   updatedAt: string
   durationMs?: number
   balance?: BalanceSnapshot
+  siteFault?: SiteFaultInfo
+  verification?: VerificationLevel
 }
 
 export interface SiteRunResult {
@@ -260,6 +280,9 @@ export interface SiteRunResult {
   durationMs: number
   logs: StepLogEntry[]
   balance?: BalanceSnapshot
+  evidence?: FailureEvidence
+  siteFault?: SiteFaultInfo
+  verification?: VerificationLevel
   /** True when execution deferred to the manual queue (need_manual) */
   deferredUrl?: string
   deferredPartition?: string

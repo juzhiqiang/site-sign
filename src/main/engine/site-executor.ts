@@ -1,13 +1,19 @@
+import fsPromises from 'fs/promises'
+import path from 'path'
 import { type BrowserWindow, clipboard } from 'electron'
+import { classifySiteSideFault } from '../../shared/site-utils'
 import type {
   AppSettings,
   BalanceSnapshot,
+  FailureEvidence,
   IdentityProvider,
   SiteAccount,
   SiteConfig,
+  SiteFaultInfo,
   SiteRunResult,
   SiteRunStatus,
-  StepLogEntry
+  StepLogEntry,
+  VerificationLevel
 } from '../../shared/types'
 import { computeBalanceDelta, readBalanceFromWindow } from './balance-verifier'
 import { detectCfInWindow, waitForPageReadyAndClearCF } from './cloudflare'
@@ -165,12 +171,65 @@ function isRedirectedToProviderLogin(url: string, provider: IdentityProvider): b
   )
 }
 
+async function captureFailureEvidence(
+  win: BrowserWindow | undefined,
+  evidenceDir: string | undefined,
+  siteId: string
+): Promise<FailureEvidence | undefined> {
+  if (!win || win.isDestroyed()) return undefined
+  const capturedAt = new Date().toISOString()
+  let url = ''
+  try {
+    url = win.webContents.getURL() || ''
+  } catch {
+    return undefined
+  }
+
+  const diag = await inspectOAuthDiagnostics(win)
+  let screenshotFile: string | undefined
+
+  if (evidenceDir) {
+    try {
+      const image = await Promise.race([
+        win.webContents.capturePage(),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500))
+      ])
+      if (image && !image.isEmpty()) {
+        const size = image.getSize()
+        const resized = size.width > 960 ? image.resize({ width: 960 }) : image
+        const png = resized.toPNG()
+        if (png.length > 0) {
+          await fsPromises.mkdir(evidenceDir, { recursive: true })
+          const safeSite = siteId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 12) || 'site'
+          const fileName = `fail-${Date.now()}-${safeSite}.png`
+          await fsPromises.writeFile(path.join(evidenceDir, fileName), png)
+          screenshotFile = fileName
+        }
+      }
+    } catch {
+      // ignore screenshot errors on destroyed/unpainted views
+    }
+  }
+
+  return {
+    capturedAt,
+    url: sanitizeUrlForLog(url),
+    title: diag.title || undefined,
+    screenshotFile,
+    alerts: diag.alerts.length > 0 ? diag.alerts : undefined,
+    visibleButtons: diag.buttons.length > 0 ? diag.buttons.slice(0, 6) : undefined,
+    bodySnippet: diag.bodyTail || undefined
+  }
+}
+
 export interface SiteExecutionContext {
   site: SiteConfig
   account?: SiteAccount
   password?: string
   settings: AppSettings
   signal: AbortSignal
+  /** Directory for storing failure screenshots */
+  evidenceDir?: string
   /** Defer manual CF challenges to need_manual queue instead of blocking with popup */
   deferToManualQueue?: boolean
   /** Sibling partitions to replicate cf_clearance into after clearing CF */
@@ -236,9 +295,18 @@ export class SiteExecutor {
     const finish = (
       status: SiteRunStatus,
       message: string,
-      extra?: { balance?: BalanceSnapshot; deferredUrl?: string; deferredPartition?: string }
+      extra?: {
+        balance?: BalanceSnapshot
+        deferredUrl?: string
+        deferredPartition?: string
+        evidence?: FailureEvidence
+        siteFault?: SiteFaultInfo
+        verification?: VerificationLevel
+      }
     ): SiteRunResult => {
       const finishedAt = new Date().toISOString()
+      const siteFault =
+        status === 'failed' ? extra?.siteFault ?? classifySiteSideFault(message) : undefined
       return {
         siteId: ctx.site.id,
         siteName: ctx.site.name,
@@ -252,6 +320,9 @@ export class SiteExecutor {
         durationMs: Date.now() - startedMs,
         logs,
         balance: extra?.balance,
+        evidence: extra?.evidence,
+        siteFault,
+        verification: extra?.verification,
         deferredUrl: extra?.deferredUrl,
         deferredPartition: extra?.deferredPartition
       }
@@ -287,7 +358,9 @@ export class SiteExecutor {
         pushLog
       )
       if (directResult) {
-        return finish(directResult.status, directResult.message)
+        return finish(directResult.status, directResult.message, {
+          verification: 'action_verified'
+        })
       }
     }
 
@@ -408,11 +481,17 @@ export class SiteExecutor {
 
     const finalizeWithBalance = async (
       rawStatus: SiteRunStatus,
-      rawMessage: string
+      rawMessage: string,
+      defaultVerification: VerificationLevel = 'action_verified'
     ): Promise<SiteRunResult> => {
       if (!effectiveSite.verify?.enabled || (rawStatus !== 'success' && rawStatus !== 'already_signed')) {
         updateStatus(rawStatus, rawMessage)
-        return finish(rawStatus, rawMessage)
+        return finish(rawStatus, rawMessage, {
+          verification:
+            rawStatus === 'success' || rawStatus === 'already_signed'
+              ? defaultVerification
+              : undefined
+        })
       }
 
       const balanceAfter = await readBalanceFromWindow(win, effectiveSite.verify)
@@ -425,12 +504,14 @@ export class SiteExecutor {
         return finish('failed', failMsg, { balance: evalRes.snapshot })
       }
 
+      const verification: VerificationLevel =
+        evalRes.snapshot.delta !== undefined ? 'balance_verified' : defaultVerification
       const mergedMsg = `${rawMessage} · ${evalRes.summary}`
       updateStatus(rawStatus, mergedMsg)
-      return finish(rawStatus, mergedMsg, { balance: evalRes.snapshot })
+      return finish(rawStatus, mergedMsg, { balance: evalRes.snapshot, verification })
     }
 
-    try {
+    const executeInWindow = async (): Promise<SiteRunResult> => {
       updateStatus('navigating', `正在访问 ${targetUrl}`)
       await this.runner.navigate(win, targetUrl)
       await waitCf(win, '加载目标页')
@@ -669,7 +750,7 @@ export class SiteExecutor {
           updateStatus('failed', msg)
           return finish('failed', msg)
         }
-        return await finalizeWithBalance('success', '已完成每日访问签到')
+        return await finalizeWithBalance('success', '已完成每日访问签到', 'passive_unverified')
       }
 
       if (effectiveSite.checkinRule.mode === 'fetch') {
@@ -811,7 +892,11 @@ export class SiteExecutor {
             }
           }
           if (page.matchedAlready) {
-            return await finalizeWithBalance('already_signed', `今日已签到 (页面提示: ${page.matchedAlready})`)
+            return await finalizeWithBalance(
+              'already_signed',
+              `今日已签到 (页面提示: ${page.matchedAlready})`,
+              'passive_unverified'
+            )
           }
           const msg = `未找到签到按钮 (${effectiveSite.checkinRule.buttonSelector || effectiveSite.checkinRule.buttonText || '签到'})`
           updateStatus('failed', msg)
@@ -923,28 +1008,47 @@ export class SiteExecutor {
       const fallbackMsg = '签到执行未完成'
       updateStatus('failed', fallbackMsg)
       return finish('failed', fallbackMsg)
+    }
+
+    let outcome: SiteRunResult
+    try {
+      outcome = await executeInWindow()
     } catch (err) {
       if (err instanceof DeferredManualChallengeError) {
         const msg = `已转入手工待办队列: ${err.reason}`
         updateStatus('need_manual', msg)
-        return finish('need_manual', msg, {
+        outcome = finish('need_manual', msg, {
           deferredUrl: err.url,
           deferredPartition: partition
         })
+      } else {
+        const msg = err instanceof Error ? err.message : String(err)
+        if (msg === 'CANCELLED' || signal.aborted) {
+          updateStatus('cancelled', '已取消本次签到')
+          outcome = finish('cancelled', '已取消本次签到')
+        } else {
+          updateStatus('failed', msg)
+          outcome = finish('failed', msg)
+        }
       }
-      const msg = err instanceof Error ? err.message : String(err)
-      if (msg === 'CANCELLED' || signal.aborted) {
-        updateStatus('cancelled', '已取消本次签到')
-        return finish('cancelled', '已取消本次签到')
+    }
+
+    try {
+      if (outcome.status === 'failed' && !outcome.evidence) {
+        const targetWin = this.runner.getActivePopup() ?? win
+        const evidence = await captureFailureEvidence(targetWin, ctx.evidenceDir, ctx.site.id)
+        if (evidence) {
+          outcome = { ...outcome, evidence }
+        }
       }
-      updateStatus('failed', msg)
-      return finish('failed', msg)
     } finally {
       this.runner.closePopups()
       if (!settings.showRunnerWindowAlways) {
         this.runner.hide()
       }
     }
+
+    return outcome
   }
 
   private async tryDirectHttpCheckin(

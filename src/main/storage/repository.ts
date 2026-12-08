@@ -1,4 +1,5 @@
 import crypto from 'crypto'
+import fs from 'fs'
 import path from 'path'
 import { formatLocalDate } from '../../shared/date'
 import {
@@ -27,6 +28,7 @@ const MAX_RUNS = 300
 
 export class AppRepository {
   private readonly dataDir: string
+  private readonly evidenceDir: string
   private readonly sitesPath: string
   private readonly settingsPath: string
   private readonly dailyPath: string
@@ -43,6 +45,7 @@ export class AppRepository {
 
   constructor(dataDir: string, cipher?: SecretCipher) {
     this.dataDir = dataDir
+    this.evidenceDir = path.join(dataDir, 'evidence')
     this.sitesPath = path.join(dataDir, 'sites.json')
     this.settingsPath = path.join(dataDir, 'settings.json')
     this.dailyPath = path.join(dataDir, 'daily-status.json')
@@ -364,9 +367,27 @@ export class AppRepository {
     })
   }
 
+  getEvidenceDir(): string {
+    return this.evidenceDir
+  }
+
+  readEvidenceImageDataUrl(fileName: string): string | null {
+    if (!fileName || fileName !== path.basename(fileName)) return null
+    if (!/^[a-zA-Z0-9._-]+\.png$/.test(fileName)) return null
+    const fullPath = path.join(this.evidenceDir, fileName)
+    try {
+      if (!fs.existsSync(fullPath)) return null
+      const buf = fs.readFileSync(fullPath)
+      return `data:image/png;base64,${buf.toString('base64')}`
+    } catch {
+      return null
+    }
+  }
+
   clearLogs(): void {
     this.runs = []
     writeJsonAtomic(this.runsPath, this.runs)
+    this.pruneOrphanedEvidence()
   }
 
   exportSitesJson(): string {
@@ -494,6 +515,32 @@ export class AppRepository {
     }
     if (prunedDaily) {
       writeJsonAtomic(this.dailyPath, this.dailyStore)
+    }
+    this.pruneOrphanedEvidence()
+  }
+
+  private pruneOrphanedEvidence(): void {
+    try {
+      if (!fs.existsSync(this.evidenceDir)) return
+      const referenced = new Set<string>()
+      for (const run of this.runs) {
+        for (const res of run.results) {
+          if (res.evidence?.screenshotFile) {
+            referenced.add(res.evidence.screenshotFile)
+          }
+        }
+      }
+      const files = fs.readdirSync(this.evidenceDir)
+      for (const file of files) {
+        if (!file.endsWith('.png') || referenced.has(file)) continue
+        try {
+          fs.unlinkSync(path.join(this.evidenceDir, file))
+        } catch {
+          // ignore cleanup failure
+        }
+      }
+    } catch {
+      // ignore missing evidence directory
     }
   }
 }

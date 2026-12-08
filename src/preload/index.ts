@@ -34,6 +34,7 @@ const api: SiteSignApi = {
     ipcRenderer.invoke(IPC_CHANNELS.MARK_MANUAL_SIGNED, siteId, alreadySigned),
   clearBrowserCache: (scope) => ipcRenderer.invoke(IPC_CHANNELS.CLEAR_BROWSER_CACHE, scope),
   clearLogs: () => ipcRenderer.invoke(IPC_CHANNELS.CLEAR_LOGS),
+  readEvidenceImage: (fileName) => ipcRenderer.invoke(IPC_CHANNELS.READ_EVIDENCE_IMAGE, fileName),
   exportSites: () => ipcRenderer.invoke(IPC_CHANNELS.EXPORT_SITES),
   importSites: (jsonText) => ipcRenderer.invoke(IPC_CHANNELS.IMPORT_SITES, jsonText),
   onProgress: (listener) => {

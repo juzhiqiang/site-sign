@@ -547,10 +547,7 @@ export async function clickLoginModalTrigger(
   )
   if (accordion.clicked) return { clicked: true, matchedLabel: accordion.matchedLabel }
 
-  // 2. Explicit modal login buttons
-  const direct = await clickBySelectorOrText(win, '[data-act="login"]')
-  if (direct.clicked) return { clicked: true, matchedLabel: direct.matchedLabel }
-
+  // 2. Exact short login trigger buttons (prefer header "登录 / 注册" over large showcase cards)
   for (const label of ['登录 / 注册', '立即登录', '去登录', '登录', 'Sign in', 'Log in', 'Login']) {
     const matched = (await win.webContents.executeJavaScript(
       `(() => {
@@ -577,6 +574,10 @@ export async function clickLoginModalTrigger(
       if (res.clicked) return { clicked: true, matchedLabel: res.matchedLabel }
     }
   }
+
+  // 3. Fallback explicit modal login attribute
+  const direct = await clickBySelectorOrText(win, '[data-act="login"]')
+  if (direct.clicked) return { clicked: true, matchedLabel: direct.matchedLabel }
 
   return { clicked: false }
 }

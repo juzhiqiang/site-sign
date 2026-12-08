@@ -705,7 +705,127 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     await expect(mainPage.getByTestId('banner-manual-queue')).toBeHidden()
   })
 
-  test('7. Visual & design specification verification across 1200x780 and 960x640', async () => {
+  test('7. Real-world heuristics: modal login + terms checkbox + static rule diff, collapsible password accordion, site-side OAuth fault & failure screenshot evidence', async () => {
+    // 7a. Modal login + Reka terms checkbox + long marketing card decoy + static "重复签到/获得" rule text
+    const modalTermsSite = await mainPage.evaluate(
+      async (input: SiteUpsertInput) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        return await api.upsertSite(input)
+      },
+      {
+        name: '弹窗协议测试站',
+        siteUrl: `${mock.sitesBaseUrl}/modal-terms-site`,
+        checkinUrl: `${mock.sitesBaseUrl}/modal-terms-site`,
+        authType: 'linuxdo' as const,
+        enabled: true,
+        loginRule: {
+          oauthButtonText: 'Linux',
+          autoApproveOAuth: true,
+          loginRedirectPatterns: ['/login']
+        },
+        checkinRule: {
+          mode: 'click' as const,
+          buttonText: '签到',
+          successKeywords: ['签到成功', '获得'],
+          alreadySignedKeywords: ['已签到', '重复签到'],
+          settleDelayMs: 100
+        }
+      }
+    )
+
+    // 7b. Collapsible password form accordion (aria-controls="password-login-fields")
+    const accordionSite = await mainPage.evaluate(
+      async (input: SiteUpsertInput) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        return await api.upsertSite(input)
+      },
+      {
+        name: '折叠账密测试站',
+        siteUrl: `${mock.sitesBaseUrl}/accordion-pwd/checkin`,
+        loginUrl: `${mock.sitesBaseUrl}/accordion-pwd/sign-in`,
+        checkinUrl: `${mock.sitesBaseUrl}/accordion-pwd/checkin`,
+        authType: 'password' as const,
+        enabled: true,
+        loginRule: {
+          username: '123456789',
+          password: 'secret-password'
+        },
+        checkinRule: {
+          mode: 'click' as const,
+          buttonText: '立即签到',
+          successKeywords: ['签到成功'],
+          alreadySignedKeywords: ['已签到'],
+          settleDelayMs: 100
+        }
+      }
+    )
+
+    // 7c. Site-side OAuth fault (unauthorized_client) -> fast fail + 站点侧故障 + failure screenshot evidence
+    const faultyOAuthSite = await mainPage.evaluate(
+      async (input: SiteUpsertInput) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        return await api.upsertSite(input)
+      },
+      {
+        name: '故障OAuth测试站',
+        siteUrl: `${mock.sitesBaseUrl}/faulty-oauth/checkin`,
+        loginUrl: `${mock.sitesBaseUrl}/faulty-oauth/login`,
+        authType: 'linuxdo' as const,
+        enabled: true,
+        loginRule: {
+          oauthButtonText: 'Linux',
+          autoApproveOAuth: true,
+          loginRedirectPatterns: ['/login']
+        },
+        checkinRule: {
+          mode: 'visit' as const,
+          successKeywords: [],
+          alreadySignedKeywords: [],
+          settleDelayMs: 100
+        }
+      }
+    )
+
+    await mainPage.reload()
+    await expect(mainPage.getByTestId(`site-row-${modalTermsSite.id}`)).toBeVisible()
+    await expect(mainPage.getByTestId(`site-row-${accordionSite.id}`)).toBeVisible()
+    await expect(mainPage.getByTestId(`site-row-${faultyOAuthSite.id}`)).toBeVisible()
+
+    // Run 7a: modal login + terms checkbox + static rule diff
+    await mainPage.getByTestId(`btn-run-single-${modalTermsSite.id}`).click()
+    await expect(mainPage.getByTestId(`site-status-${modalTermsSite.id}`)).toHaveText('已签到', {
+      timeout: 20_000
+    })
+    expect(mock.stats.modalTermsCheckins).toBe(1)
+
+    // Run 7b: collapsible password accordion
+    await mainPage.getByTestId(`btn-run-single-${accordionSite.id}`).click()
+    await expect(mainPage.getByTestId(`site-status-${accordionSite.id}`)).toHaveText('已签到', {
+      timeout: 20_000
+    })
+    expect(mock.stats.accordionPwdCheckins).toBe(1)
+
+    // Run 7c: site-side OAuth fault fails fast, shows 站点侧故障, and records failure screenshot evidence
+    await mainPage.getByTestId(`btn-run-single-${faultyOAuthSite.id}`).click()
+    await expect(mainPage.getByTestId(`site-status-${faultyOAuthSite.id}`)).toHaveText(
+      '站点侧故障',
+      { timeout: 15_000 }
+    )
+
+    // Open Logs view and verify captured failure evidence & lazy-loaded screenshot PNG
+    await mainPage.getByRole('tab', { name: '执行日志' }).click()
+    await expect(mainPage.getByTestId('failure-evidence-box')).toBeVisible({ timeout: 5_000 })
+    const toggleBtn = mainPage.getByTestId('btn-toggle-evidence')
+    await expect(toggleBtn).toBeVisible()
+    await toggleBtn.click()
+    const img = mainPage.getByTestId('evidence-screenshot-img')
+    await expect(img).toBeVisible({ timeout: 5_000 })
+    const naturalWidth = await img.evaluate((el) => (el as HTMLImageElement).naturalWidth)
+    expect(naturalWidth).toBeGreaterThan(0)
+    await toggleBtn.click()
+  })
+
+  test('8. Visual & design specification verification across 1200x780 and 960x640', async () => {
     const viewports = [
       { width: 1200, height: 780 },
       { width: 960, height: 640 }

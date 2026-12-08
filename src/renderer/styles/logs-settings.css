@@ -117,6 +117,65 @@
   flex-shrink: 0;
 }
 
+.evidence-box {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-tile-alt);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.evidence-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.evidence-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.evidence-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+.evidence-preview {
+  padding-top: 6px;
+}
+
+.evidence-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+}
+
+.verify-inline-note {
+  margin-left: 8px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.verify-inline-note.verified {
+  color: var(--status-success-fg);
+}
+
+.verify-inline-note.unverified {
+  color: var(--text-tertiary);
+}
+
 /* Settings view (Apple store-utility-card grouped sheets, 18px radius + 1px hairline) */
 .settings-stack {
   display: flex;

@@ -184,4 +184,24 @@ describe('AppRepository', () => {
     expect(legacyEnc.startsWith('aes:')).toBe(true)
     expect(cipherReloaded.decrypt(legacyEnc)).toBe('legacy-pass')
   })
+
+  it('reads evidence screenshots safely (blocking path traversal) and prunes orphaned files on clearLogs', () => {
+    const dir = makeTempDir()
+    const repo = new AppRepository(dir, mockCipher)
+    const evidenceDir = repo.getEvidenceDir()
+    fs.mkdirSync(evidenceDir, { recursive: true })
+    const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+    fs.writeFileSync(path.join(evidenceDir, 'fail-123.png'), pngBytes)
+
+    const dataUrl = repo.readEvidenceImageDataUrl('fail-123.png')
+    expect(dataUrl).toBe(`data:image/png;base64,${pngBytes.toString('base64')}`)
+
+    // Reject traversal or non-png filenames
+    expect(repo.readEvidenceImageDataUrl('../sites.json')).toBeNull()
+    expect(repo.readEvidenceImageDataUrl('..\\sites.json')).toBeNull()
+    expect(repo.readEvidenceImageDataUrl('evil.txt')).toBeNull()
+
+    repo.clearLogs()
+    expect(fs.existsSync(path.join(evidenceDir, 'fail-123.png'))).toBe(false)
+  })
 })

@@ -295,6 +295,10 @@ export function registerIpcHandlers(deps: {
     repo.clearLogs()
   })
 
+  ipcMain.handle(IPC_CHANNELS.READ_EVIDENCE_IMAGE, async (_e, fileName: string) => {
+    return repo.readEvidenceImageDataUrl(fileName)
+  })
+
   ipcMain.handle(IPC_CHANNELS.EXPORT_SITES, async () => {
     return repo.exportSitesJson()
   })

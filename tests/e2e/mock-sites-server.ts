@@ -13,6 +13,8 @@ export interface MockSitesStats {
   freshRewardLogins: number
   directHttpCheckins: number
   recipeCheckins: number
+  modalTermsCheckins: number
+  accordionPwdCheckins: number
 }
 
 export interface MockSitesHarness {
@@ -98,7 +100,9 @@ export async function startMockSitesServer(): Promise<MockSitesHarness> {
     cfTurnstileCheckins: 0,
     freshRewardLogins: 0,
     directHttpCheckins: 0,
-    recipeCheckins: 0
+    recipeCheckins: 0,
+    modalTermsCheckins: 0,
+    accordionPwdCheckins: 0
   }
   let freshRewardQuota = 1_000_000 // $2.00 initial quota (unitDivisor 500000)
 
@@ -146,6 +150,22 @@ export async function startMockSitesServer(): Promise<MockSitesHarness> {
 
     if (url.pathname === '/oauth2/authorize') {
       const redirectUri = url.searchParams.get('redirect_uri') || '/'
+      const clientId = url.searchParams.get('client_id') || ''
+      if (clientId === 'revoked_client') {
+        sendHtml(
+          res,
+          400,
+          `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>OAuth Error</title></head>
+<body>
+  <h1>unauthorized_client</h1>
+  <p>The client is not authorized to request an authorization code using this method</p>
+</body>
+</html>`
+        )
+        return
+      }
       if (!user) {
         redirect(res, '/login')
         return
@@ -705,6 +725,169 @@ export async function startMockSitesServer(): Promise<MockSitesHarness> {
       return
     }
 
+    // --- Site J: Modal login + Reka role=checkbox terms + marketing card decoy + static rule text ---
+    if (url.pathname === '/modal-terms-site') {
+      const authed = Boolean(cookies['modal_terms_authed'])
+      const oauthUrl = `${linuxdoBaseUrl}/oauth2/authorize?redirect_uri=${encodeURIComponent(`${sitesBaseUrl}/modal-terms-site/oauth/callback`)}`
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>弹窗协议模拟站</title></head>
+<body style="font-family: sans-serif; padding: 24px;">
+  ${
+    !authed
+      ? `
+  <h1>欢迎使用弹窗协议站</h1>
+  <button type="button" class="decoy-card" data-act="login" onclick="document.getElementById('login-modal').style.display='block'">04 // 画廊与生态 灵感画廊与双端互通 5,443+ 分类提示词与创意广场一键带入，支持 PC 与小程序积分互通、独立签到及个人生图 API。</button>
+  <button type="button" data-act="login" id="open-login-modal" onclick="document.getElementById('login-modal').style.display='block'">登录 / 注册</button>
+  <div id="login-modal" style="display: none; margin-top: 16px; padding: 16px; border: 1px solid #ccc;">
+    <label style="display: flex; gap: 8px; align-items: center;">
+      <button type="button" role="checkbox" aria-checked="false" data-state="unchecked" id="terms-cb">□</button>
+      <span>我已阅读并同意《用户协议》和《隐私政策》</span>
+    </label>
+    <p id="terms-err" role="alert" style="display: none; color: red;">请先阅读并同意用户协议</p>
+    <button type="button" id="ld-oauth-btn" style="margin-top: 10px;">使用 Linux.do 登录</button>
+  </div>
+  <script>
+    let agreed = false;
+    const cb = document.getElementById('terms-cb');
+    cb.addEventListener('click', () => {
+      agreed = !agreed;
+      cb.setAttribute('aria-checked', String(agreed));
+      cb.setAttribute('data-state', agreed ? 'checked' : 'unchecked');
+      cb.textContent = agreed ? '✓' : '□';
+    });
+    document.getElementById('ld-oauth-btn').addEventListener('click', () => {
+      if (!agreed) {
+        document.getElementById('terms-err').style.display = 'block';
+        return;
+      }
+      window.location.href = '${oauthUrl}';
+    });
+  </script>`
+      : `
+  <h1>弹窗协议站工作台</h1>
+  <p>签到规则：每天可签到一次，不可重复签到，每次签到获得 10 积分。</p>
+  <button type="button" id="modal-checkin-btn">立即签到</button>
+  <div id="modal-checkin-toast"></div>
+  <script>
+    document.getElementById('modal-checkin-btn').addEventListener('click', async () => {
+      await fetch('/modal-terms-site/api/checkin', { method: 'POST' });
+      const toast = document.createElement('div');
+      toast.textContent = '签到成功，已发放每日奖励';
+      document.getElementById('modal-checkin-toast').appendChild(toast);
+    });
+  </script>`
+  }
+</body>
+</html>`
+      )
+      return
+    }
+
+    if (url.pathname === '/modal-terms-site/oauth/callback') {
+      redirect(res, '/modal-terms-site', 'modal_terms_authed=1; Path=/modal-terms-site')
+      return
+    }
+
+    if (url.pathname === '/modal-terms-site/api/checkin' && req.method === 'POST') {
+      stats.modalTermsCheckins += 1
+      sendJson(res, 200, { ok: true })
+      return
+    }
+
+    // --- Site K: Collapsible password accordion (Luoying / SnowAPI pattern) ---
+    if (url.pathname === '/accordion-pwd/checkin') {
+      if (!cookies['accordion_pwd_authed']) {
+        redirect(res, '/accordion-pwd/sign-in')
+        return
+      }
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>折叠账密站签到页</title></head>
+<body>
+  <h1>折叠账密站控制台</h1>
+  <button type="button" id="acc-checkin-btn">立即签到</button>
+  <div id="acc-result"></div>
+  <script>
+    document.getElementById('acc-checkin-btn').addEventListener('click', async () => {
+      await fetch('/accordion-pwd/api/checkin', { method: 'POST' });
+      document.getElementById('acc-result').textContent = '签到成功（折叠表单）';
+    });
+  </script>
+</body>
+</html>`
+      )
+      return
+    }
+
+    if (url.pathname === '/accordion-pwd/sign-in' && req.method === 'GET') {
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>折叠账密登录页</title></head>
+<body>
+  <form method="POST" action="/accordion-pwd/sign-in">
+    <button type="button" id="expand-pwd-btn" aria-controls="password-login-fields" aria-expanded="false">Continue with Luoying Cloud Auth</button>
+    <div id="password-login-fields" style="display: none;">
+      <input name="qq" autocomplete="email" placeholder="QQ number" />
+      <input type="password" name="password" autocomplete="current-password" />
+      <button type="submit">登录</button>
+    </div>
+  </form>
+  <script>
+    document.getElementById('expand-pwd-btn').addEventListener('click', (e) => {
+      e.currentTarget.setAttribute('aria-expanded', 'true');
+      document.getElementById('password-login-fields').style.display = 'block';
+    });
+  </script>
+</body>
+</html>`
+      )
+      return
+    }
+
+    if (url.pathname === '/accordion-pwd/sign-in' && req.method === 'POST') {
+      redirect(res, '/accordion-pwd/checkin', 'accordion_pwd_authed=1; Path=/accordion-pwd')
+      return
+    }
+
+    if (url.pathname === '/accordion-pwd/api/checkin' && req.method === 'POST') {
+      stats.accordionPwdCheckins += 1
+      sendJson(res, 200, { ok: true })
+      return
+    }
+
+    // --- Site L: Site-side revoked OAuth client (unauthorized_client) ---
+    if (url.pathname === '/faulty-oauth/checkin') {
+      redirect(res, '/faulty-oauth/login')
+      return
+    }
+
+    if (url.pathname === '/faulty-oauth/login') {
+      const revokedAuthUrl = `${linuxdoBaseUrl}/oauth2/authorize?client_id=revoked_client&redirect_uri=${encodeURIComponent(`${sitesBaseUrl}/faulty-oauth/callback`)}`
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>故障 OAuth 站登录</title></head>
+<body>
+  <h1>故障 OAuth 站点</h1>
+  <button type="button" onclick="window.location.href='${revokedAuthUrl}'">使用 Linux.do 登录</button>
+</body>
+</html>`
+      )
+      return
+    }
+
     sendHtml(res, 404, '<!doctype html><html><body>Not Found</body></html>')
   })
 
@@ -729,6 +912,8 @@ export async function startMockSitesServer(): Promise<MockSitesHarness> {
       stats.freshRewardLogins = 0
       stats.directHttpCheckins = 0
       stats.recipeCheckins = 0
+      stats.modalTermsCheckins = 0
+      stats.accordionPwdCheckins = 0
       freshRewardQuota = 1_000_000
     },
     close: async () => {

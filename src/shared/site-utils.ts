@@ -1,8 +1,10 @@
 import type {
   IdentityProvider,
+  RunRecord,
   SiteAccount,
   SiteConfig,
   SiteDailyStatus,
+  SiteFaultInfo,
   SiteRunStatus
 } from './types'
 import { getPartitionForSite } from './session-utils'
@@ -188,14 +190,89 @@ export function aggregateSiteDailyStatus(
     }
   }
 
+  const firstSiteFault = failedItems.map((f) => f.record?.siteFault).find(Boolean)
+  const verification =
+    doneCount === total
+      ? populated.some((r) => r.verification === 'balance_verified')
+        ? 'balance_verified'
+        : populated.some((r) => r.verification === 'action_verified')
+          ? 'action_verified'
+          : populated.some((r) => r.verification === 'passive_unverified')
+            ? 'passive_unverified'
+            : undefined
+      : undefined
+
   return {
     siteId: site.id,
     date: latest.date,
     status,
     message,
     updatedAt: latest.updatedAt,
-    balance: aggregatedBalance
+    balance: aggregatedBalance,
+    siteFault: firstSiteFault,
+    verification
   }
+}
+
+export function classifySiteSideFault(message: string): SiteFaultInfo | undefined {
+  if (!message) return undefined
+  const patterns: Array<{ code: string; label: string; re: RegExp }> = [
+    {
+      code: 'unauthorized_client',
+      label: '目标站 OAuth 应用异常',
+      re: /unauthorized_client|not authorized to request an authorization code/i
+    },
+    {
+      code: 'invalid_client',
+      label: '目标站 OAuth 客户端无效',
+      re: /invalid_client|client.*not found|无效的客户端/i
+    },
+    {
+      code: 'redirect_uri_mismatch',
+      label: '目标站 OAuth 回调地址异常',
+      re: /redirect_uri_mismatch|redirect uri.*mismatch|回调地址不匹配/i
+    },
+    {
+      code: 'invalid_scope',
+      label: '目标站 OAuth 权限范围异常',
+      re: /invalid_scope/i
+    }
+  ]
+  for (const item of patterns) {
+    if (item.re.test(message)) {
+      return { code: item.code, label: item.label }
+    }
+  }
+  return undefined
+}
+
+/**
+ * Count how many consecutive distinct dates (ending with the site's latest run)
+ * ended in a site-side OAuth fault, stopping as soon as a non-fault day is encountered.
+ */
+export function countConsecutiveSiteFaultDays(runs: RunRecord[], siteId: string): number {
+  const byDate = new Map<string, { hasFault: boolean; hasHealthy: boolean }>()
+  for (const run of runs) {
+    for (const res of run.results) {
+      if (res.siteId !== siteId) continue
+      const entry = byDate.get(run.date) ?? { hasFault: false, hasHealthy: false }
+      const fault = res.siteFault ?? (res.status === 'failed' ? classifySiteSideFault(res.message) : undefined)
+      if (fault) {
+        entry.hasFault = true
+      } else if (res.status === 'success' || res.status === 'already_signed') {
+        entry.hasHealthy = true
+      }
+      byDate.set(run.date, entry)
+    }
+  }
+  const sortedDates = [...byDate.keys()].sort((a, b) => b.localeCompare(a))
+  let count = 0
+  for (const date of sortedDates) {
+    const info = byDate.get(date)!
+    if (info.hasHealthy || !info.hasFault) break
+    count += 1
+  }
+  return count
 }
 
 export function collectPartitionsFromSites(sites: SiteConfig[]): string[] {

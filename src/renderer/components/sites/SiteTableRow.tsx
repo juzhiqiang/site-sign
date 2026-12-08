@@ -2,7 +2,7 @@ import { Check, ExternalLink, Pencil, Play, Trash2 } from 'lucide-react'
 import { formatLocalTimeWithSeconds } from '../../../shared/date'
 import { aggregateSiteDailyStatus, hasAutoCheckinTarget } from '../../../shared/site-utils'
 import type { ActiveRunState, SiteConfig, SiteDailyStatus } from '../../../shared/types'
-import { getAuthTypeLabel, getSiteStatusMeta } from '../status-meta'
+import { getAuthTypeLabel, getSiteStatusMeta, getVerificationBadge } from '../status-meta'
 
 interface SiteTableRowProps {
   site: SiteConfig
@@ -49,7 +49,14 @@ export function SiteTableRow({
   const effectiveStatus = isRunningThis
     ? activeRun.currentStatus ?? record?.status
     : record?.status
-  const statusMeta = getSiteStatusMeta(effectiveStatus)
+  const statusMeta = getSiteStatusMeta(
+    effectiveStatus,
+    isRunningThis ? undefined : record?.siteFault
+  )
+  const verificationBadge =
+    !isRunningThis && (effectiveStatus === 'success' || effectiveStatus === 'already_signed')
+      ? getVerificationBadge(record?.verification)
+      : null
   const isManual =
     site.accounts && site.accounts.length > 0
       ? !hasAutoCheckinTarget({ ...site, enabled: true })
@@ -118,6 +125,18 @@ export function SiteTableRow({
                 {record.balance.delta > 0 ? '+' : ''}
                 {record.balance.delta}
                 {record.balance.unit ? ` ${record.balance.unit}` : ''}
+              </span>
+            )}
+            {verificationBadge && (
+              <span
+                className={`verify-inline-note ${verificationBadge.tone}`}
+                title={
+                  verificationBadge.tone === 'verified'
+                    ? '已通过余额变化确认签到生效'
+                    : '由页面静态文案或访问模式推断，建议开启余额验账'
+                }
+              >
+                {verificationBadge.label}
               </span>
             )}
           </div>

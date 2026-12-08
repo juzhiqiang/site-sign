@@ -36,6 +36,7 @@ export const IPC_CHANNELS = {
   MARK_MANUAL_SIGNED: 'sitesign:mark-manual-signed',
   CLEAR_BROWSER_CACHE: 'sitesign:clear-browser-cache',
   CLEAR_LOGS: 'sitesign:clear-logs',
+  READ_EVIDENCE_IMAGE: 'sitesign:read-evidence-image',
   EXPORT_SITES: 'sitesign:export-sites',
   IMPORT_SITES: 'sitesign:import-sites',
   PROGRESS_EVENT: 'sitesign:progress-event'
@@ -67,6 +68,7 @@ export interface SiteSignApi {
   markManualSigned(siteId: string, alreadySigned?: boolean): Promise<void>
   clearBrowserCache(scope: 'all' | 'cookies'): Promise<void>
   clearLogs(): Promise<void>
+  readEvidenceImage(fileName: string): Promise<string | null>
   exportSites(): Promise<string>
   importSites(jsonText: string): Promise<{ imported: number; updated?: number }>
   onProgress(listener: (event: LiveProgressEvent) => void): () => void

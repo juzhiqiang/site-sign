@@ -1,8 +1,14 @@
-import type { AuthType, SiteRunStatus } from '../../shared/types'
+import type { AuthType, SiteFaultInfo, SiteRunStatus, VerificationLevel } from '../../shared/types'
 
 export type StatusTone = 'success' | 'warn' | 'danger' | 'info' | 'neutral'
 
-export function getSiteStatusMeta(status?: SiteRunStatus): { label: string; tone: StatusTone } {
+export function getSiteStatusMeta(
+  status?: SiteRunStatus,
+  siteFault?: SiteFaultInfo
+): { label: string; tone: StatusTone } {
+  if (status === 'failed' && siteFault) {
+    return { label: '站点侧故障', tone: 'warn' }
+  }
   switch (status) {
     case 'success':
       return { label: '已签到', tone: 'success' }
@@ -63,4 +69,16 @@ export function getTriggerLabel(trigger: string): string {
     default:
       return trigger
   }
+}
+
+export function getVerificationBadge(
+  verification?: VerificationLevel
+): { label: string; tone: 'verified' | 'unverified' } | null {
+  if (verification === 'balance_verified') {
+    return { label: '已验账', tone: 'verified' }
+  }
+  if (verification === 'passive_unverified') {
+    return { label: '未验账', tone: 'unverified' }
+  }
+  return null
 }

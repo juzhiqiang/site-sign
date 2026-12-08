@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
   aggregateSiteDailyStatus,
+  classifySiteSideFault,
   collectPartitionsFromSites,
+  countConsecutiveSiteFaultDays,
   hasAutoCheckinTarget,
   isHttpOrHttpsUrl,
   isSiteAutoCompletedToday,
   isSiteCompletedToday,
   siteUsesProvider
 } from '../../src/shared/site-utils'
-import type { SiteConfig, SiteDailyStatus } from '../../src/shared/types'
+import type { RunRecord, SiteConfig, SiteDailyStatus } from '../../src/shared/types'
 
 const multiAccountSite: SiteConfig = {
   id: 'site-multi',
@@ -117,5 +119,64 @@ describe('site-utils multi-account & validation helpers', () => {
     expect(partitions).toContain('persist:sitesign-linuxdo')
     expect(partitions).toContain('persist:custom-a2')
     expect(partitions).toContain('persist:sitesign-site-site-iso')
+  })
+
+  it('classifies RFC 6749 OAuth provider client faults and ignores ordinary failures', () => {
+    const unauthorized = classifySiteSideFault(
+      '目标站的 Linux.do OAuth 应用被服务端拒绝或配置异常 (unauthorized_client: The client is not authorized)'
+    )
+    expect(unauthorized).toEqual({
+      code: 'unauthorized_client',
+      label: '目标站 OAuth 应用异常'
+    })
+
+    const mismatch = classifySiteSideFault('redirect_uri_mismatch: invalid callback')
+    expect(mismatch?.code).toBe('redirect_uri_mismatch')
+
+    expect(classifySiteSideFault('未找到签到按钮 (#checkinBtn)')).toBeUndefined()
+  })
+
+  it('counts consecutive distinct days with site-side OAuth faults and resets after a success', () => {
+    const makeRun = (
+      id: string,
+      date: string,
+      status: 'failed' | 'success',
+      faultCode?: string
+    ): RunRecord => ({
+      id,
+      trigger: 'scheduled',
+      date,
+      startedAt: `${date}T09:00:00.000Z`,
+      finishedAt: `${date}T09:00:05.000Z`,
+      results: [
+        {
+          siteId: 's-fault',
+          siteName: '故障站',
+          authType: 'linuxdo',
+          status,
+          message: faultCode ? `fault (${faultCode})` : 'ok',
+          startedAt: `${date}T09:00:00.000Z`,
+          finishedAt: `${date}T09:00:05.000Z`,
+          durationMs: 5000,
+          logs: [],
+          siteFault: faultCode ? { code: faultCode, label: '目标站 OAuth 应用异常' } : undefined
+        }
+      ]
+    })
+
+    const threeDays: RunRecord[] = [
+      makeRun('r3', '2026-12-09', 'failed', 'unauthorized_client'),
+      makeRun('r2b', '2026-12-08', 'failed', 'unauthorized_client'),
+      makeRun('r2a', '2026-12-08', 'failed', 'unauthorized_client'),
+      makeRun('r1', '2026-12-07', 'failed', 'unauthorized_client'),
+      makeRun('r0', '2026-12-06', 'success')
+    ]
+    expect(countConsecutiveSiteFaultDays(threeDays, 's-fault')).toBe(3)
+
+    const recovered: RunRecord[] = [
+      makeRun('r4', '2026-12-10', 'success'),
+      ...threeDays
+    ]
+    expect(countConsecutiveSiteFaultDays(recovered, 's-fault')).toBe(0)
   })
 })
