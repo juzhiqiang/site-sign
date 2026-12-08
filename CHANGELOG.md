@@ -2,6 +2,15 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.0.3] - 2026-12-08
+
+### Changed
+- 依据 `design.md` 全面重构前端视觉系统：采用 Apple Action Blue (`#0066cc` / 暗色 `#2997ff`) 单一交互色、羊皮纸画布 (`#f5f5f7`) 与暗色阶梯卡片、52px 毛玻璃吸顶顶栏、18px 卡片圆角、全胶囊主按钮、400/600 字重阶梯与零装饰阴影。
+- 将程序图标、系统托盘图标、顶栏 `BrandIcon` 与网页 favicon 同步统一为 Apple Action Blue 视觉语言。
+
+### Fixed
+- 修复 Windows 启动后任务栏仍显示 Electron 默认图标的问题：升级为标准 32-bit DIB BMP + PNG 多分辨率 `.ico`，提前注册 `AppUserModelId`，并为全部窗口显式调用 `win.setIcon(NativeImage)` 与 `win.setAppDetails` 绑定任务栏图标。
+
 ## [1.0.2] - 2026-12-08
 
 ### Added
