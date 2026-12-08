@@ -2,6 +2,11 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.0.6] - 2026-12-09
+
+### Fixed
+- 隔离开发模式（`com.sitesign.desktop.dev`）与打包版（`com.sitesign.desktop`）的 Windows `AppUserModelId`，避免 Electron 自动生成的开始菜单 `Electron.lnk` 劫持正式版任务栏图标；开发模式下直接通过 `WM_SETICON` 渲染自定义图标，不再绑定冲突的快捷方式图标路径。
+
 ## [1.0.5] - 2026-12-09
 
 ### Changed
