@@ -2,6 +2,14 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.0.5] - 2026-12-09
+
+### Changed
+- 升级 Apple Action Blue 陶瓷玻璃材质系统：在保留 `#0066cc` / `#2997ff` 单一交互色与 SF Pro 排版的基础上，引入微环境顶光画布、通透毛玻璃顶栏、双层景深投影、顶部 `1px` 镜面高光边、立体胶囊主按钮与物理拨片式分段控件，显著增强浅色与深色模式质感。
+
+### Fixed
+- 彻底修复 Windows 11 任务栏仍显示 Electron 默认图标的问题：修正此前传入 `512x512` `NativeImage` 超出 Win32 `256x256` HICON 硬上限导致被任务栏静默拒绝的缺陷，改为优先加载标准多分辨率 `icon.ico`（实测匹配系统 DPI `40x40` / `20x20`），并补全 `win.setAppDetails` 的 `relaunchCommand` 与 `relaunchDisplayName`。
+
 ## [1.0.4] - 2026-12-09
 
 ### Added
