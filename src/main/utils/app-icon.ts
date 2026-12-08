@@ -33,26 +33,39 @@ export function resolveTrayIconPath(): string | undefined {
 }
 
 /**
- * Load a NativeImage from icon.png (most reliable across Electron BrowserWindow.setIcon on Windows)
- * with fallback to icon.ico.
+ * Load a NativeImage strictly <= 256x256 for Windows HICON compatibility.
+ * Windows 11 taskbar / DWM silently rejects WM_SETICON handles larger than 256x256
+ * (e.g. a raw 512x512 PNG), falling back to a default/cached icon.
  */
 export function createAppWindowIcon(): NativeImage | undefined {
+  if (process.platform === 'win32') {
+    const icoPath = resolveResourceFile('icon.ico')
+    if (icoPath) {
+      const icoImg = nativeImage.createFromPath(icoPath)
+      if (!icoImg.isEmpty()) {
+        const { width, height } = icoImg.getSize()
+        return width > 256 || height > 256
+          ? icoImg.resize({ width: 256, height: 256, quality: 'best' })
+          : icoImg
+      }
+    }
+  }
   const pngPath = resolveResourceFile('icon.png')
   if (pngPath) {
     const img = nativeImage.createFromPath(pngPath)
-    if (!img.isEmpty()) return img
-  }
-  const icoPath = resolveResourceFile('icon.ico')
-  if (icoPath) {
-    const img = nativeImage.createFromPath(icoPath)
-    if (!img.isEmpty()) return img
+    if (!img.isEmpty()) {
+      const { width, height } = img.getSize()
+      return width > 256 || height > 256
+        ? img.resize({ width: 256, height: 256, quality: 'best' })
+        : img
+    }
   }
   return undefined
 }
 
 /**
- * Explicitly apply window icon + Windows taskbar AppUserModelDetails so the taskbar
- * never falls back to the default Electron icon in either dev or packaged exe runs.
+ * Explicitly apply a valid <=256x256 window icon and complete Windows AppUserModelDetails
+ * (including relaunchCommand + relaunchDisplayName required by Windows Shell for appIconPath).
  */
 export function applyWindowIcon(win: BrowserWindow): void {
   if (win.isDestroyed()) return
@@ -62,10 +75,15 @@ export function applyWindowIcon(win: BrowserWindow): void {
   }
   if (process.platform === 'win32') {
     const icoPath = resolveResourceFile('icon.ico')
+    const relaunchCommand = app.isPackaged
+      ? `"${process.execPath}"`
+      : `"${process.execPath}" "${app.getAppPath()}"`
     win.setAppDetails({
       appId: APP_USER_MODEL_ID,
-      appIconPath: icoPath ?? process.execPath,
-      appIconIndex: 0
+      appIconPath: app.isPackaged ? process.execPath : icoPath ?? process.execPath,
+      appIconIndex: 0,
+      relaunchCommand,
+      relaunchDisplayName: 'SiteSign'
     })
   }
 }

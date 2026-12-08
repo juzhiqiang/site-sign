@@ -230,6 +230,9 @@ if (!gotSingleInstanceLock) {
     applyWindowIcon(mainWindow)
 
     mainWindow.once('ready-to-show', () => {
+      if (mainWindow) {
+        applyWindowIcon(mainWindow)
+      }
       if (!startHidden) {
         showMainWindow()
       }
