@@ -408,7 +408,7 @@ export class IdentityManager {
         cleanup()
         this.loginWindows.delete(provider)
         if (!win.isDestroyed()) {
-          win.close()
+          win.destroy()
         }
         resolve(state)
       }
