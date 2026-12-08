@@ -27,6 +27,10 @@ body {
   font-optical-sizing: auto;
   color: var(--text-primary);
   background-color: var(--bg-canvas);
+  background-image:
+    radial-gradient(920px 380px at 14% -6%, var(--bg-ambient-1), transparent 64%),
+    radial-gradient(760px 340px at 88% -8%, var(--bg-ambient-2), transparent 62%);
+  background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   overflow-x: hidden;
@@ -69,7 +73,6 @@ p {
   letter-spacing: 0;
 }
 
-/* design.md: Focus Blue (#0071e3) 2px solid keyboard focus ring */
 :focus-visible {
   outline: 2px solid var(--accent-focus);
   outline-offset: 2px;

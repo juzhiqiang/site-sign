@@ -1,4 +1,4 @@
-/* Native top-layer <dialog> slide-over sheet */
+/* Native top-layer <dialog> frosted slide-over sheet */
 .drawer-dialog {
   position: fixed;
   inset: 0 0 0 auto;
@@ -82,6 +82,8 @@
   width: 100%;
   height: 100%;
   background-color: var(--surface-drawer);
+  backdrop-filter: var(--blur-chrome);
+  -webkit-backdrop-filter: var(--blur-chrome);
   border-left: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-drawer);
   display: flex;
@@ -179,18 +181,21 @@
   padding: 8px 12px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  background-color: var(--surface-elevated);
+  background-color: var(--surface-control);
+  box-shadow: var(--shadow-inset);
   color: var(--text-primary);
   font-size: var(--text-body);
-  transition: border-color var(--dur-fast) var(--ease-out);
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
 }
 
 .text-input:focus,
 .select-input:focus,
 .textarea-input:focus {
-  outline: 2px solid var(--accent-focus);
-  outline-offset: -1px;
+  outline: none;
   border-color: var(--accent-focus);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .textarea-input {
@@ -269,6 +274,7 @@
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   background-color: var(--surface-elevated);
+  box-shadow: var(--shadow-control);
 }
 
 .account-card-head {

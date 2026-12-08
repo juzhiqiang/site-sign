@@ -1,4 +1,4 @@
-/* Embedded in-app browser workspace (WebContentsView sits cleanly inside .embedded-browser-stage) */
+/* Embedded in-app browser workspace */
 .browser-workspace {
   flex: 1;
   width: 100%;
@@ -18,6 +18,7 @@
   background-color: var(--surface-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
 }
 
@@ -52,23 +53,25 @@
   min-width: 140px;
 }
 
-/* design.md: search-input pill grammar */
 .browser-address-input {
   width: 100%;
   height: 32px;
   padding: 0 14px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-pill);
-  background-color: var(--surface-elevated);
+  background-color: var(--surface-control);
+  box-shadow: var(--shadow-inset);
   color: var(--text-primary);
   font-size: var(--text-sm);
-  transition: border-color var(--dur-fast) var(--ease-out);
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
 }
 
 .browser-address-input:focus {
-  outline: 2px solid var(--accent-focus);
-  outline-offset: -1px;
+  outline: none;
   border-color: var(--accent-focus);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .browser-site-select {
@@ -77,7 +80,8 @@
   padding: 0 10px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  background-color: var(--surface-elevated);
+  background-color: var(--surface-control);
+  box-shadow: var(--shadow-control);
   color: var(--text-primary);
   font-size: var(--text-sm);
   font-weight: 400;

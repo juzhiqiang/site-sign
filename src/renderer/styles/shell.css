@@ -5,7 +5,7 @@
   flex-direction: column;
 }
 
-/* Frosted sticky navigation bar (design.md: sub-nav-frosted 52px, zero drop shadow, 1px hairline) */
+/* Frosted glass sticky navigation bar (52px, subtle chrome depth) */
 .topbar {
   position: sticky;
   top: 0;
@@ -15,6 +15,7 @@
   backdrop-filter: var(--blur-chrome);
   -webkit-backdrop-filter: var(--blur-chrome);
   border-bottom: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-chrome);
 }
 
 .topbar-inner {
@@ -46,6 +47,7 @@
   width: 28px;
   height: 28px;
   border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-accent);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -57,11 +59,11 @@
   font-family: var(--font-display);
   font-size: var(--text-brand);
   font-weight: 600;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.024em;
   color: var(--text-primary);
 }
 
-/* Flat segmented navigation bar (surface separation, zero shadows) */
+/* Recessed segmented toolbar navigation with floating active pill */
 .nav-tabs {
   display: inline-flex;
   align-items: center;
@@ -70,6 +72,7 @@
   border-radius: var(--radius-md);
   background-color: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-inset);
 }
 
 .nav-tab {
@@ -90,7 +93,7 @@
   transition:
     color var(--dur-fast) var(--ease-out),
     background-color var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out),
     transform var(--dur-press) var(--ease-out);
 }
 
@@ -99,10 +102,11 @@
 }
 
 .nav-tab[aria-selected='true'] {
-  background-color: var(--surface-elevated);
+  background-color: var(--surface-control);
   border-color: var(--border-subtle);
   color: var(--text-primary);
   font-weight: 600;
+  box-shadow: var(--shadow-pill);
 }
 
 .topbar-right {
@@ -131,12 +135,15 @@
   gap: 12px;
 }
 
-/* Flat utility card Identity Health Ribbon (design.md: store-utility-card 18px radius + 1px hairline) */
+/* Tactile ceramic-glass Identity Health Ribbon */
 .identity-strip {
   background-color: var(--surface-elevated);
+  backdrop-filter: var(--blur-sheet);
+  -webkit-backdrop-filter: var(--blur-sheet);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
-  padding: 14px 20px;
+  box-shadow: var(--shadow-card);
+  padding: 13px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -189,10 +196,11 @@
 
 .identity-link-action {
   height: 30px;
-  padding: 0 11px;
+  padding: 0 12px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border-subtle);
   background-color: var(--surface-control);
+  box-shadow: var(--shadow-control);
   color: var(--accent-link);
   font-size: var(--text-sm);
   font-weight: 400;
@@ -214,6 +222,7 @@
 .identity-link-action.urgent {
   border-color: var(--status-danger-border);
   background-color: var(--status-danger-bg);
+  box-shadow: none;
   color: var(--status-danger-fg);
   font-weight: 600;
 }
@@ -233,11 +242,11 @@
 }
 
 .progress-track {
-  width: 60px;
-  height: 5px;
+  width: 64px;
+  height: 6px;
   border-radius: var(--radius-pill);
   background-color: var(--surface-subtle);
-  border: 1px solid var(--border-divider);
+  box-shadow: var(--shadow-inset);
   overflow: hidden;
   display: inline-block;
 }
@@ -246,7 +255,7 @@
   display: block;
   height: 100%;
   border-radius: var(--radius-pill);
-  background-color: var(--accent-primary);
+  background: linear-gradient(90deg, var(--accent-primary) 0%, var(--accent-primary-top) 100%);
   transition: width 320ms var(--ease-out);
 }
 
@@ -270,6 +279,9 @@
   padding: 12px 18px;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border-subtle);
+  backdrop-filter: var(--blur-sheet);
+  -webkit-backdrop-filter: var(--blur-sheet);
+  box-shadow: var(--shadow-card);
   display: flex;
   align-items: center;
   justify-content: space-between;

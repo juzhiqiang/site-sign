@@ -1,10 +1,13 @@
-/* Logs view (flat two-pane utility card, 18px radius + 1px hairline) */
+/* Logs view (tactile ceramic two-pane split) */
 .logs-grid {
   display: grid;
   grid-template-columns: 316px 1fr;
   background-color: var(--surface-elevated);
+  backdrop-filter: var(--blur-sheet);
+  -webkit-backdrop-filter: var(--blur-sheet);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
   min-height: 480px;
   overflow: hidden;
 }
@@ -33,6 +36,7 @@
   transition:
     background-color var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out),
     transform var(--dur-press) var(--ease-out);
 }
 
@@ -41,8 +45,9 @@
 }
 
 .run-list-item.active {
-  background-color: var(--surface-elevated);
-  border-color: var(--accent-focus);
+  background-color: var(--surface-control);
+  border-color: var(--border-subtle);
+  box-shadow: var(--shadow-pill);
 }
 
 .run-item-top {
@@ -123,6 +128,7 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background-color: var(--surface-tile-alt);
+  box-shadow: var(--shadow-control);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -160,12 +166,13 @@
   height: auto;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-photo);
 }
 
 .verify-inline-note {
   margin-left: 8px;
   font-size: var(--text-sm);
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .verify-inline-note.verified {
@@ -176,7 +183,7 @@
   color: var(--text-tertiary);
 }
 
-/* Settings view (Apple store-utility-card grouped sheets, 18px radius + 1px hairline) */
+/* Settings view (macOS System Settings grouped ceramic sheets) */
 .settings-stack {
   display: flex;
   flex-direction: column;
@@ -201,8 +208,11 @@
 
 .settings-card {
   background-color: var(--surface-elevated);
+  backdrop-filter: var(--blur-sheet);
+  -webkit-backdrop-filter: var(--blur-sheet);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
   padding: 4px 24px;
 }
 
@@ -255,7 +265,8 @@
   padding: 5px 11px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border-subtle);
-  background-color: var(--surface-subtle);
+  background-color: var(--surface-control);
+  box-shadow: var(--shadow-control);
   font-size: var(--text-sm);
   font-weight: 600;
 }
@@ -274,16 +285,19 @@
   padding: 6px 10px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  background-color: var(--surface-elevated);
+  background-color: var(--surface-control);
+  box-shadow: var(--shadow-inset);
   font-size: var(--text-body);
   text-align: right;
-  transition: border-color var(--dur-fast) var(--ease-out);
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
 }
 
 .number-input:focus {
-  outline: 2px solid var(--accent-focus);
-  outline-offset: -1px;
+  outline: none;
   border-color: var(--accent-focus);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .settings-actions-row {
