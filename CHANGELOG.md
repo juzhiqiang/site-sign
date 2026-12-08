@@ -2,6 +2,17 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.0.4] - 2026-12-09
+
+### Added
+- 失败现场自动留证：签到失败时自动保存压缩 PNG 截图（`<dataDir>/evidence/`）与页面 URL、标题、提示及可见按钮摘要，在「执行日志」详情中支持按需展开预览，并随日志保留天数与清空日志自动回收孤儿截图；安全 IPC 校验彻底阻断路径穿越。
+- 站点侧 OAuth 故障识别与自动暂停：自动识别 `unauthorized_client`、`invalid_client`、`redirect_uri_mismatch`、`invalid_scope` 等目标站服务端 OAuth 异常，工作台与日志清晰展示「站点侧故障」状态，连续 3 天命中自动暂停该站点避免每日空跑。
+- 签到结果验账可信度标注：区分余额验账确认（`已验账`）、动作响应确认与静态文案/访问推断（`未验账`），便于一眼识别哪些「今日已签」尚未经余额核验。
+- 真实站点形态 E2E 回归用例：在 `mock-sites-server.ts` 与 `app.e2e.spec.ts` 新增弹窗登录 + `role="checkbox"` 协议框 + 宣传卡片防误点 + 静态规则文案差分、折叠账密表单、站点侧 OAuth 故障及失败截图回放的端到端测试。
+
+### Fixed
+- 优化弹窗登录触发器匹配优先级，优先点击顶部明确的「登录 / 注册」按钮而非长文案宣传卡片。
+
 ## [1.0.3] - 2026-12-08
 
 ### Changed
