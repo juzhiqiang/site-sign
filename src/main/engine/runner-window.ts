@@ -1,7 +1,7 @@
 import { BrowserWindow } from 'electron'
 import { attachCfHeaderTracker, clearHeaderSignal } from './cloudflare'
 import { getConfiguredBrowserSession, SHARED_BROWSER_PARTITION } from '../session/browser-session'
-import { resolveAppIconPath } from '../utils/app-icon'
+import { applyWindowIcon, createAppWindowIcon } from '../utils/app-icon'
 
 const MAX_POOLED_WINDOWS = 4
 
@@ -45,7 +45,7 @@ export class RunnerWindowManager {
     const ses = getConfiguredBrowserSession(partition)
     attachCfHeaderTracker(ses)
 
-    const appIcon = resolveAppIconPath()
+    const appIcon = createAppWindowIcon()
     const win = new BrowserWindow({
       width: 1120,
       height: 780,
@@ -61,6 +61,7 @@ export class RunnerWindowManager {
         backgroundThrottling: false
       }
     })
+    applyWindowIcon(win)
 
     // Allow OAuth popups in the exact same partition so window.opener stays intact
     win.webContents.setWindowOpenHandler(() => ({
@@ -82,6 +83,7 @@ export class RunnerWindowManager {
     }))
 
     win.webContents.on('did-create-window', (childWin) => {
+      applyWindowIcon(childWin)
       this.popupWindows.add(childWin)
       attachCfHeaderTracker(childWin.webContents.session)
       childWin.once('closed', () => {

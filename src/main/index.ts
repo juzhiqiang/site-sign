@@ -13,9 +13,10 @@ import { configureGlobalBrowserIdentity } from './session/browser-session'
 import { IdentityManager } from './session/identity-manager'
 import { AppRepository } from './storage/repository'
 import { TrayManager } from './tray/tray-manager'
-import { resolveAppIconPath } from './utils/app-icon'
+import { APP_USER_MODEL_ID, applyWindowIcon, createAppWindowIcon } from './utils/app-icon'
 
 configureGlobalBrowserIdentity()
+app.setAppUserModelId(APP_USER_MODEL_ID)
 
 if (process.env.SITESIGN_USER_DATA_DIR) {
   app.setPath('userData', process.env.SITESIGN_USER_DATA_DIR)
@@ -42,7 +43,7 @@ if (!gotSingleInstanceLock) {
   })
 
   app.whenReady().then(() => {
-    app.setAppUserModelId('com.sitesign.desktop')
+    app.setAppUserModelId(APP_USER_MODEL_ID)
 
     const dataDir = path.join(app.getPath('userData'), 'data')
     const repo = new AppRepository(dataDir)
@@ -216,8 +217,8 @@ if (!gotSingleInstanceLock) {
       minHeight: 640,
       show: false,
       title: 'SiteSign 自动签到控制台',
-      backgroundColor: nativeTheme.shouldUseDarkColors ? '#0D1117' : '#EEF2F6',
-      icon: resolveAppIconPath(),
+      backgroundColor: nativeTheme.shouldUseDarkColors ? '#000000' : '#f5f5f7',
+      icon: createAppWindowIcon(),
       autoHideMenuBar: true,
       webPreferences: {
         preload: path.join(__dirname, '../preload/index.cjs'),
@@ -226,6 +227,7 @@ if (!gotSingleInstanceLock) {
         sandbox: true
       }
     })
+    applyWindowIcon(mainWindow)
 
     mainWindow.once('ready-to-show', () => {
       if (!startHidden) {

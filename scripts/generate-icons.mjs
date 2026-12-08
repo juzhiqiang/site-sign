@@ -9,9 +9,64 @@ const rootDir = path.resolve(__dirname, '..')
 const resourcesDir = path.join(rootDir, 'resources')
 
 /**
- * Pack PNG buffers into a standard multi-resolution Windows ICO (PNG-in-ICO).
+ * Encode raw RGBA pixel data (top-down) into a standard Windows 32-bit BGRA DIB
+ * (BITMAPINFOHEADER + bottom-up BGRA XOR bitmap + 1-bit AND mask).
+ * Required for maximum Win32 LoadImageW / taskbar / Explorer compatibility for < 256px frames.
  */
-function buildIcoFromPngs(entries) {
+function buildBmpDibFromRgba(size, rgbaBuffer) {
+  const headerSize = 40
+  const xorRowStride = size * 4
+  const xorSize = xorRowStride * size
+  const andRowStride = Math.ceil(size / 32) * 4
+  const andSize = andRowStride * size
+
+  const buf = Buffer.alloc(headerSize + xorSize + andSize)
+  buf.writeUInt32LE(headerSize, 0) // biSize
+  buf.writeInt32LE(size, 4) // biWidth
+  buf.writeInt32LE(size * 2, 8) // biHeight (doubled for XOR + AND masks)
+  buf.writeUInt16LE(1, 12) // biPlanes
+  buf.writeUInt16LE(32, 14) // biBitCount
+  buf.writeUInt32LE(0, 16) // biCompression (BI_RGB)
+  buf.writeUInt32LE(xorSize + andSize, 20) // biSizeImage
+
+  // Bottom-up BGRA pixels
+  let dstRowOffset = headerSize
+  for (let y = size - 1; y >= 0; y -= 1) {
+    const srcRowOffset = y * size * 4
+    for (let x = 0; x < size; x += 1) {
+      const si = srcRowOffset + x * 4
+      const di = dstRowOffset + x * 4
+      buf[di] = rgbaBuffer[si + 2] // B
+      buf[di + 1] = rgbaBuffer[si + 1] // G
+      buf[di + 2] = rgbaBuffer[si] // R
+      buf[di + 3] = rgbaBuffer[si + 3] // A
+    }
+    dstRowOffset += xorRowStride
+  }
+
+  // Bottom-up 1-bit AND mask (bit=1 where alpha===0)
+  const andBase = headerSize + xorSize
+  for (let y = size - 1; y >= 0; y -= 1) {
+    const dstY = size - 1 - y
+    const srcRowOffset = y * size * 4
+    const rowBase = andBase + dstY * andRowStride
+    for (let x = 0; x < size; x += 1) {
+      const alpha = rgbaBuffer[srcRowOffset + x * 4 + 3]
+      if (alpha === 0) {
+        const byteIndex = rowBase + (x >> 3)
+        const bitMask = 0x80 >> (x & 7)
+        buf[byteIndex] |= bitMask
+      }
+    }
+  }
+
+  return buf
+}
+
+/**
+ * Pack icon entries (32-bit DIB for <256px, PNG for 256px) into a standard Windows .ico file.
+ */
+function buildIcoFromEntries(entries) {
   const count = entries.length
   const headerSize = 6
   const dirEntrySize = 16
@@ -62,8 +117,8 @@ async function runInsideElectron() {
 
   await win.loadURL('data:text/html;charset=utf-8,<!doctype html><html><body></body></html>')
 
-  async function renderSvgToPng(svgMarkup, size) {
-    const dataUrl = await win.webContents.executeJavaScript(
+  async function renderSvg(svgMarkup, size) {
+    const result = await win.webContents.executeJavaScript(
       `(async () => {
         const svg = ${JSON.stringify(svgMarkup)};
         const size = ${size};
@@ -85,15 +140,19 @@ async function runInsideElectron() {
           ctx.imageSmoothingEnabled = true;
           ctx.imageSmoothingQuality = 'high';
           ctx.drawImage(img, 0, 0, size, size);
-          return canvas.toDataURL('image/png');
+          const pngBase64 = canvas.toDataURL('image/png').replace(/^data:image\\/png;base64,/, '');
+          const rgba = Array.from(ctx.getImageData(0, 0, size, size).data);
+          return { pngBase64, rgba };
         } finally {
           URL.revokeObjectURL(url);
         }
       })()`,
       true
     )
-    const base64 = dataUrl.replace(/^data:image\/png;base64,/, '')
-    return Buffer.from(base64, 'base64')
+    return {
+      png: Buffer.from(result.pngBase64, 'base64'),
+      rgba: Buffer.from(result.rgba)
+    }
   }
 
   try {
@@ -101,26 +160,27 @@ async function runInsideElectron() {
     const traySvg = fs.readFileSync(path.join(resourcesDir, 'tray-icon.svg'), 'utf-8')
 
     // 1. High-res app icon (512x512 PNG)
-    const icon512 = await renderSvgToPng(iconSvg, 512)
+    const icon512 = (await renderSvg(iconSvg, 512)).png
     fs.writeFileSync(path.join(resourcesDir, 'icon.png'), icon512)
 
     // 2. Crisp HiDPI system tray icon (64x64 PNG)
-    const tray64 = await renderSvgToPng(traySvg, 64)
+    const tray64 = (await renderSvg(traySvg, 64)).png
     fs.writeFileSync(path.join(resourcesDir, 'tray-icon.png'), tray64)
 
-    // 3. Multi-resolution Windows ICO (16..256)
+    // 3. Standard multi-resolution Windows ICO (DIB BMP for <=128px, PNG for 256px)
     const icoSizes = [16, 24, 32, 48, 64, 128, 256]
     const icoEntries = []
     for (const size of icoSizes) {
-      const source = size <= 24 ? traySvg : iconSvg
-      const buffer = await renderSvgToPng(source, size)
+      const source = size <= 32 ? traySvg : iconSvg
+      const rendered = await renderSvg(source, size)
+      const buffer = size >= 256 ? rendered.png : buildBmpDibFromRgba(size, rendered.rgba)
       icoEntries.push({ size, buffer })
     }
-    const icoBuffer = buildIcoFromPngs(icoEntries)
+    const icoBuffer = buildIcoFromEntries(icoEntries)
     fs.writeFileSync(path.join(resourcesDir, 'icon.ico'), icoBuffer)
 
     console.log(
-      `Generated icons: icon.png (${icon512.length} B), tray-icon.png (${tray64.length} B), icon.ico (${icoBuffer.length} B, ${icoSizes.length} frames)`
+      `Generated icons: icon.png (${icon512.length} B), tray-icon.png (${tray64.length} B), icon.ico (${icoBuffer.length} B, ${icoSizes.length} frames: DIB+PNG)`
     )
   } finally {
     win.destroy()
@@ -134,7 +194,6 @@ if (process.versions.electron) {
     process.exit(1)
   })
 } else {
-  // Spawn local Electron binary to run this exact script
   const require = createRequire(import.meta.url)
   const electronBinary = require('electron')
   const env = { ...process.env }

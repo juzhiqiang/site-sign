@@ -6,7 +6,7 @@ import {
   getConfiguredBrowserSession,
   getPartitionForProvider
 } from './browser-session'
-import { resolveAppIconPath } from '../utils/app-icon'
+import { applyWindowIcon, createAppWindowIcon } from '../utils/app-icon'
 
 export interface IdentityEndpoints {
   linuxdoBaseUrl: string
@@ -370,7 +370,7 @@ export class IdentityManager {
       height: 760,
       show: true,
       title: `登录 ${label} 完成后窗口将自动关闭`,
-      icon: resolveAppIconPath(),
+      icon: createAppWindowIcon(),
       autoHideMenuBar: true,
       webPreferences: {
         partition: providerPartition,
@@ -380,6 +380,7 @@ export class IdentityManager {
         backgroundThrottling: false
       }
     })
+    applyWindowIcon(win)
 
     this.loginWindows.set(provider, win)
     win.loadURL(loginUrl).catch(() => {})

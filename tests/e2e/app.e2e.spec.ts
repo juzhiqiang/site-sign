@@ -147,6 +147,7 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     delete env.ELECTRON_RUN_AS_NODE
     env.SITESIGN_E2E = '1'
     env.SITESIGN_DISABLE_TRAY = '1'
+    env.SITESIGN_DISABLE_STARTUP_CATCHUP = '1'
     env.SITESIGN_USER_DATA_DIR = userDataDir
     env.SITESIGN_LINUXDO_BASE_URL = mock.linuxdoBaseUrl
     env.SITESIGN_GITHUB_BASE_URL = mock.githubBaseUrl
