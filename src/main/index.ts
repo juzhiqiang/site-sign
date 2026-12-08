@@ -1,5 +1,4 @@
 import path from 'path'
-import fs from 'fs'
 import { app, BrowserWindow, nativeTheme, powerMonitor } from 'electron'
 import { formatLocalDate } from '../shared/date'
 import { IPC_CHANNELS } from '../shared/ipc'
@@ -14,6 +13,7 @@ import { configureGlobalBrowserIdentity } from './session/browser-session'
 import { IdentityManager } from './session/identity-manager'
 import { AppRepository } from './storage/repository'
 import { TrayManager } from './tray/tray-manager'
+import { resolveAppIconPath } from './utils/app-icon'
 
 configureGlobalBrowserIdentity()
 
@@ -26,16 +26,6 @@ const gotSingleInstanceLock = isTestMode ? true : app.requestSingleInstanceLock(
 
 let mainWindow: BrowserWindow | null = null
 let isQuitting = false
-
-function resolveAppIcon(): string | undefined {
-  const candidates = [
-    path.join(process.resourcesPath || '', 'resources', 'icon.png'),
-    path.join(process.resourcesPath || '', 'icon.png'),
-    path.join(app.getAppPath(), 'resources', 'icon.png'),
-    path.join(__dirname, '../../resources/icon.png')
-  ]
-  return candidates.find((p) => p && fs.existsSync(p))
-}
 
 function showMainWindow(): void {
   if (!mainWindow || mainWindow.isDestroyed()) return
@@ -227,7 +217,7 @@ if (!gotSingleInstanceLock) {
       show: false,
       title: 'SiteSign 自动签到控制台',
       backgroundColor: nativeTheme.shouldUseDarkColors ? '#0D1117' : '#EEF2F6',
-      icon: resolveAppIcon(),
+      icon: resolveAppIconPath(),
       autoHideMenuBar: true,
       webPreferences: {
         preload: path.join(__dirname, '../preload/index.cjs'),

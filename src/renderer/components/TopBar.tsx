@@ -1,5 +1,6 @@
-import { Check, FileText, Globe, LayoutList, Moon, Play, Settings, Square, Sun } from 'lucide-react'
+import { FileText, Globe, LayoutList, Moon, Play, Settings, Square, Sun } from 'lucide-react'
 import type { ActiveRunState } from '../../shared/types'
+import { BrandIcon } from './BrandIcon'
 
 export type AppView = 'sites' | 'logs' | 'settings' | 'browser'
 export type ThemePreference = 'system' | 'light' | 'dark'
@@ -37,7 +38,7 @@ export function TopBar({
         <div className="topbar-left">
           <div className="brand-mark">
             <span className="brand-glyph" aria-hidden="true">
-              <Check size={15} strokeWidth={2.6} />
+              <BrandIcon size={28} />
             </span>
             <span className="brand-title">SiteSign</span>
           </div>

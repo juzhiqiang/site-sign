@@ -46,12 +46,12 @@
   width: 28px;
   height: 28px;
   border-radius: 8px;
-  background: linear-gradient(155deg, var(--accent-primary-hover) 0%, var(--accent-primary) 100%);
-  color: var(--text-on-accent);
   box-shadow: var(--shadow-accent);
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
 }
 
 .brand-title {

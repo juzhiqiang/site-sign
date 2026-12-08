@@ -17,6 +17,7 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "verify": "pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run build",
+    "icons:generate": "node scripts/generate-icons.mjs",
     "package:dir": "pnpm run build && electron-builder --dir",
     "package:win": "pnpm run build && electron-builder --win",
     "package:mac": "pnpm run build && electron-builder --mac",

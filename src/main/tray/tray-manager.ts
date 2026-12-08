@@ -1,6 +1,4 @@
-import path from 'path'
-import fs from 'fs'
-import { app, Menu, nativeImage, Notification, Tray } from 'electron'
+import { Menu, Notification, Tray } from 'electron'
 import { isSiteCompletedToday } from '../../shared/site-utils'
 import type {
   AppSettings,
@@ -11,6 +9,7 @@ import type {
   SiteConfig,
   SiteDailyStatus
 } from '../../shared/types'
+import { createTrayIconImage, resolveNotificationIconPath } from '../utils/app-icon'
 
 export interface TrayCallbacks {
   onShowMainWindow: () => void
@@ -18,19 +17,6 @@ export interface TrayCallbacks {
   onOpenIdentityLogin: (provider: IdentityProvider) => void
   onFocusRunner: () => void
   onQuit: () => void
-}
-
-function resolveResourcePath(fileName: string): string {
-  const candidates = [
-    path.join(process.resourcesPath || '', 'resources', fileName),
-    path.join(process.resourcesPath || '', fileName),
-    path.join(app.getAppPath(), 'resources', fileName),
-    path.join(__dirname, '../../resources', fileName)
-  ]
-  for (const p of candidates) {
-    if (p && fs.existsSync(p)) return p
-  }
-  return candidates[0]
 }
 
 export class TrayManager {
@@ -45,10 +31,7 @@ export class TrayManager {
 
   init(): void {
     if (this.tray || process.env.SITESIGN_DISABLE_TRAY === '1') return
-    const iconPath = resolveResourcePath('tray-icon.png')
-    const icon = fs.existsSync(iconPath)
-      ? nativeImage.createFromPath(iconPath)
-      : nativeImage.createEmpty()
+    const icon = createTrayIconImage()
 
     this.tray = new Tray(icon)
     this.tray.setToolTip('SiteSign 自动签到控制台')
@@ -127,7 +110,8 @@ export class TrayManager {
     this.hasShownMinimizeHint = true
     const n = new Notification({
       title: 'SiteSign 已最小化到系统托盘',
-      body: '应用将在后台保持定时签到，点击托盘图标可随时恢复窗口。'
+      body: '应用将在后台保持定时签到，点击托盘图标可随时恢复窗口。',
+      icon: resolveNotificationIconPath()
     })
     n.on('click', () => this.callbacks.onShowMainWindow())
     n.show()
@@ -138,7 +122,8 @@ export class TrayManager {
     const names = providers.map((p) => (p === 'linuxdo' ? 'Linux.do' : 'GitHub')).join('、')
     const n = new Notification({
       title: `${names} 登录已失效`,
-      body: `已跳过 ${skippedCount} 个依赖站点，点击立即打开登录窗口。`
+      body: `已跳过 ${skippedCount} 个依赖站点，点击立即打开登录窗口。`,
+      icon: resolveNotificationIconPath()
     })
     n.on('click', () => {
       this.callbacks.onShowMainWindow()
@@ -153,7 +138,8 @@ export class TrayManager {
     if (!settings.notifyOnAttention || !Notification.isSupported()) return
     const n = new Notification({
       title: `${siteName} 需要 Cloudflare 确认`,
-      body: `${reason}，点击切换至验证窗口完成确认。`
+      body: `${reason}，点击切换至验证窗口完成确认。`,
+      icon: resolveNotificationIconPath()
     })
     n.on('click', () => this.callbacks.onFocusRunner())
     n.show()
@@ -168,7 +154,8 @@ export class TrayManager {
     const suffix = items.length > 3 ? ` 等 ${items.length} 项` : ''
     const n = new Notification({
       title: `有 ${items.length} 项签到待人工接力`,
-      body: `${names}${suffix} 需人工确认，其余自动站点已完成，点击打开工作台统一处理。`
+      body: `${names}${suffix} 需人工确认，其余自动站点已完成，点击打开工作台统一处理。`,
+      icon: resolveNotificationIconPath()
     })
     n.on('click', () => this.callbacks.onShowMainWindow())
     n.show()
@@ -186,7 +173,8 @@ export class TrayManager {
 
     const n = new Notification({
       title: 'SiteSign 签到批次完成',
-      body: `本次共处理 ${run.results.length} 个站点：${parts.join('，')}。`
+      body: `本次共处理 ${run.results.length} 个站点：${parts.join('，')}。`,
+      icon: resolveNotificationIconPath()
     })
     n.on('click', () => this.callbacks.onShowMainWindow())
     n.show()

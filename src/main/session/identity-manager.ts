@@ -6,6 +6,7 @@ import {
   getConfiguredBrowserSession,
   getPartitionForProvider
 } from './browser-session'
+import { resolveAppIconPath } from '../utils/app-icon'
 
 export interface IdentityEndpoints {
   linuxdoBaseUrl: string
@@ -369,6 +370,7 @@ export class IdentityManager {
       height: 760,
       show: true,
       title: `登录 ${label} 完成后窗口将自动关闭`,
+      icon: resolveAppIconPath(),
       autoHideMenuBar: true,
       webPreferences: {
         partition: providerPartition,

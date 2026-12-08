@@ -17,9 +17,10 @@ extraResources:
     to: resources
     filter:
       - '*.png'
+      - '*.ico'
 
 win:
-  icon: resources/icon.png
+  icon: resources/icon.ico
   signExecutable: false
   target:
     - target: nsis

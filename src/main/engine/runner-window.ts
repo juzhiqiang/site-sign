@@ -1,6 +1,7 @@
 import { BrowserWindow } from 'electron'
 import { attachCfHeaderTracker, clearHeaderSignal } from './cloudflare'
 import { getConfiguredBrowserSession, SHARED_BROWSER_PARTITION } from '../session/browser-session'
+import { resolveAppIconPath } from '../utils/app-icon'
 
 const MAX_POOLED_WINDOWS = 4
 
@@ -44,11 +45,13 @@ export class RunnerWindowManager {
     const ses = getConfiguredBrowserSession(partition)
     attachCfHeaderTracker(ses)
 
+    const appIcon = resolveAppIconPath()
     const win = new BrowserWindow({
       width: 1120,
       height: 780,
       show: visible,
       title: 'SiteSign 执行窗口',
+      icon: appIcon,
       autoHideMenuBar: true,
       webPreferences: {
         partition,
@@ -66,6 +69,7 @@ export class RunnerWindowManager {
         width: 980,
         height: 720,
         show: visible,
+        icon: appIcon,
         autoHideMenuBar: true,
         webPreferences: {
           partition,
