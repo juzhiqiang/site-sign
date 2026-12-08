@@ -2,6 +2,15 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.0.1] - 2026-12-08
+
+### Changed
+- 拆分前端大体积组件（`SiteDrawer`、`SettingsView`、`SitesWorkspace`、`LogsView`）与样式模块（`layout.css` 拆分为 6 个按功能域划分的样式文件），并补充表单模型单元测试。
+- 调整 `electron-builder.yml` 为 `win.signExecutable: false`，在无代码签名证书环境下保留 `.exe` 图标与元数据嵌入。
+
+### Fixed
+- 修复 OAuth 登录完成时临时登录窗口销毁竞态，确保验证通过后即时关闭窗口不滞留。
+
 ## [1.0.0] - 2026-12-08
 
 ### Added
