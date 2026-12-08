@@ -4,10 +4,10 @@ import type { SiteConfig, SitePreset } from '../shared/types'
 import { ActionBanner } from './components/ActionBanner'
 import { EmbeddedBrowserView } from './components/EmbeddedBrowserView'
 import { IdentityHealthStrip } from './components/IdentityHealthStrip'
-import { LogsView } from './components/LogsView'
-import { SettingsView } from './components/SettingsView'
-import { SiteDrawer } from './components/SiteDrawer'
-import { SitesWorkspace } from './components/SitesWorkspace'
+import { LogsView } from './components/logs/LogsView'
+import { SettingsView } from './components/settings/SettingsView'
+import { SiteDrawer } from './components/site-drawer/SiteDrawer'
+import { SitesWorkspace } from './components/sites/SitesWorkspace'
 import { TopBar, type AppView, type ThemePreference } from './components/TopBar'
 import { useAppStore } from './hooks/useAppStore'
 
@@ -27,6 +27,7 @@ export function App() {
   const store = useAppStore()
   const [activeView, setActiveView] = useState<AppView>('sites')
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [drawerSession, setDrawerSession] = useState(0)
   const [editingSite, setEditingSite] = useState<SiteConfig | null>(null)
   const [drawerPreset, setDrawerPreset] = useState<SitePreset | null>(null)
   const [theme, setTheme] = useState<ThemePreference>(readInitialTheme)
@@ -108,12 +109,14 @@ export function App() {
   const handleOpenAddSite = (preset?: SitePreset): void => {
     setEditingSite(null)
     setDrawerPreset(preset ?? null)
+    setDrawerSession((n) => n + 1)
     setDrawerOpen(true)
   }
 
   const handleOpenEditSite = (site: SiteConfig): void => {
     setDrawerPreset(null)
     setEditingSite(site)
+    setDrawerSession((n) => n + 1)
     setDrawerOpen(true)
   }
 
@@ -239,6 +242,7 @@ export function App() {
 
       <SiteDrawer
         open={drawerOpen}
+        sessionKey={drawerSession}
         editingSite={editingSite}
         initialPreset={drawerPreset}
         onClose={() => setDrawerOpen(false)}

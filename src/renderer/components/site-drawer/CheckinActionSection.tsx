@@ -1,0 +1,213 @@
+import type { CheckinActionMode } from '../../../shared/types'
+import type { DrawerFormState } from './form-model'
+
+interface CheckinActionSectionProps {
+  form: DrawerFormState
+  onPatch: (patch: Partial<DrawerFormState>) => void
+}
+
+export function CheckinActionSection({ form, onPatch }: CheckinActionSectionProps) {
+  if (form.authType === 'manual') return null
+
+  return (
+    <div className="form-section">
+      <h3 className="section-heading">签到动作与判定</h3>
+
+      <div className="field-row">
+        <div className="field">
+          <label className="field-label" htmlFor="checkin-mode">
+            触发方式
+          </label>
+          <select
+            id="checkin-mode"
+            className="select-input"
+            value={form.mode}
+            onChange={(e) => onPatch({ mode: e.target.value as CheckinActionMode })}
+            data-testid="select-checkin-mode"
+          >
+            <option value="click">点击页面签到按钮</option>
+            <option value="fetch">页面上下文调用接口 (fetch)</option>
+            <option value="visit">登录后访问页面即签到</option>
+            <option value="steps">自定义动作链 (Recipe DSL)</option>
+            <option value="manual">自动登录后手动签到</option>
+          </select>
+        </div>
+
+        <div className="field">
+          <label className="field-label" htmlFor="cf-wait">
+            Cloudflare 静默等待秒数（可选）
+          </label>
+          <input
+            id="cf-wait"
+            type="number"
+            min={2}
+            max={60}
+            className="text-input tabular"
+            value={form.cfAutoWaitSeconds}
+            onChange={(e) => onPatch({ cfAutoWaitSeconds: e.target.value })}
+            placeholder="默认跟随全局设置"
+          />
+        </div>
+      </div>
+
+      {form.mode === 'click' && (
+        <div className="field-row">
+          <div className="field">
+            <label className="field-label" htmlFor="btn-text">
+              签到按钮文本
+            </label>
+            <input
+              id="btn-text"
+              className="text-input"
+              value={form.buttonText}
+              onChange={(e) => onPatch({ buttonText: e.target.value })}
+              placeholder="签到"
+            />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="btn-selector">
+              签到按钮 CSS 选择器（可选）
+            </label>
+            <input
+              id="btn-selector"
+              className="text-input mono-input"
+              value={form.buttonSelector}
+              onChange={(e) => onPatch({ buttonSelector: e.target.value })}
+              placeholder="#checkin-btn"
+            />
+          </div>
+        </div>
+      )}
+
+      {form.mode === 'fetch' && (
+        <>
+          <div className="field-row">
+            <div className="field">
+              <label className="field-label" htmlFor="fetch-url">
+                签到接口路径 / URL
+              </label>
+              <input
+                id="fetch-url"
+                className="text-input mono-input"
+                value={form.fetchUrl}
+                onChange={(e) => onPatch({ fetchUrl: e.target.value })}
+                placeholder="/api/user/checkin"
+              />
+            </div>
+            <div className="field">
+              <label className="field-label" htmlFor="fetch-method">
+                请求方法
+              </label>
+              <select
+                id="fetch-method"
+                className="select-input"
+                value={form.fetchMethod}
+                onChange={(e) => onPatch({ fetchMethod: e.target.value as 'GET' | 'POST' })}
+              >
+                <option value="POST">POST</option>
+                <option value="GET">GET</option>
+              </select>
+            </div>
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="fetch-headers">
+              自定义请求头 JSON（可选）
+            </label>
+            <textarea
+              id="fetch-headers"
+              className="textarea-input mono-input"
+              rows={2}
+              value={form.fetchHeadersJson}
+              onChange={(e) => onPatch({ fetchHeadersJson: e.target.value })}
+              placeholder='{"X-Requested-With":"XMLHttpRequest"}'
+            />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="fetch-body">
+              请求体 JSON（可选）
+            </label>
+            <textarea
+              id="fetch-body"
+              className="textarea-input mono-input"
+              value={form.fetchBody}
+              onChange={(e) => onPatch({ fetchBody: e.target.value })}
+              placeholder='{"action":"checkin"}'
+            />
+          </div>
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              checked={form.extractNewApiUserHeader}
+              onChange={(e) => onPatch({ extractNewApiUserHeader: e.target.checked })}
+            />
+            <span>自动从 localStorage 提取 New-Api-User 请求头</span>
+          </label>
+        </>
+      )}
+
+      {form.mode === 'manual' && (
+        <span className="field-hint">
+          程序会先按上方认证模式自动登录，单站执行完成后立即在内置浏览器打开目标页（批量执行时归入顶部手工待办队列），由你手动签到并自动识别关键词或手动标记已签。
+        </span>
+      )}
+
+      {form.mode === 'steps' && (
+        <div className="field">
+          <label className="field-label" htmlFor="steps-json">
+            Recipe 动作链 JSON (goto / logout / login / click / extract_text / fill / fetch / wait / assert_text)
+          </label>
+          <textarea
+            id="steps-json"
+            className="textarea-input mono-input"
+            rows={6}
+            value={form.stepsJson}
+            onChange={(e) => onPatch({ stepsJson: e.target.value })}
+            placeholder='[{"type":"click","text":"签到"},{"type":"wait","ms":600},{"type":"extract_text","selector":".modal code","saveAs":"copied"},{"type":"fill","selector":".modal input","value":"{{copied}}"},{"type":"click","text":"确认"},{"type":"assert_text","keywords":["签到成功","已签到"]}]'
+          />
+        </div>
+      )}
+
+      <div className="field-row">
+        <div className="field">
+          <label className="field-label" htmlFor="logged-in-sel">
+            已登录校验选择器（可选）
+          </label>
+          <input
+            id="logged-in-sel"
+            className="text-input mono-input"
+            value={form.loggedInSelector}
+            onChange={(e) => onPatch({ loggedInSelector: e.target.value })}
+            placeholder="#current-user"
+          />
+        </div>
+        <div className="field">
+          <label className="field-label" htmlFor="settle-delay">
+            页面就绪额外等待 (ms)
+          </label>
+          <input
+            id="settle-delay"
+            type="number"
+            min={0}
+            max={5000}
+            className="text-input tabular"
+            value={form.settleDelayMs}
+            onChange={(e) => onPatch({ settleDelayMs: e.target.value })}
+          />
+        </div>
+      </div>
+
+      <div className="field">
+        <label className="field-label" htmlFor="login-patterns">
+          未登录跳转路径关键词（逗号分隔）
+        </label>
+        <input
+          id="login-patterns"
+          className="text-input mono-input"
+          value={form.loginRedirectPatterns}
+          onChange={(e) => onPatch({ loginRedirectPatterns: e.target.value })}
+          placeholder="/login, /signin"
+        />
+      </div>
+    </div>
+  )
+}

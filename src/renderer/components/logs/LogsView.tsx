@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { Activity, Trash2 } from 'lucide-react'
-import { formatLocalTimeWithSeconds } from '../../shared/date'
-import type { ActiveRunState, RunRecord } from '../../shared/types'
-import type { LiveLogItem } from '../hooks/useAppStore'
-import { getAuthTypeLabel, getSiteStatusMeta, getTriggerLabel } from './status-meta'
+import { formatLocalTimeWithSeconds } from '../../../shared/date'
+import type { ActiveRunState, RunRecord } from '../../../shared/types'
+import type { LiveLogItem } from '../../hooks/useAppStore'
+import { getSiteStatusMeta, getTriggerLabel } from '../status-meta'
+import { LiveLogsPanel } from './LiveLogsPanel'
+import { RunRecordDetail } from './RunRecordDetail'
 
 const LIVE_RUN_KEY = '__live__'
 
@@ -114,83 +116,9 @@ export function LogsView({ runs, activeRun, liveLogs, onClearLogs }: LogsViewPro
 
           <div className="logs-detail">
             {isViewingLive ? (
-              <div data-testid="live-logs-panel">
-                <div className="log-site-head" style={{ marginBottom: '14px' }}>
-                  <h2 className="section-heading">
-                    {activeRun.running
-                      ? `实时执行流: ${activeRun.currentSiteName || '初始化中'}`
-                      : '最近一次实时执行流'}
-                  </h2>
-                  <span className={`status-cell ${activeRun.running ? activeMeta.tone : 'neutral'}`}>
-                    {activeRun.running ? activeMeta.label : '已结束'}
-                  </span>
-                </div>
-
-                {liveLogs.length === 0 ? (
-                  <p className="field-hint">正在等待执行引擎输出步骤日志...</p>
-                ) : (
-                  <div className="log-steps">
-                    {liveLogs.map((item) => (
-                      <div key={item.id} className={`log-step-line ${item.entry.level}`}>
-                        <span className="log-step-time tabular">
-                          {formatLocalTimeWithSeconds(item.entry.timestamp)}
-                        </span>
-                        {item.siteName && <span className="log-step-site">[{item.siteName}]</span>}
-                        <span>{item.entry.message}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+              <LiveLogsPanel activeRun={activeRun} liveLogs={liveLogs} />
             ) : (
-              selectedRun && (
-                <>
-                  <div className="log-site-head" style={{ marginBottom: '14px' }}>
-                    <h2 className="section-heading">
-                      {getTriggerLabel(selectedRun.trigger)} ({selectedRun.date})
-                    </h2>
-                    <span className="field-hint tabular">
-                      开始于 {formatLocalTimeWithSeconds(selectedRun.startedAt)}
-                    </span>
-                  </div>
-
-                  {selectedRun.results.map((item, resultIdx) => {
-                    const meta = getSiteStatusMeta(item.status)
-                    return (
-                      <div
-                        key={`${selectedRun.id}-${item.siteId}-${item.accountId ?? resultIdx}`}
-                        className="log-site-block"
-                      >
-                        <div className="log-site-head">
-                          <div>
-                            <span className="site-cell-name" style={{ display: 'inline' }}>
-                              {item.accountLabel ? `${item.siteName} (${item.accountLabel})` : item.siteName}
-                            </span>
-                            <span className="field-hint" style={{ marginLeft: '10px' }}>
-                              {getAuthTypeLabel(item.authType)} · 耗时 {(item.durationMs / 1000).toFixed(1)}s
-                              {item.balance?.delta !== undefined
-                                ? ` · 余额变化 ${item.balance.delta > 0 ? '+' : ''}${item.balance.delta}${item.balance.unit ? ` ${item.balance.unit}` : ''}`
-                                : ''}
-                            </span>
-                          </div>
-                          <span className={`status-cell ${meta.tone}`}>{meta.label}</span>
-                        </div>
-
-                        <div className="log-steps">
-                          {item.logs.map((step, idx) => (
-                            <div key={idx} className={`log-step-line ${step.level}`}>
-                              <span className="log-step-time tabular">
-                                {formatLocalTimeWithSeconds(step.timestamp)}
-                              </span>
-                              <span>{step.message}</span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )
-                  })}
-                </>
-              )
+              selectedRun && <RunRecordDetail run={selectedRun} />
             )}
           </div>
         </div>

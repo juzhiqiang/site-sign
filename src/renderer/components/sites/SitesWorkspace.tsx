@@ -1,0 +1,129 @@
+import { useState } from 'react'
+import { Plus } from 'lucide-react'
+import type {
+  ActiveRunState,
+  AuthType,
+  SiteConfig,
+  SiteDailyStatus,
+  SitePreset
+} from '../../../shared/types'
+import { SitesEmptyState } from './SitesEmptyState'
+import { SiteTableRow } from './SiteTableRow'
+
+type FilterKey = 'all' | AuthType
+
+interface SitesWorkspaceProps {
+  sites: SiteConfig[]
+  dailyStatus: Record<string, SiteDailyStatus>
+  activeRun: ActiveRunState
+  onAddSite: (preset?: SitePreset) => void
+  onEditSite: (site: SiteConfig) => void
+  onDeleteSite: (site: SiteConfig) => void
+  onToggleSite: (siteId: string, enabled: boolean) => void
+  onRunSingle: (siteId: string) => void
+  onOpenSite: (siteId: string) => void
+  onOpenManualSite: (siteId: string) => void
+  onMarkManualSigned: (siteId: string) => void
+}
+
+const FILTERS: Array<{ key: FilterKey; label: string }> = [
+  { key: 'all', label: '全部' },
+  { key: 'linuxdo', label: 'Linux.do' },
+  { key: 'github', label: 'GitHub' },
+  { key: 'password', label: '账号密码' },
+  { key: 'manual', label: '手动签到' }
+]
+
+export function SitesWorkspace({
+  sites,
+  dailyStatus,
+  activeRun,
+  onAddSite,
+  onEditSite,
+  onDeleteSite,
+  onToggleSite,
+  onRunSingle,
+  onOpenSite,
+  onOpenManualSite,
+  onMarkManualSigned
+}: SitesWorkspaceProps) {
+  const [filter, setFilter] = useState<FilterKey>('all')
+  const filteredSites = filter === 'all' ? sites : sites.filter((s) => s.authType === filter)
+
+  return (
+    <main className="workspace">
+      <div className="workspace-header">
+        <h1 className="page-title">站点签到列表</h1>
+
+        <div className="workspace-controls">
+          <div className="segmented" role="tablist" aria-label="按认证方式筛选">
+            {FILTERS.map((item) => {
+              const count =
+                item.key === 'all'
+                  ? sites.length
+                  : sites.filter((s) => s.authType === item.key).length
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  role="tab"
+                  className="segmented-item tabular"
+                  aria-selected={filter === item.key}
+                  onClick={() => setFilter(item.key)}
+                >
+                  {item.label} ({count})
+                </button>
+              )
+            })}
+          </div>
+
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => onAddSite()}
+            data-testid="btn-add-site"
+          >
+            <Plus size={15} strokeWidth={2} />
+            <span>添加站点</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="table-shell" tabIndex={0} role="region" aria-label="站点签到列表">
+        {filteredSites.length === 0 ? (
+          <SitesEmptyState hasAnySites={sites.length > 0} onAddSite={onAddSite} />
+        ) : (
+          <table className="sites-table">
+            <thead>
+              <tr>
+                <th className="col-toggle">启用</th>
+                <th className="col-name">站点名称</th>
+                <th className="col-auth">认证方式</th>
+                <th className="col-status">今日状态</th>
+                <th className="col-result">最近执行与结果</th>
+                <th className="col-actions">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredSites.map((site) => (
+                <SiteTableRow
+                  key={site.id}
+                  site={site}
+                  dailyStatus={dailyStatus}
+                  activeRun={activeRun}
+                  onToggleSite={onToggleSite}
+                  onRunSingle={onRunSingle}
+                  onOpenSite={onOpenSite}
+                  onOpenManualSite={onOpenManualSite}
+                  onMarkManualSigned={onMarkManualSigned}
+                  onEditSite={onEditSite}
+                  onDeleteSite={onDeleteSite}
+                />
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </main>
+  )
+}
