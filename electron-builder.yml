@@ -20,7 +20,7 @@ extraResources:
 
 win:
   icon: resources/icon.png
-  signAndEditExecutable: false
+  signExecutable: false
   target:
     - target: nsis
       arch:

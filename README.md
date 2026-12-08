@@ -75,7 +75,7 @@ pnpm run package:mac
 pnpm run package:linux
 ```
 
-> 注：`electron-builder.yml` 默认将 `win.signAndEditExecutable` 设为 `false`，方便在无代码签名证书或非管理员 Windows 环境下稳定构建。如发布正式签名版本，可配置代码签名证书环境变量并将该项改为 `true`。
+> 注：`electron-builder.yml` 默认将 `win.signExecutable` 设为 `false`，保留 `.exe` 图标与元数据嵌入的同时跳过代码签名，方便在无签名证书环境下本地构建。如发布正式签名版本，可配置代码签名证书环境变量并将该项改为 `true`。
 
 ## 目录结构
 
