@@ -1,0 +1,942 @@
+import type { BrowserWindow } from 'electron'
+
+export interface PageInspectionResult {
+  url: string
+  title: string
+  bodyText: string
+  observedTexts: string[]
+  hasLoggedInSelector: boolean
+  hasPasswordInput: boolean
+  matchedSuccess?: string
+  matchedAlready?: string
+  matchedFailure?: string
+}
+
+export async function startTransientTextObserver(win: BrowserWindow): Promise<void> {
+  if (win.isDestroyed()) return
+  try {
+    await win.webContents.executeJavaScript(
+      `(() => {
+        if (window.__sitesignTextObserver) {
+          try { window.__sitesignTextObserver.disconnect(); } catch {}
+        }
+        window.__sitesignObservedTexts = [];
+        const record = (text) => {
+          const clean = (text || '').replace(/\\s+/g, ' ').trim();
+          if (clean && clean.length <= 400 && !window.__sitesignObservedTexts.includes(clean)) {
+            window.__sitesignObservedTexts.push(clean);
+            if (window.__sitesignObservedTexts.length > 40) {
+              window.__sitesignObservedTexts.shift();
+            }
+          }
+        };
+        const observer = new MutationObserver((mutations) => {
+          for (const m of mutations) {
+            if (m.type === 'characterData' && m.target?.textContent) {
+              record(m.target.textContent);
+            }
+            for (const node of m.addedNodes || []) {
+              if (node.nodeType === 3) {
+                record(node.textContent);
+              } else if (node.nodeType === 1) {
+                record(node.innerText || node.textContent);
+              }
+            }
+          }
+        });
+        if (document.body) {
+          observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+        }
+        window.__sitesignTextObserver = observer;
+      })()`,
+      true
+    )
+  } catch {
+    // ignore transient navigation errors
+  }
+}
+
+export async function inspectPage(
+  win: BrowserWindow,
+  params: {
+    loggedInSelector?: string
+    successKeywords: string[]
+    alreadySignedKeywords: string[]
+    failureKeywords?: string[]
+  }
+): Promise<PageInspectionResult> {
+  const payload = JSON.stringify(params)
+  return await win.webContents.executeJavaScript(
+    `(() => {
+      const cfg = ${payload};
+      const bodyText = (document.body?.innerText || '').trim();
+      const observedList = Array.isArray(window.__sitesignObservedTexts)
+        ? window.__sitesignObservedTexts.slice(-20)
+        : [];
+      const observed = observedList.join(' | ');
+      const combined = observed ? bodyText + '\\n' + observed : bodyText;
+      const lower = combined.toLowerCase();
+      const findMatch = (list) => {
+        for (const kw of list || []) {
+          if (kw && lower.includes(kw.toLowerCase())) return kw;
+        }
+        return undefined;
+      };
+      const hasLoggedInSelector = cfg.loggedInSelector
+        ? Boolean(document.querySelector(cfg.loggedInSelector))
+        : false;
+      const pwdEl = document.querySelector('input[type="password"]');
+      const hasPasswordInput = Boolean(
+        pwdEl && pwdEl.getBoundingClientRect().height > 0 && window.getComputedStyle(pwdEl).display !== 'none'
+      );
+      return {
+        url: window.location.href || '',
+        title: document.title || '',
+        bodyText: combined.slice(0, 6000),
+        observedTexts: observedList,
+        hasLoggedInSelector,
+        hasPasswordInput,
+        matchedAlready: findMatch(cfg.alreadySignedKeywords),
+        matchedSuccess: findMatch(cfg.successKeywords),
+        matchedFailure: findMatch(cfg.failureKeywords)
+      };
+    })()`,
+    true
+  )
+}
+
+export async function clickBySelectorOrText(
+  win: BrowserWindow,
+  selector?: string,
+  text?: string,
+  options?: { excludeTexts?: string[] }
+): Promise<{ clicked: boolean; matchedLabel?: string; delivery?: 'native' | 'dom-fallback' }> {
+  const payload = JSON.stringify({
+    selector: selector?.trim() || '',
+    text: text?.trim() || '',
+    excludeTexts: (options?.excludeTexts ?? []).map((s) => s.trim().toLowerCase()).filter(Boolean)
+  })
+  const prepared = (await win.webContents.executeJavaScript(
+    `(() => {
+      const { selector, text, excludeTexts } = ${payload};
+      const isExcluded = (label) => {
+        if (!excludeTexts || excludeTexts.length === 0) return false;
+        const lower = label.toLowerCase();
+        return excludeTexts.some((ex) => ex && lower.includes(ex));
+      };
+      const isVisible = (el) => {
+        if (!el) return false;
+        const rect = el.getBoundingClientRect();
+        const style = window.getComputedStyle(el);
+        return (
+          rect.width > 0 &&
+          rect.height > 0 &&
+          style.visibility !== 'hidden' &&
+          style.display !== 'none' &&
+          style.pointerEvents !== 'none' &&
+          !el.disabled &&
+          el.getAttribute('aria-disabled') !== 'true'
+        );
+      };
+      const registerTarget = (el) => {
+        el.scrollIntoView({ block: 'center', behavior: 'instant' });
+        const label = (el.innerText || el.value || el.getAttribute('aria-label') || selector || text)
+          .replace(/\\s+/g, ' ')
+          .trim()
+          .slice(0, 80);
+        if (window.__sitesignClickTarget && window.__sitesignClickListener) {
+          try {
+            window.__sitesignClickTarget.removeEventListener('click', window.__sitesignClickListener, true);
+          } catch {}
+        }
+        window.__sitesignClickDelivered = false;
+        window.__sitesignClickTarget = el;
+        const onClick = () => {
+          window.__sitesignClickDelivered = true;
+        };
+        window.__sitesignClickListener = onClick;
+        el.addEventListener('click', onClick, { capture: true, once: true });
+        return { found: true, matchedLabel: label };
+      };
+
+      if (selector) {
+        try {
+          const direct = Array.from(document.querySelectorAll(selector)).find((el) => {
+            if (!isVisible(el)) return false;
+            const label = (el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
+            return !isExcluded(label);
+          });
+          if (direct) return registerTarget(direct);
+        } catch {}
+      }
+
+      if (text) {
+        const needle = text.toLowerCase();
+        // Prefer real buttons over links so sidebar navigation links never outrank primary action buttons
+        const buttonFirst = Array.from(
+          document.querySelectorAll('button, [role="button"], input[type="submit"], input[type="button"]')
+        ).filter(isVisible);
+        const linkFallback = Array.from(document.querySelectorAll('a')).filter(isVisible);
+        const pools = [buttonFirst, linkFallback];
+        const maxPartialLen = Math.max(28, needle.length + 20);
+        for (const candidates of pools) {
+          const exact = candidates.find((el) => {
+            const label = (el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+            return label === needle && !isExcluded(label);
+          });
+          if (exact) return registerTarget(exact);
+          const partials = candidates
+            .map((el) => ({
+              el,
+              label: (el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().toLowerCase()
+            }))
+            .filter((item) => item.label.includes(needle) && item.label.length <= maxPartialLen && !isExcluded(item.label))
+            .sort((a, b) => a.label.length - b.label.length);
+          if (partials.length > 0) return registerTarget(partials[0].el);
+        }
+      }
+
+      return { found: false };
+    })()`,
+    true
+  )) as { found: boolean; matchedLabel?: string }
+
+  if (!prepared.found || win.isDestroyed()) {
+    return { clicked: false }
+  }
+
+  // Wait briefly for scroll/layout to settle before measuring hit-test coordinates
+  await new Promise((r) => setTimeout(r, 50))
+  if (win.isDestroyed()) return { clicked: false }
+
+  const geometry = (await win.webContents.executeJavaScript(
+    `(() => {
+      const el = window.__sitesignClickTarget;
+      if (!el || !el.isConnected) return { valid: false };
+      const rect = el.getBoundingClientRect();
+      const cx = Math.round(rect.left + rect.width / 2);
+      const cy = Math.round(rect.top + rect.height / 2);
+      const inViewport = cx >= 0 && cy >= 0 && cx < window.innerWidth && cy < window.innerHeight;
+      let hitMatchesTarget = false;
+      if (inViewport) {
+        const hitEl = document.elementFromPoint(cx, cy);
+        hitMatchesTarget = Boolean(hitEl && (hitEl === el || el.contains(hitEl) || hitEl.contains(el)));
+      }
+      return { valid: true, x: cx, y: cy, inViewport, hitMatchesTarget };
+    })()`,
+    true
+  )) as { valid: boolean; x?: number; y?: number; inViewport?: boolean; hitMatchesTarget?: boolean }
+
+  if (!geometry.valid) {
+    return { clicked: false }
+  }
+
+  let nativeDelivered = false
+  // Only dispatch native sendInputEvent when the window is actually visible; on Windows,
+  // sendInputEvent on a hidden BrowserWindow can miss compositor hit-testing or un-hide the window.
+  if (
+    !win.isDestroyed() &&
+    win.isVisible() &&
+    geometry.inViewport &&
+    geometry.hitMatchesTarget &&
+    typeof geometry.x === 'number' &&
+    typeof geometry.y === 'number'
+  ) {
+    // Dispatch genuine Chromium input events (isTrusted: true, fires pointerdown/mousedown/mouseup/click)
+    win.webContents.sendInputEvent({ type: 'mouseMove', x: geometry.x, y: geometry.y })
+    win.webContents.sendInputEvent({
+      type: 'mouseDown',
+      x: geometry.x,
+      y: geometry.y,
+      button: 'left',
+      clickCount: 1
+    })
+    await new Promise((r) => setTimeout(r, 40))
+    if (!win.isDestroyed()) {
+      win.webContents.sendInputEvent({
+        type: 'mouseUp',
+        x: geometry.x,
+        y: geometry.y,
+        button: 'left',
+        clickCount: 1
+      })
+    }
+    await new Promise((r) => setTimeout(r, 80))
+    if (!win.isDestroyed()) {
+      nativeDelivered = (await win.webContents.executeJavaScript(
+        `Boolean(window.__sitesignClickDelivered)`,
+        true
+      )) as boolean
+    }
+  }
+
+  if (nativeDelivered) {
+    if (!win.isDestroyed()) {
+      await win.webContents
+        .executeJavaScript(
+          `(() => {
+            if (window.__sitesignClickTarget && window.__sitesignClickListener) {
+              try {
+                window.__sitesignClickTarget.removeEventListener('click', window.__sitesignClickListener, true);
+              } catch {}
+            }
+            window.__sitesignClickTarget = null;
+            window.__sitesignClickListener = null;
+          })()`,
+          true
+        )
+        .catch(() => {})
+    }
+    return { clicked: true, matchedLabel: prepared.matchedLabel, delivery: 'native' }
+  }
+
+  // Fallback: if hidden-window sendInputEvent was dropped or obscured, invoke DOM click directly on the exact element
+  if (!win.isDestroyed()) {
+    await win.webContents.executeJavaScript(
+      `(() => {
+        const el = window.__sitesignClickTarget;
+        if (el && window.__sitesignClickListener) {
+          try {
+            el.removeEventListener('click', window.__sitesignClickListener, true);
+          } catch {}
+        }
+        window.__sitesignClickTarget = null;
+        window.__sitesignClickListener = null;
+        if (!el || !el.isConnected) return false;
+        const rect = el.getBoundingClientRect();
+        const cx = Math.round(rect.left + rect.width / 2);
+        const cy = Math.round(rect.top + rect.height / 2);
+        try { el.focus({ preventScroll: true }); } catch {}
+        const opts = { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy, button: 0 };
+        try { el.dispatchEvent(new PointerEvent('pointerdown', { ...opts, pointerId: 1, pointerType: 'mouse', isPrimary: true })); } catch {}
+        try { el.dispatchEvent(new MouseEvent('mousedown', opts)); } catch {}
+        try { el.dispatchEvent(new PointerEvent('pointerup', { ...opts, pointerId: 1, pointerType: 'mouse', isPrimary: true })); } catch {}
+        try { el.dispatchEvent(new MouseEvent('mouseup', opts)); } catch {}
+        el.click();
+        return true;
+      })()`,
+      true
+    )
+  }
+
+  return { clicked: true, matchedLabel: prepared.matchedLabel, delivery: 'dom-fallback' }
+}
+
+export async function fillPasswordLoginForm(
+  win: BrowserWindow,
+  params: {
+    username: string
+    password: string
+    usernameSelector?: string
+    passwordSelector?: string
+  }
+): Promise<{ filled: boolean; error?: string }> {
+  const defaultUserSel =
+    'input[type="email"], input[name="username"], input[name="account"], input[name="login"], input[autocomplete="email"], input[autocomplete="username"], input[type="text"], input:not([type])'
+  const payload = JSON.stringify({
+    username: params.username,
+    password: params.password,
+    usernameSelector: params.usernameSelector?.trim()
+      ? `${params.usernameSelector.trim()}, ${defaultUserSel}`
+      : defaultUserSel,
+    passwordSelector: params.passwordSelector?.trim() || 'input[type="password"]'
+  })
+
+  return await win.webContents.executeJavaScript(
+    `(() => {
+      const cfg = ${payload};
+      const isVisible = (el) => {
+        if (!el) return false;
+        const rect = el.getBoundingClientRect();
+        const style = window.getComputedStyle(el);
+        return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+      };
+      const setNativeValue = (el, val) => {
+        const proto = Object.getPrototypeOf(el);
+        const descriptor = Object.getOwnPropertyDescriptor(proto, 'value')
+          || Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+        el.focus();
+        if (descriptor && descriptor.set) {
+          descriptor.set.call(el, val);
+        } else {
+          el.value = val;
+        }
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+
+      const userInput = Array.from(document.querySelectorAll(cfg.usernameSelector)).find(isVisible);
+      const passInput = Array.from(document.querySelectorAll(cfg.passwordSelector)).find(isVisible);
+      if (!userInput) return { filled: false, error: '未找到可见的账号输入框' };
+      if (!passInput) return { filled: false, error: '未找到可见的密码输入框' };
+
+      setNativeValue(userInput, cfg.username);
+      setNativeValue(passInput, cfg.password);
+      return { filled: true };
+    })()`,
+    true
+  )
+}
+
+export async function fillSingleInput(
+  win: BrowserWindow,
+  selector: string,
+  value: string
+): Promise<{ filled: boolean; error?: string }> {
+  const payload = JSON.stringify({ selector: selector.trim(), value })
+  return await win.webContents.executeJavaScript(
+    `(() => {
+      const cfg = ${payload};
+      const isVisible = (el) => {
+        if (!el) return false;
+        const rect = el.getBoundingClientRect();
+        const style = window.getComputedStyle(el);
+        return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none' && !el.disabled;
+      };
+      const all = Array.from(document.querySelectorAll(cfg.selector));
+      const el = all.find(isVisible) || all[0];
+      if (!el) return { filled: false, error: '未找到输入框元素' };
+      const proto = Object.getPrototypeOf(el);
+      const descriptor = Object.getOwnPropertyDescriptor(proto, 'value')
+        || Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
+        || Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+      el.focus();
+      if (descriptor && descriptor.set) {
+        descriptor.set.call(el, cfg.value);
+      } else {
+        el.value = cfg.value;
+      }
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return { filled: true };
+    })()`,
+    true
+  )
+}
+
+export async function extractTextFromSelector(
+  win: BrowserWindow,
+  selector: string,
+  regex?: string
+): Promise<{ found: boolean; text?: string; error?: string }> {
+  const payload = JSON.stringify({ selector: selector.trim(), regex: regex?.trim() || '' })
+  return await win.webContents.executeJavaScript(
+    `(() => {
+      const cfg = ${payload};
+      const isVisible = (el) => {
+        if (!el) return false;
+        const rect = el.getBoundingClientRect();
+        const style = window.getComputedStyle(el);
+        return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+      };
+      let all = [];
+      try {
+        all = Array.from(document.querySelectorAll(cfg.selector));
+      } catch (e) {
+        return { found: false, error: '选择器语法无效: ' + String(e) };
+      }
+      const el = all.find(isVisible) || all[0];
+      if (!el) return { found: false, error: '未找到目标文案元素' };
+      let text = (el.innerText || el.textContent || el.value || '').trim();
+      if (cfg.regex) {
+        try {
+          const re = new RegExp(cfg.regex);
+          const m = text.match(re);
+          if (!m) return { found: false, error: '正则未匹配到目标文案' };
+          text = (m[1] !== undefined ? m[1] : m[0]).trim();
+        } catch (e) {
+          return { found: false, error: '正则表达式无效: ' + String(e) };
+        }
+      }
+      if (!text) return { found: false, error: '目标元素文案为空' };
+      return { found: true, text };
+    })()`,
+    true
+  )
+}
+
+export async function submitLoginForm(
+  win: BrowserWindow,
+  submitSelector?: string
+): Promise<{ submitted: boolean }> {
+  const clicked = await clickBySelectorOrText(
+    win,
+    submitSelector || 'button[type="submit"], input[type="submit"]',
+    '登录'
+  )
+  if (clicked.clicked) return { submitted: true }
+  const enClicked = await clickBySelectorOrText(win, undefined, 'Sign in')
+  if (enClicked.clicked) return { submitted: true }
+  const loginClicked = await clickBySelectorOrText(win, undefined, 'Log in')
+  if (loginClicked.clicked) return { submitted: true }
+
+  // Fallback: submit form containing password input
+  const submittedForm = (await win.webContents.executeJavaScript(
+    `(() => {
+      const pwd = document.querySelector('input[type="password"]');
+      const form = pwd?.closest('form');
+      if (form) {
+        if (typeof form.requestSubmit === 'function') form.requestSubmit();
+        else form.submit();
+        return true;
+      }
+      return false;
+    })()`,
+    true
+  )) as boolean
+  return { submitted: submittedForm }
+}
+
+export async function hasVisibleLoginTrigger(
+  win: BrowserWindow,
+  providerHint?: 'linuxdo' | 'github' | 'password'
+): Promise<{ found: boolean; label?: string }> {
+  if (win.isDestroyed()) return { found: false }
+  const hint = providerHint || ''
+  try {
+    return (await win.webContents.executeJavaScript(
+      `(() => {
+        const isVisible = (el) => {
+          if (!el) return false;
+          const rect = el.getBoundingClientRect();
+          const style = window.getComputedStyle(el);
+          return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none' && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
+        };
+        const getLabel = (el) => (el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
+        const directLogin = Array.from(document.querySelectorAll('[data-act="login"]')).find(isVisible);
+        if (directLogin) {
+          return { found: true, label: getLabel(directLogin).slice(0, 50) || '登录' };
+        }
+        const candidates = Array.from(document.querySelectorAll('button, a, [role="button"], input[type="submit"], input[type="button"]')).filter(isVisible);
+        const loginRe = /^(登录|登陆|登录\\s*\\/\\s*注册|注册\\s*\\/\\s*登录|立即登录|去登录|账号登录|sign\\s*in|log\\s*in|login)$/i;
+        for (const el of candidates) {
+          const txt = getLabel(el);
+          if (txt && loginRe.test(txt)) {
+            return { found: true, label: txt.slice(0, 50) };
+          }
+        }
+        const hint = ${JSON.stringify(hint)};
+        if (hint === 'linuxdo' || hint === 'github') {
+          const provRe = hint === 'linuxdo' ? /linux\\.?do/i : /github/i;
+          for (const el of candidates) {
+            const txt = getLabel(el);
+            if (txt && txt.length <= 40 && provRe.test(txt) && /登录|继续|login|sign|continue|oauth/i.test(txt)) {
+              return { found: true, label: txt.slice(0, 50) };
+            }
+          }
+        }
+        return { found: false };
+      })()`,
+      true
+    )) as { found: boolean; label?: string }
+  } catch {
+    return { found: false }
+  }
+}
+
+export async function clickLoginModalTrigger(
+  win: BrowserWindow
+): Promise<{ clicked: boolean; matchedLabel?: string }> {
+  if (win.isDestroyed()) return { clicked: false }
+
+  // 1. Collapsed password/login accordion toggles (e.g. SnowAPI / Luoying Cloud Auth:
+  //    <button aria-controls="password-login-fields" aria-expanded="false">)
+  const accordion = await clickBySelectorOrText(
+    win,
+    'button[aria-controls*="password"][aria-expanded="false"], button[aria-controls*="login"][aria-expanded="false"], form button[aria-expanded="false"]'
+  )
+  if (accordion.clicked) return { clicked: true, matchedLabel: accordion.matchedLabel }
+
+  // 2. Explicit modal login buttons
+  const direct = await clickBySelectorOrText(win, '[data-act="login"]')
+  if (direct.clicked) return { clicked: true, matchedLabel: direct.matchedLabel }
+
+  for (const label of ['登录 / 注册', '立即登录', '去登录', '登录', 'Sign in', 'Log in', 'Login']) {
+    const matched = (await win.webContents.executeJavaScript(
+      `(() => {
+        const needle = ${JSON.stringify(label.toLowerCase())};
+        const excludeRe = /linux|github|google|微信|wechat|退出|登出|logout|sign\\s*out|管理|记录/i;
+        const isVisible = (el) => {
+          if (!el) return false;
+          const rect = el.getBoundingClientRect();
+          const style = window.getComputedStyle(el);
+          return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none' && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
+        };
+        const els = Array.from(document.querySelectorAll('button, a, [role="button"]')).filter(isVisible);
+        const exact = els.find((el) => {
+          const t = (el.innerText || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
+          return t.toLowerCase() === needle && !excludeRe.test(t);
+        });
+        if (!exact) return null;
+        return (exact.innerText || exact.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
+      })()`,
+      true
+    )) as string | null
+    if (matched) {
+      const res = await clickBySelectorOrText(win, undefined, matched)
+      if (res.clicked) return { clicked: true, matchedLabel: res.matchedLabel }
+    }
+  }
+
+  return { clicked: false }
+}
+
+export async function checkTermsAgreementsIfPresent(
+  win: BrowserWindow
+): Promise<{ checked: boolean; count: number; labels: string[] }> {
+  if (win.isDestroyed()) return { checked: false, count: 0, labels: [] }
+  try {
+    return (await win.webContents.executeJavaScript(
+      `(() => {
+        const termsRe = /协议|隐私|同意|条款|规范|政策|terms|privacy|agree|policy/i;
+        const excludeRe = /记住|自动登录|保持登录|remember|keep me/i;
+        const isVisible = (el) => {
+          if (!el) return false;
+          const rect = el.getBoundingClientRect();
+          const style = window.getComputedStyle(el);
+          return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+        };
+        const getContextText = (el) => {
+          const aria = el.getAttribute('aria-label') || '';
+          const label = el.closest('label');
+          if (label) return (label.innerText || label.textContent || aria).replace(/\\s+/g, ' ').trim();
+          if (el.id) {
+            const linked = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+            if (linked) return (linked.innerText || linked.textContent || aria).replace(/\\s+/g, ' ').trim();
+          }
+          const parent = el.parentElement;
+          const grand = parent?.parentElement;
+          const raw = (parent?.innerText || grand?.innerText || aria || '').replace(/\\s+/g, ' ').trim();
+          return raw.slice(0, 220);
+        };
+
+        const labels = [];
+        let count = 0;
+
+        // 1. Native <input type="checkbox">
+        const nativeBoxes = Array.from(document.querySelectorAll('input[type="checkbox"]'));
+        for (const box of nativeBoxes) {
+          if (box.disabled || box.checked) continue;
+          const ctx = getContextText(box);
+          if (!ctx || !termsRe.test(ctx) || excludeRe.test(ctx)) continue;
+          // Click directly on the input (never on the wrapping <label>, which may contain <a> links to /terms)
+          if (isVisible(box)) {
+            box.click();
+          } else {
+            box.checked = true;
+            box.dispatchEvent(new Event('input', { bubbles: true }));
+            box.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+          count += 1;
+          labels.push(ctx.slice(0, 60));
+        }
+
+        // 2. Custom ARIA checkboxes (Reka UI / Radix UI / Base UI / Ant Design / Element Plus)
+        const ariaBoxes = Array.from(document.querySelectorAll('[role="checkbox"]'));
+        for (const box of ariaBoxes) {
+          if (!isVisible(box)) continue;
+          if (box.disabled || box.getAttribute('aria-disabled') === 'true') continue;
+          const ariaChecked = box.getAttribute('aria-checked');
+          const dataState = box.getAttribute('data-state');
+          if (ariaChecked === 'true' || dataState === 'checked') continue;
+          const ctx = getContextText(box);
+          if (!ctx || !termsRe.test(ctx) || excludeRe.test(ctx)) continue;
+          box.click();
+          count += 1;
+          labels.push(ctx.slice(0, 60));
+        }
+
+        return { checked: count > 0, count, labels };
+      })()`,
+      true
+    )) as { checked: boolean; count: number; labels: string[] }
+  } catch {
+    return { checked: false, count: 0, labels: [] }
+  }
+}
+
+export async function inspectOAuthDiagnostics(
+  win: BrowserWindow
+): Promise<{ title: string; alerts: string[]; buttons: string[]; bodyTail: string }> {
+  if (win.isDestroyed()) return { title: '', alerts: [], buttons: [], bodyTail: '' }
+  try {
+    return (await win.webContents.executeJavaScript(
+      `(() => {
+        const isVisible = (el) => {
+          if (!el) return false;
+          const rect = el.getBoundingClientRect();
+          const style = window.getComputedStyle(el);
+          return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+        };
+        const alerts = Array.from(document.querySelectorAll('[role="alert"], .alert, .error, .text-danger, .text-red-500'))
+          .filter(isVisible)
+          .map((el) => (el.innerText || '').replace(/\\s+/g, ' ').trim())
+          .filter((t) => t && t.length <= 160)
+          .slice(0, 3);
+        const buttons = Array.from(document.querySelectorAll('button, a, input[type="submit"], [role="button"]'))
+          .filter(isVisible)
+          .map((el) => (el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim())
+          .filter((t) => t && t.length <= 40)
+          .slice(0, 8);
+        const cleanBody = (document.body?.innerText || '').replace(/\\s+/g, ' ').trim();
+        return {
+          title: (document.title || '').trim(),
+          alerts,
+          buttons,
+          bodyTail: cleanBody.length > 180 ? cleanBody.slice(-180) : cleanBody
+        };
+      })()`,
+      true
+    )) as { title: string; alerts: string[]; buttons: string[]; bodyTail: string }
+  } catch {
+    return { title: '', alerts: [], buttons: [], bodyTail: '' }
+  }
+}
+
+export async function detectOAuthProviderError(
+  win: BrowserWindow
+): Promise<string | null> {
+  if (win.isDestroyed()) return null
+  try {
+    return (await win.webContents.executeJavaScript(
+      `(() => {
+        const text = (document.body?.innerText || '').replace(/\\s+/g, ' ').trim();
+        const url = window.location.href || '';
+        const patterns = [
+          { code: 'unauthorized_client', re: /unauthorized_client|not authorized to request an authorization code/i },
+          { code: 'invalid_client', re: /invalid_client|client.*not found|无效的客户端/i },
+          { code: 'redirect_uri_mismatch', re: /redirect_uri_mismatch|redirect uri.*mismatch|回调地址不匹配/i },
+          { code: 'invalid_scope', re: /invalid_scope/i }
+        ];
+        for (const p of patterns) {
+          if (p.re.test(text) || p.re.test(url)) {
+            const snippet = text.slice(0, 140);
+            return snippet ? p.code + ': ' + snippet : p.code;
+          }
+        }
+        return null;
+      })()`,
+      true
+    )) as string | null
+  } catch {
+    return null
+  }
+}
+
+export async function tryAutoApproveOAuthConsent(
+  win: BrowserWindow
+): Promise<{ approved: boolean; label?: string }> {
+  const url = win.webContents.getURL()
+  const isConsentPath =
+    url.includes('/oauth/authorize') || url.includes('/oauth2/authorize')
+  if (!isConsentPath) return { approved: false }
+
+  // If the primary OAuth approve button (e.g. GitHub #js-oauth-authorize-btn) exists but is still disabled
+  // (anti-clickjacking countdown while hidden), wait for it to unlock instead of falling through to other buttons (like Cancel).
+  const hasDisabledPrimaryApprove = (await win.webContents
+    .executeJavaScript(
+      `(() => {
+        const primary = document.querySelector(
+          'button#js-oauth-authorize-btn, button[name="authorize"][value="1"], button[data-oauth-approve]'
+        );
+        if (!primary) return false;
+        return Boolean(primary.disabled || primary.getAttribute('aria-disabled') === 'true');
+      })()`,
+      true
+    )
+    .catch(() => false)) as boolean
+  if (hasDisabledPrimaryApprove) {
+    return { approved: false }
+  }
+
+  const consentExcludeTexts = [
+    'cancel',
+    'deny',
+    'reject',
+    'decline',
+    'back',
+    'logout',
+    'sign out',
+    '取消',
+    '拒绝',
+    '不同意',
+    '返回',
+    '退出',
+    '登出',
+    '日志',
+    '记录',
+    '管理',
+    '设置',
+    '首页',
+    '帮助'
+  ]
+
+  const selectors = [
+    'button#js-oauth-authorize-btn',
+    'button[name="authorize"][value="1"]',
+    'button[data-oauth-approve]',
+    'a[href*="/oauth2/approve"]',
+    'a[href*="approve"]',
+    'button[type="submit"].btn-primary',
+    'a.btn-primary',
+    'form[action*="authorize"] button[type="submit"]:not([name="deny"]):not([value="deny"]):not([value="0"]):not([value="cancel"])',
+    'form[action*="approve"] button[type="submit"]:not([value="0"])',
+    'form[action*="authorize"] input[type="submit"]:not([name="deny"]):not([value="deny"]):not([value="0"]):not([value="cancel"])',
+    'form[action*="approve"] input[type="submit"]:not([value="0"])'
+  ]
+  for (const sel of selectors) {
+    const res = await clickBySelectorOrText(win, sel, undefined, { excludeTexts: consentExcludeTexts })
+    if (res.clicked) return { approved: true, label: res.matchedLabel }
+  }
+  const navOrDenyRe = /日志|记录|管理|设置|首页|应用|帮助|取消|拒绝|不同意|返回|退出|登出|log|history|manage|settings|cancel|deny|reject|decline|back|logout|sign out/i
+  for (const label of [
+    '允许',
+    '批准',
+    '立即授权',
+    '确认授权',
+    '允许授权',
+    '授权',
+    '同意',
+    '确认',
+    '接受',
+    '信任',
+    '继续',
+    'Authorize',
+    'Approve',
+    'Allow',
+    'Accept',
+    'Confirm',
+    'Continue',
+    'Grant'
+  ]) {
+    const matched = (await win.webContents.executeJavaScript(
+      `(() => {
+        const needle = ${JSON.stringify(label.toLowerCase())};
+        const excludeRe = ${navOrDenyRe.toString()};
+        const isVisible = (el) => {
+          if (!el) return false;
+          const rect = el.getBoundingClientRect();
+          const style = window.getComputedStyle(el);
+          return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none' && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
+        };
+        const els = Array.from(document.querySelectorAll('button, a, [role="button"], input[type="submit"], input[type="button"]')).filter(isVisible);
+        const exact = els.find((el) => {
+          const t = (el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
+          return t.toLowerCase() === needle && !excludeRe.test(t);
+        });
+        const target = exact || els.find((el) => {
+          const t = (el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
+          return t.toLowerCase().includes(needle) && t.length <= 24 && !excludeRe.test(t);
+        });
+        if (!target) return null;
+        return (target.innerText || target.value || target.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
+      })()`,
+      true
+    )) as string | null
+    if (matched) {
+      const res = await clickBySelectorOrText(win, undefined, matched)
+      if (res.clicked) return { approved: true, label: res.matchedLabel }
+    }
+  }
+
+  // Fallback for Tailwind/custom OAuth consent pages (e.g. connect.linux.do):
+  // 1) find a visible non-cancel primary button/submit inside a form or approve link
+  // 2) find the visible non-deny sibling next to a Deny/Cancel button
+  try {
+    const fallback = (await win.webContents.executeJavaScript(
+      `(() => {
+        const denyRe = /取消|拒绝|不同意|返回|退出|登出|cancel|deny|reject|decline|back|logout|sign out/i;
+        const isVisible = (el) => {
+          if (!el) return false;
+          const rect = el.getBoundingClientRect();
+          const style = window.getComputedStyle(el);
+          return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none' && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
+        };
+        const getLabel = (el) => (el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
+
+        const candidates = Array.from(
+          document.querySelectorAll('form button[type="submit"], form button:not([type]), form input[type="submit"], main a[href*="approve"], a[href*="oauth2/approve"]')
+        );
+        for (const el of candidates) {
+          if (!isVisible(el)) continue;
+          const txt = getLabel(el);
+          if (denyRe.test(txt)) continue;
+          el.click();
+          return { approved: true, label: txt.slice(0, 60) || el.tagName };
+        }
+
+        // Sibling-of-deny pattern: locate a visible "拒绝/取消/Deny/Cancel" button and click its primary action sibling
+        const actionEls = Array.from(document.querySelectorAll('button, a, input[type="submit"], [role="button"]')).filter(isVisible);
+        const exactDenyRe = /^(取消|拒绝|不同意|deny|cancel|reject|decline)$/i;
+        for (const denyEl of actionEls) {
+          if (!exactDenyRe.test(getLabel(denyEl))) continue;
+          const container = denyEl.parentElement || denyEl.closest('div, form');
+          if (!container) continue;
+          const siblings = Array.from(container.querySelectorAll('button, a, input[type="submit"], [role="button"]')).filter(
+            (s) => s !== denyEl && isVisible(s)
+          );
+          for (const sib of siblings) {
+            const txt = getLabel(sib);
+            if (!txt || denyRe.test(txt)) continue;
+            sib.click();
+            return { approved: true, label: txt.slice(0, 60) || sib.tagName };
+          }
+        }
+        return { approved: false };
+      })()`,
+      true
+    )) as { approved: boolean; label?: string }
+    if (fallback.approved) return fallback
+  } catch {
+    // ignore transient evaluation errors
+  }
+
+  return { approved: false }
+}
+
+export async function executePageContextFetch(
+  win: BrowserWindow,
+  params: {
+    url: string
+    method: 'GET' | 'POST'
+    headers?: Record<string, string>
+    body?: string
+    extractNewApiUserHeader?: boolean
+  }
+): Promise<{ ok: boolean; status: number; bodyText: string; error?: string }> {
+  const payload = JSON.stringify(params)
+  return await win.webContents.executeJavaScript(
+    `(async () => {
+      const cfg = ${payload};
+      const headers = Object.assign({ Accept: 'application/json, text/plain, */*' }, cfg.headers || {});
+      if (cfg.body && !Object.keys(headers).some((k) => k.toLowerCase() === 'content-type')) {
+        headers['Content-Type'] = 'application/json';
+      }
+      if (cfg.extractNewApiUserHeader) {
+        try {
+          const rawUser = localStorage.getItem('user');
+          if (rawUser) {
+            const parsed = JSON.parse(rawUser);
+            const uid = parsed?.id ?? parsed?.user_id;
+            if (uid !== undefined && uid !== null) {
+              headers['New-Api-User'] = String(uid);
+            }
+          }
+        } catch {}
+      }
+      try {
+        const res = await fetch(cfg.url, {
+          method: cfg.method,
+          credentials: 'include',
+          headers,
+          body: cfg.method === 'POST' && cfg.body ? cfg.body : undefined
+        });
+        const text = await res.text();
+        return { ok: res.ok, status: res.status, bodyText: text.slice(0, 4000) };
+      } catch (e) {
+        return { ok: false, status: 0, bodyText: '', error: String(e) };
+      }
+    })()`,
+    true
+  )
+}

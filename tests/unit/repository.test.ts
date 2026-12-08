@@ -1,0 +1,187 @@
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { AppRepository } from '../../src/main/storage/repository'
+import { createElectronSecretCipher, type SecretCipher } from '../../src/main/storage/secrets'
+
+const mockCipher: SecretCipher = {
+  encrypt: (plain) => `enc:${Buffer.from(plain, 'utf-8').toString('base64')}`,
+  decrypt: (encoded) => Buffer.from(encoded.replace(/^enc:/, ''), 'base64').toString('utf-8')
+}
+
+const tempDirs: string[] = []
+function makeTempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sitesign-repo-'))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+describe('AppRepository', () => {
+  it('encrypts password on disk, strips ciphertext for renderer, and preserves password when omitted on update', () => {
+    const dir = makeTempDir()
+    const repo = new AppRepository(dir, mockCipher)
+
+    const created = repo.upsertSite({
+      name: '账密测试站',
+      siteUrl: 'https://demo.example.com',
+      authType: 'password',
+      enabled: true,
+      loginRule: {
+        username: 'alice@example.com',
+        password: 'super-secret-password'
+      },
+      checkinRule: {
+        mode: 'click',
+        buttonText: '签到',
+        successKeywords: ['签到成功'],
+        alreadySignedKeywords: ['已签到']
+      }
+    })
+
+    expect(created.loginRule.hasPassword).toBe(true)
+    expect(created.loginRule.encryptedPassword).toBeUndefined()
+    expect(repo.decryptSitePassword(created.id)).toBe('super-secret-password')
+
+    // Ensure disk file never contains plaintext password
+    const diskText = fs.readFileSync(path.join(dir, 'sites.json'), 'utf-8')
+    expect(diskText).not.toContain('super-secret-password')
+
+    // Update name without passing password -> existing encrypted password must remain intact
+    const updated = repo.upsertSite({
+      id: created.id,
+      name: '账密测试站改名',
+      siteUrl: 'https://demo.example.com',
+      authType: 'password',
+      enabled: true,
+      loginRule: {
+        username: 'alice@example.com'
+      },
+      checkinRule: {
+        mode: 'click',
+        buttonText: '签到',
+        successKeywords: ['签到成功'],
+        alreadySignedKeywords: ['已签到']
+      }
+    })
+
+    expect(updated.name).toBe('账密测试站改名')
+    expect(updated.loginRule.hasPassword).toBe(true)
+    expect(repo.decryptSitePassword(created.id)).toBe('super-secret-password')
+  })
+
+  it('exports safe site JSON without secrets and imports cleanly', () => {
+    const dirA = makeTempDir()
+    const repoA = new AppRepository(dirA, mockCipher)
+    repoA.upsertSite({
+      name: 'Linux.do 中转站',
+      siteUrl: 'https://relay.example.com',
+      authType: 'linuxdo',
+      enabled: true,
+      loginRule: { oauthButtonText: 'Linux' },
+      checkinRule: {
+        mode: 'click',
+        buttonText: '签到',
+        successKeywords: ['签到成功'],
+        alreadySignedKeywords: ['已签到']
+      }
+    })
+
+    const exported = repoA.exportSitesJson()
+    expect(exported).not.toContain('encryptedPassword')
+
+    const dirB = makeTempDir()
+    const repoB = new AppRepository(dirB, mockCipher)
+    const count = repoB.importSitesJson(exported)
+    expect(count).toBe(1)
+    expect(repoB.getSitesForRenderer()[0].name).toBe('Linux.do 中转站')
+
+    // Re-importing same JSON deduplicates by updating existing site instead of duplicating
+    const secondSummary = repoB.importSitesWithSummary(exported)
+    expect(secondSummary).toEqual({ imported: 0, updated: 1 })
+    expect(repoB.getSitesForRenderer()).toHaveLength(1)
+  })
+
+  it('rejects non-http(s) URLs on upsert and preserves multi-account failures in daily ledger summary', () => {
+    const dir = makeTempDir()
+    const repo = new AppRepository(dir, mockCipher)
+
+    expect(() =>
+      repo.upsertSite({
+        name: '恶意链接',
+        siteUrl: 'javascript:alert(1)',
+        authType: 'manual',
+        enabled: true,
+        loginRule: {},
+        checkinRule: { mode: 'click', successKeywords: [], alreadySignedKeywords: [] }
+      })
+    ).toThrow()
+
+    const multi = repo.upsertSite({
+      name: '双账号站',
+      siteUrl: 'https://dual.example.com',
+      authType: 'password',
+      enabled: true,
+      loginRule: {},
+      checkinRule: { mode: 'click', successKeywords: ['成功'], alreadySignedKeywords: ['已签'] },
+      accounts: [
+        { id: 'acct-1', label: 'A1', authType: 'password', partition: 'persist:p1', enabled: true, username: 'u1', password: 'p1' },
+        { id: 'acct-2', label: 'A2', authType: 'password', partition: 'persist:p2', enabled: true, username: 'u2', password: 'p2' }
+      ]
+    })
+
+    expect(repo.getAllConfiguredPartitions()).toEqual(expect.arrayContaining(['persist:p1', 'persist:p2']))
+
+    repo.setSiteDailyStatus(
+      {
+        siteId: multi.id,
+        accountId: 'acct-1',
+        accountLabel: 'A1',
+        date: '2026-12-08',
+        status: 'failed',
+        message: '登录超时',
+        updatedAt: '2026-12-08T09:00:01.000Z'
+      },
+      `${multi.id}::acct-1`
+    )
+    const afterSecond = repo.setSiteDailyStatus(
+      {
+        siteId: multi.id,
+        accountId: 'acct-2',
+        accountLabel: 'A2',
+        date: '2026-12-08',
+        status: 'success',
+        message: '签到成功',
+        updatedAt: '2026-12-08T09:00:05.000Z'
+      },
+      `${multi.id}::acct-2`
+    )
+
+    expect(afterSecond[multi.id].status).toBe('failed')
+    expect(afterSecond[`${multi.id}::acct-2`].status).toBe('success')
+  })
+
+  it('uses per-installation random local key when safeStorage is unavailable and remains backward compatible with legacy aes:', () => {
+    const dir = makeTempDir()
+    const cipherA = createElectronSecretCipher(dir)
+    const encryptedV2 = cipherA.encrypt('top-secret-value')
+    expect(encryptedV2.startsWith('aes2:')).toBe(true)
+    expect(fs.existsSync(path.join(dir, '.local-key'))).toBe(true)
+
+    const cipherReloaded = createElectronSecretCipher(dir)
+    expect(cipherReloaded.decrypt(encryptedV2)).toBe('top-secret-value')
+
+    // Legacy static-key aes: payload created without dataDir still decrypts cleanly
+    const legacyCipher = createElectronSecretCipher()
+    const legacyEnc = legacyCipher.encrypt('legacy-pass')
+    expect(legacyEnc.startsWith('aes:')).toBe(true)
+    expect(cipherReloaded.decrypt(legacyEnc)).toBe('legacy-pass')
+  })
+})

@@ -1,0 +1,147 @@
+:root {
+  color-scheme: light dark;
+
+  /* Apple Translucent Material System (Light / Dark adaptive via light-dark()) */
+  --bg-canvas: light-dark(#eef2f6, #0d1117);
+  --bg-ambient-1: light-dark(rgba(19, 111, 80, 0.065), rgba(47, 184, 134, 0.11));
+  --bg-ambient-2: light-dark(rgba(59, 130, 246, 0.045), rgba(56, 189, 248, 0.06));
+
+  /* Layered frosted glass surfaces */
+  --surface-chrome: light-dark(rgba(249, 250, 252, 0.74), rgba(18, 22, 29, 0.74));
+  --surface-elevated: light-dark(rgba(255, 255, 255, 0.86), rgba(24, 29, 38, 0.84));
+  --surface-elevated-solid: light-dark(#ffffff, #191f28);
+  --surface-subtle: light-dark(rgba(15, 23, 42, 0.045), rgba(255, 255, 255, 0.055));
+  --surface-control: light-dark(rgba(255, 255, 255, 0.92), rgba(34, 41, 53, 0.9));
+  --surface-hover: light-dark(rgba(15, 23, 42, 0.04), rgba(255, 255, 255, 0.065));
+  --surface-row-hover: light-dark(rgba(19, 111, 80, 0.032), rgba(47, 184, 134, 0.065));
+  --surface-drawer: light-dark(rgba(252, 253, 254, 0.94), rgba(20, 25, 33, 0.94));
+  --surface-scrim: light-dark(rgba(15, 23, 42, 0.28), rgba(0, 0, 0, 0.54));
+
+  /* Hairlines & specular material edges */
+  --border-subtle: light-dark(rgba(15, 23, 42, 0.085), rgba(255, 255, 255, 0.095));
+  --border-strong: light-dark(rgba(15, 23, 42, 0.16), rgba(255, 255, 255, 0.17));
+  --specular-edge: light-dark(rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.09));
+
+  /* Layered Apple-style depth shadows (light defaults; dark overrides below) */
+  --shadow-chrome: 0 1px 0 rgba(15, 23, 42, 0.06), 0 8px 24px -16px rgba(15, 23, 42, 0.14);
+  --shadow-sheet: 0 1px 2px rgba(15, 23, 42, 0.04), 0 12px 32px -12px rgba(15, 23, 42, 0.1), inset 0 1px 0 var(--specular-edge);
+  --shadow-control: 0 1px 2px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --shadow-pill: 0 1px 3px rgba(15, 23, 42, 0.1), 0 1px 1px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --shadow-drawer: -12px 0 40px -8px rgba(15, 23, 42, 0.18), inset 1px 0 0 var(--specular-edge);
+  --shadow-accent: 0 1px 2px rgba(19, 111, 80, 0.25), 0 6px 16px -4px rgba(19, 111, 80, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+
+  /* Typography ink hierarchy (WCAG AA >= 4.5:1 in both Light & Dark) */
+  --text-primary: light-dark(#111827, #f3f5f8);
+  --text-secondary: light-dark(#475467, #adb7c4);
+  --text-tertiary: light-dark(#596574, #909cab);
+  --text-on-accent: light-dark(#ffffff, #052016);
+
+  /* Deliberate single primary accent: Apple Jade / Forest Emerald */
+  --accent-primary: light-dark(#136f50, #2fb886);
+  --accent-primary-hover: light-dark(#0f5b41, #3cc996);
+  --accent-soft: light-dark(rgba(19, 111, 80, 0.1), rgba(47, 184, 134, 0.16));
+  --accent-border: light-dark(rgba(19, 111, 80, 0.24), rgba(47, 184, 134, 0.32));
+
+  /* Semantic operational statuses (reserved strictly for live status cells & alerts) */
+  --status-success-fg: light-dark(#14532d, #6ee7b7);
+  --status-success-bg: light-dark(rgba(22, 163, 74, 0.11), rgba(16, 185, 129, 0.15));
+  --status-success-border: light-dark(rgba(22, 163, 74, 0.24), rgba(52, 211, 153, 0.28));
+
+  --status-warn-fg: light-dark(#854d0e, #fcd34d);
+  --status-warn-bg: light-dark(rgba(234, 179, 8, 0.14), rgba(245, 158, 11, 0.16));
+  --status-warn-border: light-dark(rgba(202, 138, 4, 0.3), rgba(251, 191, 36, 0.32));
+
+  --status-danger-fg: light-dark(#991b1b, #fca5a5);
+  --status-danger-bg: light-dark(rgba(220, 38, 38, 0.1), rgba(239, 68, 68, 0.16));
+  --status-danger-border: light-dark(rgba(220, 38, 38, 0.24), rgba(248, 113, 113, 0.3));
+
+  --status-info-fg: light-dark(#1d4ed8, #93c5fd);
+  --status-info-bg: light-dark(rgba(37, 99, 235, 0.1), rgba(59, 130, 246, 0.16));
+  --status-info-border: light-dark(rgba(37, 99, 235, 0.22), rgba(96, 165, 250, 0.3));
+
+  --status-neutral-fg: light-dark(#475569, #cbd5e1);
+  --status-neutral-bg: light-dark(rgba(100, 116, 139, 0.1), rgba(148, 163, 184, 0.14));
+  --status-neutral-border: light-dark(rgba(100, 116, 139, 0.2), rgba(148, 163, 184, 0.24));
+
+  /* Scrollbars (>= 3:1 contrast against track & surface) */
+  --scrollbar-thumb: light-dark(#98a2b3, #5a6577);
+  --scrollbar-track: transparent;
+
+  /* Typography families (offline system stack, zero external network requests) */
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif;
+  --font-mono: 'Cascadia Code', 'JetBrains Mono', Consolas, ui-monospace, monospace;
+
+  /* Strict 3-step body scale (+ exempt brand wordmark & primary h1) */
+  --text-heading: 1.25rem;   /* 20px */
+  --text-body: 0.9375rem;    /* 15px */
+  --text-sm: 0.8125rem;      /* 13px minimum everywhere */
+
+  --text-brand: 1.125rem;    /* 18px exempt navbar wordmark */
+  --text-page-title: 1.5rem; /* 24px exempt primary h1 */
+
+  /* Apple-proportioned continuous radii */
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --radius-pill: 999px;
+
+  /* Emil Kowalski / Apple calibrated curves */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --dur-press: 150ms;
+  --dur-fast: 180ms;
+  --dur-base: 240ms;
+  --dur-drawer: 340ms;
+
+  /* Translucent material blur */
+  --blur-chrome: blur(22px) saturate(185%);
+  --blur-sheet: blur(16px) saturate(160%);
+  --blur-scrim: blur(6px);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --shadow-chrome: 0 1px 0 rgba(255, 255, 255, 0.06), 0 10px 28px -16px rgba(0, 0, 0, 0.65);
+  --shadow-sheet: 0 1px 2px rgba(0, 0, 0, 0.4), 0 16px 38px -14px rgba(0, 0, 0, 0.58), inset 0 1px 0 var(--specular-edge);
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --shadow-pill: 0 2px 6px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  --shadow-drawer: -16px 0 48px -8px rgba(0, 0, 0, 0.68), inset 1px 0 0 var(--specular-edge);
+  --shadow-accent: 0 1px 2px rgba(0, 0, 0, 0.38), 0 6px 18px -4px rgba(47, 184, 134, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --shadow-chrome: 0 1px 0 rgba(255, 255, 255, 0.06), 0 10px 28px -16px rgba(0, 0, 0, 0.65);
+    --shadow-sheet: 0 1px 2px rgba(0, 0, 0, 0.4), 0 16px 38px -14px rgba(0, 0, 0, 0.58), inset 0 1px 0 var(--specular-edge);
+    --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    --shadow-pill: 0 2px 6px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+    --shadow-drawer: -16px 0 48px -8px rgba(0, 0, 0, 0.68), inset 1px 0 0 var(--specular-edge);
+    --shadow-accent: 0 1px 2px rgba(0, 0, 0, 0.38), 0 6px 18px -4px rgba(47, 184, 134, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --surface-chrome: light-dark(#f8fafc, #141922);
+    --surface-elevated: light-dark(#ffffff, #191f28);
+    --surface-drawer: light-dark(#ffffff, #151a23);
+    --blur-chrome: none;
+    --blur-sheet: none;
+    --blur-scrim: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --surface-chrome: light-dark(#ffffff, #11161d);
+    --surface-elevated: light-dark(#ffffff, #161c25);
+    --border-subtle: light-dark(rgba(15, 23, 42, 0.28), rgba(255, 255, 255, 0.28));
+    --border-strong: light-dark(rgba(15, 23, 42, 0.48), rgba(255, 255, 255, 0.45));
+  }
+}

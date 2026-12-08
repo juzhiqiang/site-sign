@@ -1,0 +1,399 @@
+export type AuthType = 'linuxdo' | 'github' | 'password' | 'manual'
+export type IdentityProvider = 'linuxdo' | 'github'
+export type CheckinActionMode = 'click' | 'visit' | 'fetch' | 'steps' | 'manual'
+export type SessionScope = 'shared' | 'isolated'
+
+export type SiteRunStatus =
+  | 'idle'
+  | 'checking_auth'
+  | 'auth_required'
+  | 'navigating'
+  | 'cf_waiting'
+  | 'cf_manual_required'
+  | 'need_manual'
+  | 'logging_in'
+  | 'checking_in'
+  | 'manual_opened'
+  | 'success'
+  | 'already_signed'
+  | 'failed'
+  | 'cancelled'
+
+export type IdentityAuthStatus = 'unknown' | 'checking' | 'authenticated' | 'unauthenticated'
+
+export interface LoginRule {
+  oauthButtonSelector?: string
+  oauthButtonText?: string
+  autoApproveOAuth?: boolean
+  username?: string
+  /** Stored only on disk (base64 encrypted via safeStorage); never sent to renderer */
+  encryptedPassword?: string
+  /** Safe flag exposed to renderer */
+  hasPassword?: boolean
+  usernameSelector?: string
+  passwordSelector?: string
+  submitSelector?: string
+  loggedInSelector?: string
+  loginRedirectPatterns?: string[]
+}
+
+/** Per-account entry for multi-account execution on a single site (sites x accounts) */
+export interface SiteAccount {
+  id: string
+  label: string
+  authType: AuthType
+  /** Independent partition e.g. persist:sitesign-browser or persist:sitesign-acct-<id> */
+  partition?: string
+  enabled: boolean
+  username?: string
+  /** Stored only on disk (base64 encrypted via safeStorage); never sent to renderer */
+  encryptedPassword?: string
+  /** Safe flag exposed to renderer */
+  hasPassword?: boolean
+  oauthButtonSelector?: string
+  oauthButtonText?: string
+}
+
+export type SiteAccountInput = Omit<SiteAccount, 'id' | 'encryptedPassword' | 'hasPassword'> & {
+  id?: string
+  password?: string
+  clearPassword?: boolean
+}
+
+/** L5 rules: fresh login, login reward, HTTP direct fast-path, idempotency */
+export interface SiteRules {
+  /** Force logout before login even if existing site cookie is still valid */
+  requireFreshLogin?: boolean
+  /** Reward is granted directly upon fresh login without clicking a check-in button */
+  rewardOnLogin?: boolean
+  /** Optional logout URL (e.g. /api/user/logout or /logout) */
+  logoutUrl?: string
+  /** Optional logout button CSS selector */
+  logoutButtonSelector?: string
+  /** Optional logout button label text */
+  logoutButtonText?: string
+  /** Clear target site cookies & localStorage on logout for clean re-login (default true when requireFreshLogin) */
+  clearSiteCookiesOnLogout?: boolean
+  /** Try main-process ses.fetch directly before opening BrowserWindow for non-CF API sites */
+  directHttpEnabled?: boolean
+  /** Override global idempotent skip-if-done-today policy */
+  idempotentSkipToday?: boolean
+}
+
+/** Balance-delta verification rule (L2 验账器) */
+export interface BalanceVerifyRule {
+  enabled: boolean
+  mode: 'fetch_json' | 'dom_selector'
+  /** Relative or absolute URL for fetch_json, e.g. /api/user/self */
+  url?: string
+  method?: 'GET' | 'POST'
+  /** Dot path into JSON response, e.g. data.quota or balance */
+  jsonPath?: string
+  /** CSS selector for dom_selector mode */
+  selector?: string
+  /** Optional divisor for raw quota units (e.g. 500000 for New-API USD quota) */
+  unitDivisor?: number
+  /** Unit display label (e.g. USD, 积分) */
+  unitLabel?: string
+  extractNewApiUserHeader?: boolean
+  /** Fail check-in if balanceAfter <= balanceBefore */
+  requirePositiveDelta?: boolean
+}
+
+/** Three-stage ChallengeWatcher timeout policy (soft / hard / idle) */
+export interface ChallengeRule {
+  /** Silent wait before escalating to manual confirmation (seconds) */
+  softTimeoutSeconds?: number
+  /** Hard total timeout for challenge resolution (seconds) */
+  hardTimeoutSeconds?: number
+  /** Escalate early when challenge page stays idle/unchanged for this many seconds */
+  idleTimeoutSeconds?: number
+  /** Queue manual CF confirmation into need_manual queue instead of blocking subsequent sites */
+  deferToManualQueue?: boolean
+}
+
+/** Recipe DSL step (L2 Recipe 解释器) */
+export type RecipeStep =
+  | { type: 'goto'; url: string; waitCf?: boolean }
+  | { type: 'wait'; ms: number }
+  | { type: 'click'; selector?: string; text?: string; optional?: boolean }
+  | {
+      type: 'extract_text'
+      /** CSS selector to read innerText/textContent from (prefers visible match) */
+      selector: string
+      /** Variable name to store extracted text (defaults to 'copied', usable as {{copied}} in fill/fetch) */
+      saveAs?: string
+      /** Optional JavaScript regex; if it has a capture group, group 1 is saved, else full match */
+      regex?: string
+      /** Also copy extracted text to system clipboard */
+      copyToClipboard?: boolean
+    }
+  | { type: 'fill'; selector: string; value: string }
+  | {
+      type: 'fetch'
+      url: string
+      method?: 'GET' | 'POST'
+      headers?: Record<string, string>
+      body?: string
+      extractNewApiUserHeader?: boolean
+    }
+  | { type: 'logout' }
+  | { type: 'login' }
+  | { type: 'assert_text'; keywords: string[] }
+
+export interface CheckinRule {
+  mode: CheckinActionMode
+  buttonSelector?: string
+  buttonText?: string
+  fetchUrl?: string
+  fetchMethod?: 'GET' | 'POST'
+  fetchHeaders?: Record<string, string>
+  fetchBody?: string
+  /** Optional header extracted from localStorage, e.g. New-Api-User from user.id */
+  extractNewApiUserHeader?: boolean
+  successKeywords: string[]
+  alreadySignedKeywords: string[]
+  failureKeywords?: string[]
+  /** Extra wait milliseconds after page ready before acting */
+  settleDelayMs?: number
+}
+
+export interface SiteConfig {
+  id: string
+  name: string
+  siteUrl: string
+  loginUrl?: string
+  checkinUrl?: string
+  authType: AuthType
+  enabled: boolean
+  sessionScope?: SessionScope
+  /** Optional explicit partition override (e.g. persist:ag-github) */
+  partition?: string
+  cfAutoWaitSeconds?: number
+  notes?: string
+  loginRule: LoginRule
+  checkinRule: CheckinRule
+  /** Optional multi-account list; empty/omitted uses site-level default account */
+  accounts?: SiteAccount[]
+  /** Optional advanced rules (fresh login, direct HTTP, reward on login) */
+  rules?: SiteRules
+  /** Optional balance-delta verifier configuration */
+  verify?: BalanceVerifyRule
+  /** Optional per-site soft/hard/idle challenge timeouts */
+  challenge?: ChallengeRule
+  /** Optional ordered recipe DSL steps (used when checkinRule.mode === 'steps' or explicitly set) */
+  steps?: RecipeStep[]
+  createdAt: string
+  updatedAt: string
+}
+
+/** Input payload from renderer when creating/updating a site */
+export interface SiteUpsertInput {
+  id?: string
+  name: string
+  siteUrl: string
+  loginUrl?: string
+  checkinUrl?: string
+  authType: AuthType
+  enabled: boolean
+  sessionScope?: SessionScope
+  partition?: string
+  cfAutoWaitSeconds?: number
+  notes?: string
+  loginRule: Omit<LoginRule, 'encryptedPassword' | 'hasPassword'> & {
+    /** Plaintext password provided only on create/update; omitted or empty keeps existing password */
+    password?: string
+    clearPassword?: boolean
+  }
+  checkinRule: CheckinRule
+  accounts?: SiteAccountInput[]
+  rules?: SiteRules
+  verify?: BalanceVerifyRule
+  challenge?: ChallengeRule
+  steps?: RecipeStep[]
+}
+
+export interface IdentityState {
+  provider: IdentityProvider
+  status: IdentityAuthStatus
+  username?: string
+  checkedAt?: string
+  error?: string
+}
+
+export interface StepLogEntry {
+  timestamp: string
+  level: 'info' | 'warn' | 'error'
+  phase: SiteRunStatus
+  message: string
+}
+
+export interface BalanceSnapshot {
+  before?: number
+  after?: number
+  delta?: number
+  unit?: string
+}
+
+export interface SiteDailyStatus {
+  siteId: string
+  accountId?: string
+  accountLabel?: string
+  date: string
+  status: SiteRunStatus
+  message: string
+  updatedAt: string
+  durationMs?: number
+  balance?: BalanceSnapshot
+}
+
+export interface SiteRunResult {
+  siteId: string
+  siteName: string
+  accountId?: string
+  accountLabel?: string
+  authType: AuthType
+  status: SiteRunStatus
+  message: string
+  startedAt: string
+  finishedAt: string
+  durationMs: number
+  logs: StepLogEntry[]
+  balance?: BalanceSnapshot
+  /** True when execution deferred to the manual queue (need_manual) */
+  deferredUrl?: string
+  deferredPartition?: string
+}
+
+export interface RunRecord {
+  id: string
+  trigger: 'manual_all' | 'manual_single' | 'resume_skipped' | 'scheduled' | 'catchup'
+  date: string
+  startedAt: string
+  finishedAt?: string
+  results: SiteRunResult[]
+}
+
+export interface ManualQueueItem {
+  siteId: string
+  siteName: string
+  accountId?: string
+  accountLabel?: string
+  partition: string
+  url: string
+  reason: string
+  queuedAt: string
+}
+
+export interface AppSettings {
+  scheduleEnabled: boolean
+  scheduleTimes: string[]
+  catchUpMissedSchedule: boolean
+  minimizeToTrayOnClose: boolean
+  openAtLogin: boolean
+  notifyOnComplete: boolean
+  notifyOnAttention: boolean
+  /** Legacy/soft silent wait seconds before manual escalation */
+  cfAutoWaitSeconds: number
+  /** Hard manual/challenge timeout seconds */
+  cfManualTimeoutSeconds: number
+  /** Idle challenge timeout seconds before early escalation */
+  cfIdleTimeoutSeconds: number
+  autoHideAfterCf: boolean
+  showRunnerWindowAlways: boolean
+  logRetentionDays: number
+  /** Stage-0 background identity keep-alive interval in minutes (0 disables) */
+  identityKeepAliveMinutes: number
+  /** Skip sites/accounts already succeeded today during batch runs */
+  idempotentSkipDoneToday: boolean
+  /** Defer manual CF challenges into a consolidated need_manual queue during batch runs */
+  deferCfToManualQueue: boolean
+}
+
+export interface ActiveRunState {
+  running: boolean
+  runId?: string
+  currentSiteId?: string
+  currentSiteName?: string
+  currentStatus?: SiteRunStatus
+  cfManualSiteId?: string
+  cfManualSiteName?: string
+  cfManualMessage?: string
+  skippedByProvider: Record<IdentityProvider, string[]>
+  /** Providers that just recovered login while skipped sites are waiting to resume */
+  readyToResumeProviders: IdentityProvider[]
+  /** Consolidated need_manual queue accumulated during a run */
+  manualQueue: ManualQueueItem[]
+}
+
+export interface EmbeddedBrowserState {
+  open: boolean
+  visible: boolean
+  siteId?: string
+  siteName?: string
+  url: string
+  title: string
+  loading: boolean
+  canGoBack: boolean
+  canGoForward: boolean
+  isManualCheckin?: boolean
+}
+
+export interface EmbeddedBrowserBounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface LiveProgressEvent {
+  type: 'state' | 'site_status' | 'log' | 'identities' | 'run_finished' | 'embedded_browser'
+  activeRun?: ActiveRunState
+  siteId?: string
+  status?: SiteRunStatus
+  message?: string
+  log?: StepLogEntry
+  identities?: Record<IdentityProvider, IdentityState>
+  dailyStatus?: Record<string, SiteDailyStatus>
+  runRecord?: RunRecord
+  embeddedBrowser?: EmbeddedBrowserState
+}
+
+export interface AppSnapshot {
+  today: string
+  sites: SiteConfig[]
+  settings: AppSettings
+  identities: Record<IdentityProvider, IdentityState>
+  dailyStatus: Record<string, SiteDailyStatus>
+  activeRun: ActiveRunState
+  runs: RunRecord[]
+  nextScheduledTime?: string
+  embeddedBrowser: EmbeddedBrowserState
+}
+
+export interface SitePreset {
+  id: string
+  name: string
+  summary: string
+  authType: AuthType
+  template: Omit<SiteUpsertInput, 'id'>
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  scheduleEnabled: true,
+  scheduleTimes: ['09:00'],
+  catchUpMissedSchedule: true,
+  minimizeToTrayOnClose: true,
+  openAtLogin: false,
+  notifyOnComplete: true,
+  notifyOnAttention: true,
+  cfAutoWaitSeconds: 12,
+  cfManualTimeoutSeconds: 180,
+  cfIdleTimeoutSeconds: 20,
+  autoHideAfterCf: true,
+  showRunnerWindowAlways: false,
+  logRetentionDays: 30,
+  identityKeepAliveMinutes: 30,
+  idempotentSkipDoneToday: true,
+  deferCfToManualQueue: false
+}

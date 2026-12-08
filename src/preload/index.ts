@@ -1,0 +1,50 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import { IPC_CHANNELS, type SiteSignApi } from '../shared/ipc'
+import type { LiveProgressEvent } from '../shared/types'
+
+const api: SiteSignApi = {
+  getSnapshot: () => ipcRenderer.invoke(IPC_CHANNELS.GET_SNAPSHOT),
+  upsertSite: (input) => ipcRenderer.invoke(IPC_CHANNELS.UPSERT_SITE, input),
+  deleteSite: (siteId) => ipcRenderer.invoke(IPC_CHANNELS.DELETE_SITE, siteId),
+  toggleSite: (siteId, enabled) => ipcRenderer.invoke(IPC_CHANNELS.TOGGLE_SITE, siteId, enabled),
+  updateSettings: (patch) => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_SETTINGS, patch),
+  checkIdentity: (provider) => ipcRenderer.invoke(IPC_CHANNELS.CHECK_IDENTITY, provider),
+  checkAllIdentities: () => ipcRenderer.invoke(IPC_CHANNELS.CHECK_ALL_IDENTITIES),
+  openIdentityLogin: (provider) => ipcRenderer.invoke(IPC_CHANNELS.OPEN_IDENTITY_LOGIN, provider),
+  runAll: () => ipcRenderer.invoke(IPC_CHANNELS.RUN_ALL),
+  runSingle: (siteId) => ipcRenderer.invoke(IPC_CHANNELS.RUN_SINGLE, siteId),
+  resumeSkipped: (provider) => ipcRenderer.invoke(IPC_CHANNELS.RESUME_SKIPPED, provider),
+  openManualQueueItem: (siteId, accountId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.OPEN_MANUAL_QUEUE_ITEM, siteId, accountId),
+  clearManualQueue: () => ipcRenderer.invoke(IPC_CHANNELS.CLEAR_MANUAL_QUEUE),
+  cancelRun: () => ipcRenderer.invoke(IPC_CHANNELS.CANCEL_RUN),
+  focusRunnerWindow: () => ipcRenderer.invoke(IPC_CHANNELS.FOCUS_RUNNER_WINDOW),
+  openManualSite: (siteId) => ipcRenderer.invoke(IPC_CHANNELS.OPEN_MANUAL_SITE, siteId),
+  openSiteInBrowser: (siteId) => ipcRenderer.invoke(IPC_CHANNELS.OPEN_SITE_BROWSER, siteId),
+  setEmbeddedBrowserBounds: (bounds) =>
+    ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_BOUNDS, bounds),
+  setEmbeddedBrowserVisible: (visible) =>
+    ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_VISIBLE, visible),
+  navigateEmbeddedBrowser: (url) =>
+    ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_NAVIGATE, url),
+  embeddedBrowserAction: (action) =>
+    ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_ACTION, action),
+  closeEmbeddedBrowser: () => ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_CLOSE),
+  markManualSigned: (siteId, alreadySigned) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MARK_MANUAL_SIGNED, siteId, alreadySigned),
+  clearBrowserCache: (scope) => ipcRenderer.invoke(IPC_CHANNELS.CLEAR_BROWSER_CACHE, scope),
+  clearLogs: () => ipcRenderer.invoke(IPC_CHANNELS.CLEAR_LOGS),
+  exportSites: () => ipcRenderer.invoke(IPC_CHANNELS.EXPORT_SITES),
+  importSites: (jsonText) => ipcRenderer.invoke(IPC_CHANNELS.IMPORT_SITES, jsonText),
+  onProgress: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: LiveProgressEvent): void => {
+      listener(payload)
+    }
+    ipcRenderer.on(IPC_CHANNELS.PROGRESS_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.PROGRESS_EVENT, handler)
+    }
+  }
+}
+
+contextBridge.exposeInMainWorld('siteSignApi', api)

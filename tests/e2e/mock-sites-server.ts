@@ -1,0 +1,742 @@
+import http, { type IncomingMessage, type Server, type ServerResponse } from 'http'
+import type { AddressInfo } from 'net'
+
+export interface MockSitesStats {
+  linuxdoSiteHits: number
+  linuxdoCheckins: number
+  githubSiteHits: number
+  githubCheckins: number
+  passwordCheckins: number
+  cfSlowChallengeServed: number
+  cfSlowCheckins: number
+  cfTurnstileCheckins: number
+  freshRewardLogins: number
+  directHttpCheckins: number
+  recipeCheckins: number
+}
+
+export interface MockSitesHarness {
+  linuxdoBaseUrl: string
+  githubBaseUrl: string
+  sitesBaseUrl: string
+  stats: MockSitesStats
+  resetStats: () => void
+  close: () => Promise<void>
+}
+
+function parseCookies(req: IncomingMessage): Record<string, string> {
+  const header = req.headers.cookie ?? ''
+  const result: Record<string, string> = {}
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=')
+    if (idx <= 0) continue
+    const key = part.slice(0, idx).trim()
+    const val = part.slice(idx + 1).trim()
+    result[key] = decodeURIComponent(val)
+  }
+  return result
+}
+
+function readRequestBody(req: IncomingMessage): Promise<string> {
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = []
+    req.on('data', (chunk: Buffer) => chunks.push(chunk))
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+    req.on('error', () => resolve(''))
+  })
+}
+
+function sendHtml(res: ServerResponse, status: number, html: string, extraHeaders?: Record<string, string>): void {
+  res.writeHead(status, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...extraHeaders
+  })
+  res.end(html)
+}
+
+function sendJson(res: ServerResponse, status: number, data: unknown): void {
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store'
+  })
+  res.end(JSON.stringify(data))
+}
+
+function redirect(res: ServerResponse, location: string, setCookie?: string): void {
+  const headers: Record<string, string> = { Location: location, 'Cache-Control': 'no-store' }
+  if (setCookie) headers['Set-Cookie'] = setCookie
+  res.writeHead(302, headers)
+  res.end()
+}
+
+function listenServer(server: Server): Promise<string> {
+  return new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address() as AddressInfo
+      resolve(`http://127.0.0.1:${addr.port}`)
+    })
+  })
+}
+
+function closeServer(server: Server): Promise<void> {
+  return new Promise((resolve) => {
+    server.close(() => resolve())
+  })
+}
+
+export async function startMockSitesServer(): Promise<MockSitesHarness> {
+  const stats: MockSitesStats = {
+    linuxdoSiteHits: 0,
+    linuxdoCheckins: 0,
+    githubSiteHits: 0,
+    githubCheckins: 0,
+    passwordCheckins: 0,
+    cfSlowChallengeServed: 0,
+    cfSlowCheckins: 0,
+    cfTurnstileCheckins: 0,
+    freshRewardLogins: 0,
+    directHttpCheckins: 0,
+    recipeCheckins: 0
+  }
+  let freshRewardQuota = 1_000_000 // $2.00 initial quota (unitDivisor 500000)
+
+  let linuxdoBaseUrl = ''
+  let githubBaseUrl = ''
+  let sitesBaseUrl = ''
+
+  // 1. Mock Linux.do provider server
+  const linuxdoServer = http.createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', linuxdoBaseUrl || 'http://127.0.0.1')
+    const cookies = parseCookies(req)
+    const user = cookies['mock_ld_user']
+
+    if (url.pathname === '/session/current.json') {
+      if (user) {
+        sendJson(res, 200, { current_user: { username: user } })
+      } else {
+        sendJson(res, 404, { errors: ['not_logged_in'] })
+      }
+      return
+    }
+
+    if (url.pathname === '/login' && req.method === 'GET') {
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>Mock Linux.do 登录</title></head>
+<body>
+  <h1>Mock Linux.do 登录</h1>
+  <form method="POST" action="/login">
+    <button id="mock-ld-login-btn" type="submit">确认模拟登录 Linux.do</button>
+  </form>
+</body>
+</html>`
+      )
+      return
+    }
+
+    if (url.pathname === '/login' && req.method === 'POST') {
+      redirect(res, '/', 'mock_ld_user=linuxtester; Path=/')
+      return
+    }
+
+    if (url.pathname === '/oauth2/authorize') {
+      const redirectUri = url.searchParams.get('redirect_uri') || '/'
+      if (!user) {
+        redirect(res, '/login')
+        return
+      }
+      const nextHref = `${redirectUri}${redirectUri.includes('?') ? '&' : '?'}code=mock_ld_code`
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>Linux.do OAuth 授权确认</title></head>
+<body>
+  <h1>Linux.do 应用授权</h1>
+  <p>允许第三方站点使用 @${user} 身份登录？</p>
+  <button data-oauth-approve type="button" onclick="window.location.href='${nextHref}'">允许授权</button>
+</body>
+</html>`
+      )
+      return
+    }
+
+    sendHtml(
+      res,
+      200,
+      `<!doctype html>
+<html lang="zh-CN" class="${user ? 'logged-in' : ''}">
+<head><meta charset="utf-8"><title>Mock Linux.do 首页</title></head>
+<body>
+  <h1>Mock Linux.do</h1>
+  ${user ? `<div id="current-user" data-current-user="${user}">@${user}</div>` : '<a href="/login">登录</a>'}
+</body>
+</html>`
+    )
+  })
+
+  // 2. Mock GitHub provider server
+  const githubServer = http.createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', githubBaseUrl || 'http://127.0.0.1')
+    const cookies = parseCookies(req)
+    const user = cookies['mock_gh_user']
+
+    if (url.pathname === '/settings/profile') {
+      if (!user) {
+        redirect(res, '/login')
+        return
+      }
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="user-login" content="${user}">
+  <title>Mock GitHub Profile</title>
+</head>
+<body><h1>GitHub Profile: ${user}</h1></body>
+</html>`
+      )
+      return
+    }
+
+    if (url.pathname === '/login' && req.method === 'GET') {
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Sign in to GitHub</title></head>
+<body>
+  <h1>Mock GitHub Sign in</h1>
+  <form method="POST" action="/login">
+    <button id="mock-gh-login-btn" type="submit">Sign in as octodev</button>
+  </form>
+</body>
+</html>`
+      )
+      return
+    }
+
+    if (url.pathname === '/login' && req.method === 'POST') {
+      redirect(res, '/settings/profile', 'mock_gh_user=octodev; Path=/')
+      return
+    }
+
+    if (url.pathname === '/login/oauth/authorize') {
+      const redirectUri = url.searchParams.get('redirect_uri') || '/'
+      if (!user) {
+        redirect(res, '/login')
+        return
+      }
+      const nextHref = `${redirectUri}${redirectUri.includes('?') ? '&' : '?'}code=mock_gh_code`
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Authorize GitHub App</title></head>
+<body>
+  <h1>Authorize Mock Site</h1>
+  <button id="js-oauth-authorize-btn" type="button" onclick="window.location.href='${nextHref}'">Authorize</button>
+</body>
+</html>`
+      )
+      return
+    }
+
+    sendHtml(res, 200, '<!doctype html><html><body>Mock GitHub</body></html>')
+  })
+
+  // 3. Mock target sites server (OAuth, Password, CF Slow, CF Turnstile, Manual)
+  const sitesServer = http.createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', sitesBaseUrl || 'http://127.0.0.1')
+    const cookies = parseCookies(req)
+
+    // --- Site A: Linux.do OAuth dependent site ---
+    if (url.pathname === '/ld-site/checkin') {
+      stats.linuxdoSiteHits += 1
+      if (!cookies['ld_site_authed']) {
+        redirect(res, '/ld-site/login')
+        return
+      }
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>Linux.do 依赖签到站</title></head>
+<body>
+  <h1>Linux.do 依赖站控制台</h1>
+  <button id="checkin-btn" type="button">每日签到</button>
+  <div id="checkin-result"></div>
+  <script>
+    document.getElementById('checkin-btn').addEventListener('click', async () => {
+      await fetch('/ld-site/api/checkin', { method: 'POST' });
+      document.getElementById('checkin-result').textContent = '签到成功，获得 10 积分';
+    });
+  </script>
+</body>
+</html>`
+      )
+      return
+    }
+
+    if (url.pathname === '/ld-site/api/checkin' && req.method === 'POST') {
+      stats.linuxdoCheckins += 1
+      sendJson(res, 200, { ok: true, message: '签到成功' })
+      return
+    }
+
+    if (url.pathname === '/ld-site/login') {
+      const callbackUrl = `${sitesBaseUrl}/ld-site/oauth/callback`
+      const oauthUrl = `${linuxdoBaseUrl}/oauth2/authorize?redirect_uri=${encodeURIComponent(callbackUrl)}`
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>Linux.do 依赖站登录</title></head>
+<body>
+  <h1>请登录 Linux.do 依赖站</h1>
+  <a id="oauth-linuxdo-btn" href="${oauthUrl}">使用 Linux.do 登录</a>
+</body>
+</html>`
+      )
+      return
+    }
+
+    if (url.pathname === '/ld-site/oauth/callback') {
+      redirect(res, '/ld-site/checkin', 'ld_site_authed=1; Path=/ld-site')
+      return
+    }
+
+    // --- Site G: GitHub OAuth site using window.open('_blank') popup (New-API pattern) ---
+    if (url.pathname === '/gh-site/console/log') {
+      stats.githubSiteHits += 1
+      if (!cookies['gh_site_authed']) {
+        redirect(res, '/gh-site/login')
+        return
+      }
+      stats.githubCheckins += 1
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>GitHub 生态站控制台</title></head>
+<body><h1>GitHub 生态站已登录</h1><p>今日访问记录已更新</p></body>
+</html>`
+      )
+      return
+    }
+
+    if (url.pathname === '/gh-site/login') {
+      const callbackUrl = `${sitesBaseUrl}/gh-site/oauth/github`
+      const oauthUrl = `${githubBaseUrl}/login/oauth/authorize?redirect_uri=${encodeURIComponent(callbackUrl)}`
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>GitHub 生态站登录</title></head>
+<body>
+  <h1>登录 GitHub 生态站</h1>
+  <button id="oauth-github-btn" type="button" onclick="window.open('${oauthUrl}', '_blank')">使用 GitHub 继续</button>
+</body>
+</html>`
+      )
+      return
+    }
+
+    if (url.pathname === '/gh-site/oauth/github') {
+      // Simulate New-API SPA callback page that briefly exchanges code, sets cookie, and redirects popup to /console without closing it
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Set-Cookie': 'gh_site_authed=1; Path=/gh-site',
+        'Cache-Control': 'no-store'
+      })
+      res.end(`<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>正在处理 GitHub 登录</title></head>
+<body>
+  <p>正在完成 OAuth 登录...</p>
+  <script>setTimeout(() => { window.location.replace('/gh-site/console'); }, 400);</script>
+</body>
+</html>`)
+      return
+    }
+
+    if (url.pathname === '/gh-site/console') {
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>GitHub 生态站首页</title></head>
+<body><h1>欢迎回到控制台</h1></body>
+</html>`
+      )
+      return
+    }
+
+    // --- Site H: requireFreshLogin + rewardOnLogin + balance-delta verifier ---
+    if (url.pathname === '/fresh-reward/console') {
+      if (!cookies['fresh_authed']) {
+        redirect(res, '/fresh-reward/login')
+        return
+      }
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>退登重进奖励站</title></head>
+<body><h1>退登重进奖励站控制台</h1><div id="quota-display">当前额度: ${freshRewardQuota / 500000} USD</div></body>
+</html>`
+      )
+      return
+    }
+
+    if (url.pathname === '/fresh-reward/api/self') {
+      sendJson(res, 200, { success: true, data: { quota: freshRewardQuota } })
+      return
+    }
+
+    if (url.pathname === '/fresh-reward/login' && req.method === 'GET') {
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>退登重进奖励站登录</title></head>
+<body>
+  <form method="POST" action="/fresh-reward/login">
+    <input name="username" type="text" />
+    <input name="password" type="password" />
+    <button type="submit">登录</button>
+  </form>
+</body>
+</html>`
+      )
+      return
+    }
+
+    if (url.pathname === '/fresh-reward/login' && req.method === 'POST') {
+      const body = await readRequestBody(req)
+      const params = new URLSearchParams(body)
+      if (params.get('username') === 'reward-user' && params.get('password') === 'reward-pass') {
+        stats.freshRewardLogins += 1
+        // Grant +$1.00 (+500000 quota) upon each fresh login
+        freshRewardQuota += 500_000
+        redirect(res, '/fresh-reward/console', 'fresh_authed=1; Path=/fresh-reward')
+      } else {
+        sendHtml(res, 200, '<!doctype html><html><body>账号错误</body></html>')
+      }
+      return
+    }
+
+    // --- Site J: Recipe DSL (steps) site: click -> extract_text -> fill {{copied}} -> click -> assert_text ---
+    if (url.pathname === '/recipe-site/checkin') {
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>步骤链签到站</title></head>
+<body>
+  <h1>步骤链 DSL 签到站</h1>
+  <button id="open-code-btn" type="button">获取签到口令</button>
+  <div id="code-modal" style="display: none; margin-top: 16px;">
+    <div>今日口令：<code id="daily-token">SIGN-2026-OK</code></div>
+    <input id="token-input" type="text" placeholder="请输入口令" />
+    <button id="confirm-token-btn" type="button">提交口令</button>
+  </div>
+  <div id="recipe-result"></div>
+  <script>
+    document.getElementById('open-code-btn').addEventListener('click', () => {
+      document.getElementById('code-modal').style.display = 'block';
+    });
+    document.getElementById('confirm-token-btn').addEventListener('click', async () => {
+      const val = document.getElementById('token-input').value.trim();
+      if (val === 'SIGN-2026-OK') {
+        await fetch('/recipe-site/api/checkin', { method: 'POST' });
+        document.getElementById('recipe-result').textContent = '口令校验通过，签到成功';
+      } else {
+        document.getElementById('recipe-result').textContent = '口令错误';
+      }
+    });
+  </script>
+</body>
+</html>`
+      )
+      return
+    }
+
+    if (url.pathname === '/recipe-site/api/checkin' && req.method === 'POST') {
+      stats.recipeCheckins += 1
+      sendJson(res, 200, { ok: true })
+      return
+    }
+
+    // --- Site I: L3 HTTP direct fast-path API site (no CF) ---
+    if (url.pathname === '/direct-api/checkin' && req.method === 'POST') {
+      stats.directHttpCheckins += 1
+      sendJson(res, 200, { ok: true, message: '签到成功，直连完成' })
+      return
+    }
+
+    // --- Site B: Independent Password site ---
+    if (url.pathname === '/pwd-site/checkin') {
+      if (!cookies['pwd_site_authed']) {
+        redirect(res, '/pwd-site/login')
+        return
+      }
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>账密独立签到站</title></head>
+<body>
+  <h1>账密独立站</h1>
+  <button id="checkin-btn" type="button">立即签到</button>
+  <div id="checkin-result"></div>
+  <script>
+    document.getElementById('checkin-btn').addEventListener('click', async () => {
+      await fetch('/pwd-site/api/checkin', { method: 'POST' });
+      document.getElementById('checkin-result').textContent = '签到成功，积分已到账';
+    });
+  </script>
+</body>
+</html>`
+      )
+      return
+    }
+
+    if (url.pathname === '/pwd-site/api/checkin' && req.method === 'POST') {
+      stats.passwordCheckins += 1
+      sendJson(res, 200, { ok: true, message: '签到成功' })
+      return
+    }
+
+    if (url.pathname === '/pwd-site/login' && req.method === 'GET') {
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>账密站登录</title></head>
+<body>
+  <h1>账号密码登录</h1>
+  <form method="POST" action="/pwd-site/login">
+    <input name="username" type="email" placeholder="邮箱" />
+    <input name="password" type="password" placeholder="密码" />
+    <button type="submit">登录</button>
+  </form>
+</body>
+</html>`
+      )
+      return
+    }
+
+    if (url.pathname === '/pwd-site/login' && req.method === 'POST') {
+      const body = await readRequestBody(req)
+      const params = new URLSearchParams(body)
+      if (params.get('username') === 'demo@example.com' && params.get('password') === 's3cr3t-pass') {
+        redirect(res, '/pwd-site/checkin', 'pwd_site_authed=1; Path=/pwd-site')
+      } else {
+        sendHtml(res, 200, '<!doctype html><html><body><p>账号错误或密码错误</p></body></html>')
+      }
+      return
+    }
+
+    // --- Site C: Slow Cloudflare JS Challenge site ---
+    if (url.pathname === '/cf-slow/checkin') {
+      if (cookies['cf_slow_pass'] !== '1') {
+        stats.cfSlowChallengeServed += 1
+        sendHtml(
+          res,
+          403,
+          `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Just a moment...</title></head>
+<body>
+  <div id="challenge-running">Checking if the site connection is secure...</div>
+  <script>
+    setTimeout(() => {
+      document.cookie = 'cf_slow_pass=1; path=/cf-slow';
+      window.location.reload();
+    }, 1800);
+  </script>
+</body>
+</html>`,
+          {
+            'cf-mitigated': 'challenge',
+            server: 'cloudflare'
+          }
+        )
+        return
+      }
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>慢盾测试站</title></head>
+<body>
+  <h1>慢盾测试站</h1>
+  <button id="checkin-btn" type="button">签到</button>
+  <div id="checkin-result"></div>
+  <script>
+    document.getElementById('checkin-btn').addEventListener('click', async () => {
+      await fetch('/cf-slow/api/checkin', { method: 'POST' });
+      document.getElementById('checkin-result').textContent = '签到成功，慢盾已通过';
+    });
+  </script>
+</body>
+</html>`
+      )
+      return
+    }
+
+    if (url.pathname === '/cf-slow/api/checkin' && req.method === 'POST') {
+      stats.cfSlowCheckins += 1
+      sendJson(res, 200, { ok: true })
+      return
+    }
+
+    // --- Site D: Interactive Cloudflare Turnstile site ---
+    if (url.pathname === '/cf-turnstile/checkin') {
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>Turnstile 人机验证站</title></head>
+<body style="font-family: sans-serif; padding: 32px;">
+  <h1>Turnstile 人机验证站</h1>
+  <div
+    id="turnstile-box"
+    class="cf-turnstile"
+    data-sitesign-turnstile="true"
+    style="width: 300px; height: 68px; border: 1px solid #cbd5e1; border-radius: 6px; padding: 16px; display: flex; align-items: center; gap: 10px;"
+  >
+    <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:15px;">
+      <input id="mock-turnstile-checkbox" type="checkbox" style="width:20px;height:20px;" />
+      <span>确认您是真人</span>
+    </label>
+    <input type="hidden" id="cf-token-input" name="cf-turnstile-response" value="" />
+  </div>
+
+  <div id="post-cf-area" style="display: none; margin-top: 20px;">
+    <button id="checkin-btn" type="button">确认签到</button>
+    <div id="checkin-result"></div>
+  </div>
+
+  <script>
+    const cb = document.getElementById('mock-turnstile-checkbox');
+    cb.addEventListener('change', () => {
+      if (cb.checked) {
+        document.getElementById('cf-token-input').value = 'mock-turnstile-verified-token';
+        document.getElementById('turnstile-box').style.display = 'none';
+        document.getElementById('post-cf-area').style.display = 'block';
+      }
+    });
+    document.getElementById('checkin-btn').addEventListener('click', async () => {
+      await fetch('/cf-turnstile/api/checkin', { method: 'POST' });
+      document.getElementById('checkin-result').textContent = '签到成功，Turnstile 已通过';
+    });
+  </script>
+</body>
+</html>`
+      )
+      return
+    }
+
+    if (url.pathname === '/cf-turnstile/api/checkin' && req.method === 'POST') {
+      stats.cfTurnstileCheckins += 1
+      sendJson(res, 200, { ok: true })
+      return
+    }
+
+    // --- Site E: Manual check-in site (keyword detection) ---
+    if (url.pathname === '/manual-site/checkin') {
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>手动签到模拟站</title></head>
+<body style="font-family: sans-serif; padding: 28px;">
+  <h1>手动签到模拟站</h1>
+  <button id="manual-checkin-btn" type="button">手动点击签到</button>
+  <div id="manual-status">等待用户操作</div>
+  <script>
+    document.getElementById('manual-checkin-btn').addEventListener('click', () => {
+      document.getElementById('manual-status').textContent = '签到成功（手动完成）';
+    });
+  </script>
+</body>
+</html>`
+      )
+      return
+    }
+
+    // --- Site F: Manual check-in site (explicit mark in UI) ---
+    if (url.pathname === '/manual-mark/checkin') {
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>纯人工标记站</title></head>
+<body><h1>纯人工标记站</h1><p>请完成操作后在主界面点击标记已签</p></body>
+</html>`
+      )
+      return
+    }
+
+    sendHtml(res, 404, '<!doctype html><html><body>Not Found</body></html>')
+  })
+
+  linuxdoBaseUrl = await listenServer(linuxdoServer)
+  githubBaseUrl = await listenServer(githubServer)
+  sitesBaseUrl = await listenServer(sitesServer)
+
+  return {
+    linuxdoBaseUrl,
+    githubBaseUrl,
+    sitesBaseUrl,
+    stats,
+    resetStats: () => {
+      stats.linuxdoSiteHits = 0
+      stats.linuxdoCheckins = 0
+      stats.githubSiteHits = 0
+      stats.githubCheckins = 0
+      stats.passwordCheckins = 0
+      stats.cfSlowChallengeServed = 0
+      stats.cfSlowCheckins = 0
+      stats.cfTurnstileCheckins = 0
+      stats.freshRewardLogins = 0
+      stats.directHttpCheckins = 0
+      stats.recipeCheckins = 0
+      freshRewardQuota = 1_000_000
+    },
+    close: async () => {
+      await Promise.all([
+        closeServer(linuxdoServer),
+        closeServer(githubServer),
+        closeServer(sitesServer)
+      ])
+    }
+  }
+}

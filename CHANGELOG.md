@@ -1,0 +1,20 @@
+# Changelog
+
+All notable changes to SiteSign are documented in this file.
+
+## [1.0.0] - 2026-12-08
+
+### Added
+- 桌面端自动化每日签到控制台（Electron + React 19 + TypeScript + electron-vite）。
+- 认证与会话体系：Linux.do OAuth、GitHub OAuth、本地加密账号密码、纯手动与自动登录后手动接力；支持身份预检门禁、掉登跳过一键补跑与后台静默保活。
+- 多模式签到执行引擎：`click`、`fetch`（含 HTTP 直连快路径与 `New-Api-User` 提取）、`visit`、`steps`（支持 `extract_text` 与 `{{var}}` 插值的 Recipe DSL）、`manual`，以及退登重进（`requireFreshLogin`）和余额差验账（`balance-delta`）。
+- Cloudflare 三段式应对（Soft / Hard / Idle）、Closed Shadow DOM Turnstile subframe 检测、延后入人工队列与跨分区 `cf_clearance` 复用。
+- 内置 `WebContentsView` 浏览器、系统托盘最小化常驻、每日多定时点与漏签补跑、实时执行日志流与跨午夜自动状态刷新。
+- 完整的 `electron-builder` 桌面分发配置（Windows NSIS 安装包 / Portable 绿色版、macOS DMG、Linux AppImage）及 Oxlint + Prettier 工程化规范。
+
+### Fixed
+- 修复同站多账号（`accounts[]`）子账号 UI 凭证配置缺失、OAuth 默认分区冲突以及状态聚合被末账号覆盖的问题。
+- 修复清除浏览器 Cookies 时漏清未访问隔离分区的问题。
+- 修复站点重复导入产生重复条目问题，并强化 `http://` / `https://` URL 协议校验。
+- 修复 `extractNewApiUserHeader` 与 HTTP 直连快路径的无效预请求问题。
+- 加固 `safeStorage` 不可用时的降级本地加密为每机随机密钥，并移除外链字体依赖与已废弃的旧窗口代码。

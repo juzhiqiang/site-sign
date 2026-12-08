@@ -1,0 +1,109 @@
+import { describe, expect, it, vi } from 'vitest'
+import { runRecipeSteps, type RecipeRuntimePort } from '../../src/main/engine/recipe-runner'
+import type { RecipeStep } from '../../src/shared/types'
+
+function createMockRuntime(overrides?: Partial<RecipeRuntimePort>): {
+  runtime: RecipeRuntimePort
+  calls: string[]
+} {
+  const calls: string[] = []
+  const runtime: RecipeRuntimePort = {
+    goto: vi.fn(async (url) => {
+      calls.push(`goto:${url}`)
+    }),
+    wait: vi.fn(async (ms) => {
+      calls.push(`wait:${ms}`)
+    }),
+    click: vi.fn(async (sel, text) => {
+      calls.push(`click:${sel || text}`)
+      return { clicked: true, matchedLabel: text || sel }
+    }),
+    fill: vi.fn(async (sel, val) => {
+      calls.push(`fill:${sel}=${val}`)
+      return { filled: true }
+    }),
+    fetch: vi.fn(async (params) => {
+      calls.push(`fetch:${params.method}:${params.url}`)
+      return { ok: true, status: 200, bodyText: '{"message":"签到成功"}' }
+    }),
+    logout: vi.fn(async () => {
+      calls.push('logout')
+    }),
+    login: vi.fn(async () => {
+      calls.push('login')
+      return 'ok'
+    }),
+    readBodyText: vi.fn(async () => '控制台 签到成功'),
+    log: vi.fn(),
+    ...overrides
+  }
+  return { runtime, calls }
+}
+
+describe('Recipe DSL runner', () => {
+  it('executes ordered logout -> login -> goto -> click -> fetch -> assert_text chain', async () => {
+    const { runtime, calls } = createMockRuntime()
+    const steps: RecipeStep[] = [
+      { type: 'logout' },
+      { type: 'login' },
+      { type: 'goto', url: '/console' },
+      { type: 'click', text: '签到' },
+      { type: 'fetch', url: '/api/user/checkin', method: 'POST' },
+      { type: 'assert_text', keywords: ['签到成功'] }
+    ]
+
+    const res = await runRecipeSteps(steps, runtime)
+    expect(res.status).toBe('success')
+    expect(calls).toEqual([
+      'logout',
+      'login',
+      'goto:/console',
+      'click:签到',
+      'fetch:POST:/api/user/checkin'
+    ])
+  })
+
+  it('skips optional click and handles already_signed from fetch response', async () => {
+    const { runtime } = createMockRuntime({
+      click: vi.fn(async () => ({ clicked: false })),
+      fetch: vi.fn(async () => ({ ok: true, status: 200, bodyText: '{"msg":"今日已签到"}' }))
+    })
+    const steps: RecipeStep[] = [
+      { type: 'click', text: '关闭弹窗', optional: true },
+      { type: 'fetch', url: '/api/checkin', method: 'POST' }
+    ]
+
+    const res = await runRecipeSteps(steps, runtime, { alreadySignedKeywords: ['今日已签到'] })
+    expect(res.status).toBe('already_signed')
+  })
+
+  it('extracts modal text into a template variable and fills it into an input before confirming', async () => {
+    const writeClipboard = vi.fn()
+    const { runtime, calls } = createMockRuntime({
+      extractText: vi.fn(async (sel) => {
+        calls.push(`extract:${sel}`)
+        return { found: true, text: '今日签到确认口令' }
+      }),
+      writeClipboard
+    })
+    const steps: RecipeStep[] = [
+      { type: 'click', text: '签到' },
+      { type: 'wait', ms: 400 },
+      { type: 'extract_text', selector: '.modal-phrase', saveAs: 'phrase', copyToClipboard: true },
+      { type: 'fill', selector: '.modal input', value: '{{phrase}}' },
+      { type: 'click', text: '确认' },
+      { type: 'assert_text', keywords: ['签到成功'] }
+    ]
+
+    const res = await runRecipeSteps(steps, runtime)
+    expect(res.status).toBe('success')
+    expect(writeClipboard).toHaveBeenCalledWith('今日签到确认口令')
+    expect(calls).toEqual([
+      'click:签到',
+      'wait:400',
+      'extract:.modal-phrase',
+      'fill:.modal input=今日签到确认口令',
+      'click:确认'
+    ])
+  })
+})

@@ -1,0 +1,73 @@
+import type {
+  AppSettings,
+  AppSnapshot,
+  EmbeddedBrowserBounds,
+  EmbeddedBrowserState,
+  IdentityProvider,
+  IdentityState,
+  LiveProgressEvent,
+  SiteConfig,
+  SiteUpsertInput
+} from './types'
+
+export const IPC_CHANNELS = {
+  GET_SNAPSHOT: 'sitesign:get-snapshot',
+  UPSERT_SITE: 'sitesign:upsert-site',
+  DELETE_SITE: 'sitesign:delete-site',
+  TOGGLE_SITE: 'sitesign:toggle-site',
+  UPDATE_SETTINGS: 'sitesign:update-settings',
+  CHECK_IDENTITY: 'sitesign:check-identity',
+  CHECK_ALL_IDENTITIES: 'sitesign:check-all-identities',
+  OPEN_IDENTITY_LOGIN: 'sitesign:open-identity-login',
+  RUN_ALL: 'sitesign:run-all',
+  RUN_SINGLE: 'sitesign:run-single',
+  RESUME_SKIPPED: 'sitesign:resume-skipped',
+  OPEN_MANUAL_QUEUE_ITEM: 'sitesign:open-manual-queue-item',
+  CLEAR_MANUAL_QUEUE: 'sitesign:clear-manual-queue',
+  CANCEL_RUN: 'sitesign:cancel-run',
+  FOCUS_RUNNER_WINDOW: 'sitesign:focus-runner-window',
+  OPEN_MANUAL_SITE: 'sitesign:open-manual-site',
+  OPEN_SITE_BROWSER: 'sitesign:open-site-browser',
+  EMBEDDED_BROWSER_BOUNDS: 'sitesign:embedded-browser-bounds',
+  EMBEDDED_BROWSER_VISIBLE: 'sitesign:embedded-browser-visible',
+  EMBEDDED_BROWSER_NAVIGATE: 'sitesign:embedded-browser-navigate',
+  EMBEDDED_BROWSER_ACTION: 'sitesign:embedded-browser-action',
+  EMBEDDED_BROWSER_CLOSE: 'sitesign:embedded-browser-close',
+  MARK_MANUAL_SIGNED: 'sitesign:mark-manual-signed',
+  CLEAR_BROWSER_CACHE: 'sitesign:clear-browser-cache',
+  CLEAR_LOGS: 'sitesign:clear-logs',
+  EXPORT_SITES: 'sitesign:export-sites',
+  IMPORT_SITES: 'sitesign:import-sites',
+  PROGRESS_EVENT: 'sitesign:progress-event'
+} as const
+
+export interface SiteSignApi {
+  getSnapshot(): Promise<AppSnapshot>
+  upsertSite(input: SiteUpsertInput): Promise<SiteConfig>
+  deleteSite(siteId: string): Promise<void>
+  toggleSite(siteId: string, enabled: boolean): Promise<SiteConfig>
+  updateSettings(patch: Partial<AppSettings>): Promise<AppSettings>
+  checkIdentity(provider: IdentityProvider): Promise<IdentityState>
+  checkAllIdentities(): Promise<Record<IdentityProvider, IdentityState>>
+  openIdentityLogin(provider: IdentityProvider): Promise<IdentityState>
+  runAll(): Promise<void>
+  runSingle(siteId: string): Promise<void>
+  resumeSkipped(provider?: IdentityProvider): Promise<void>
+  openManualQueueItem(siteId: string, accountId?: string): Promise<void>
+  clearManualQueue(): Promise<void>
+  cancelRun(): Promise<void>
+  focusRunnerWindow(): Promise<void>
+  openManualSite(siteId: string): Promise<void>
+  openSiteInBrowser(siteId: string): Promise<EmbeddedBrowserState>
+  setEmbeddedBrowserBounds(bounds: EmbeddedBrowserBounds): Promise<void>
+  setEmbeddedBrowserVisible(visible: boolean): Promise<void>
+  navigateEmbeddedBrowser(url: string): Promise<void>
+  embeddedBrowserAction(action: 'back' | 'forward' | 'reload'): Promise<void>
+  closeEmbeddedBrowser(): Promise<void>
+  markManualSigned(siteId: string, alreadySigned?: boolean): Promise<void>
+  clearBrowserCache(scope: 'all' | 'cookies'): Promise<void>
+  clearLogs(): Promise<void>
+  exportSites(): Promise<string>
+  importSites(jsonText: string): Promise<{ imported: number; updated?: number }>
+  onProgress(listener: (event: LiveProgressEvent) => void): () => void
+}

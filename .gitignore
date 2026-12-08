@@ -1,0 +1,13 @@
+node_modules/
+out/
+dist/
+release/
+test-results/
+playwright-report/
+.vite/
+*.log
+*.local
+.env
+.env.*
+.local-key
+.DS_Store

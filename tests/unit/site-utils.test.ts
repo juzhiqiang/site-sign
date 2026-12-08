@@ -1,0 +1,121 @@
+import { describe, expect, it } from 'vitest'
+import {
+  aggregateSiteDailyStatus,
+  collectPartitionsFromSites,
+  hasAutoCheckinTarget,
+  isHttpOrHttpsUrl,
+  isSiteAutoCompletedToday,
+  isSiteCompletedToday,
+  siteUsesProvider
+} from '../../src/shared/site-utils'
+import type { SiteConfig, SiteDailyStatus } from '../../src/shared/types'
+
+const multiAccountSite: SiteConfig = {
+  id: 'site-multi',
+  name: '多账号测试站',
+  siteUrl: 'https://multi.example.com',
+  authType: 'manual',
+  enabled: true,
+  loginRule: {},
+  checkinRule: { mode: 'click', successKeywords: ['成功'], alreadySignedKeywords: ['已签'] },
+  accounts: [
+    { id: 'a1', label: '账号一', authType: 'linuxdo', enabled: true },
+    { id: 'a2', label: '账号二', authType: 'password', partition: 'persist:custom-a2', enabled: true, username: 'u2' },
+    { id: 'a3', label: '停用账号', authType: 'github', enabled: false }
+  ],
+  createdAt: '2026-12-08T00:00:00.000Z',
+  updatedAt: '2026-12-08T00:00:00.000Z'
+}
+
+describe('site-utils multi-account & validation helpers', () => {
+  it('validates http/https URLs strictly and rejects javascript/file protocols', () => {
+    expect(isHttpOrHttpsUrl('https://example.com/checkin')).toBe(true)
+    expect(isHttpOrHttpsUrl('http://127.0.0.1:8080')).toBe(true)
+    expect(isHttpOrHttpsUrl('javascript:alert(1)')).toBe(false)
+    expect(isHttpOrHttpsUrl('file:///etc/passwd')).toBe(false)
+    expect(isHttpOrHttpsUrl('not-a-url')).toBe(false)
+  })
+
+  it('evaluates auto check-in target and provider usage across enabled accounts', () => {
+    expect(hasAutoCheckinTarget(multiAccountSite)).toBe(true)
+    expect(siteUsesProvider(multiAccountSite, 'linuxdo')).toBe(true)
+    // a3 is disabled, so github should not count
+    expect(siteUsesProvider(multiAccountSite, 'github')).toBe(false)
+  })
+
+  it('never masks an earlier failed account when a later account succeeds', () => {
+    const ledger: Record<string, SiteDailyStatus> = {
+      'site-multi::a1': {
+        siteId: 'site-multi',
+        accountId: 'a1',
+        accountLabel: '账号一',
+        date: '2026-12-08',
+        status: 'failed',
+        message: '按钮未找到',
+        updatedAt: '2026-12-08T09:00:01.000Z'
+      },
+      'site-multi::a2': {
+        siteId: 'site-multi',
+        accountId: 'a2',
+        accountLabel: '账号二',
+        date: '2026-12-08',
+        status: 'success',
+        message: '签到成功',
+        updatedAt: '2026-12-08T09:00:10.000Z',
+        balance: { before: 1, after: 2, delta: 1, unit: 'USD' }
+      }
+    }
+
+    const agg = aggregateSiteDailyStatus(multiAccountSite, ledger)
+    expect(agg?.status).toBe('failed')
+    expect(agg?.message).toContain('1/2 账号已签')
+    expect(agg?.message).toContain('1 个失败')
+    expect(isSiteCompletedToday(multiAccountSite, ledger)).toBe(false)
+    expect(isSiteAutoCompletedToday(multiAccountSite, ledger)).toBe(false)
+  })
+
+  it('marks multi-account site completed only when all enabled accounts succeed and sums balance delta', () => {
+    const ledger: Record<string, SiteDailyStatus> = {
+      'site-multi::a1': {
+        siteId: 'site-multi',
+        accountId: 'a1',
+        accountLabel: '账号一',
+        date: '2026-12-08',
+        status: 'success',
+        message: '签到成功',
+        updatedAt: '2026-12-08T09:00:01.000Z',
+        balance: { before: 2, after: 3, delta: 1, unit: 'USD' }
+      },
+      'site-multi::a2': {
+        siteId: 'site-multi',
+        accountId: 'a2',
+        accountLabel: '账号二',
+        date: '2026-12-08',
+        status: 'already_signed',
+        message: '今日已签',
+        updatedAt: '2026-12-08T09:00:05.000Z',
+        balance: { before: 5, after: 5.5, delta: 0.5, unit: 'USD' }
+      }
+    }
+
+    const agg = aggregateSiteDailyStatus(multiAccountSite, ledger)
+    expect(agg?.status).toBe('success')
+    expect(agg?.balance).toEqual({ delta: 1.5, unit: 'USD' })
+    expect(isSiteCompletedToday(multiAccountSite, ledger)).toBe(true)
+    expect(isSiteAutoCompletedToday(multiAccountSite, ledger)).toBe(true)
+  })
+
+  it('collects all site and account partitions for complete cache cleanup', () => {
+    const isolatedSite: SiteConfig = {
+      ...multiAccountSite,
+      id: 'site-iso',
+      authType: 'password',
+      sessionScope: 'isolated',
+      accounts: undefined
+    }
+    const partitions = collectPartitionsFromSites([multiAccountSite, isolatedSite])
+    expect(partitions).toContain('persist:sitesign-linuxdo')
+    expect(partitions).toContain('persist:custom-a2')
+    expect(partitions).toContain('persist:sitesign-site-site-iso')
+  })
+})

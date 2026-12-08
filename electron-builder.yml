@@ -1,0 +1,63 @@
+appId: com.sitesign.desktop
+productName: SiteSign
+copyright: Copyright © 2026 SiteSign
+asar: true
+
+directories:
+  output: release/${version}
+  buildResources: resources
+
+files:
+  - out/**/*
+  - package.json
+  - '!**/*.map'
+
+extraResources:
+  - from: resources
+    to: resources
+    filter:
+      - '*.png'
+
+win:
+  icon: resources/icon.png
+  signAndEditExecutable: false
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: SiteSign
+  installerLanguages:
+    - zh_CN
+    - en_US
+  artifactName: SiteSign-${version}-win-${arch}-setup.${ext}
+
+portable:
+  artifactName: SiteSign-${version}-win-${arch}-portable.${ext}
+
+mac:
+  icon: resources/icon.png
+  category: public.app-category.utilities
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+  artifactName: SiteSign-${version}-mac-${arch}.${ext}
+
+linux:
+  icon: resources/icon.png
+  category: Utility
+  target:
+    - target: AppImage
+      arch:
+        - x64
+  artifactName: SiteSign-${version}-linux-${arch}.${ext}

@@ -1,0 +1,249 @@
+import { useEffect, useRef, useState } from 'react'
+import { hasAutoCheckinTarget } from '../shared/site-utils'
+import type { SiteConfig, SitePreset } from '../shared/types'
+import { ActionBanner } from './components/ActionBanner'
+import { EmbeddedBrowserView } from './components/EmbeddedBrowserView'
+import { IdentityHealthStrip } from './components/IdentityHealthStrip'
+import { LogsView } from './components/LogsView'
+import { SettingsView } from './components/SettingsView'
+import { SiteDrawer } from './components/SiteDrawer'
+import { SitesWorkspace } from './components/SitesWorkspace'
+import { TopBar, type AppView, type ThemePreference } from './components/TopBar'
+import { useAppStore } from './hooks/useAppStore'
+
+const THEME_STORAGE_KEY = 'sitesign-theme'
+
+function readInitialTheme(): ThemePreference {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY)
+    if (saved === 'light' || saved === 'dark') return saved
+  } catch {
+    // ignore storage errors
+  }
+  return 'system'
+}
+
+export function App() {
+  const store = useAppStore()
+  const [activeView, setActiveView] = useState<AppView>('sites')
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [editingSite, setEditingSite] = useState<SiteConfig | null>(null)
+  const [drawerPreset, setDrawerPreset] = useState<SitePreset | null>(null)
+  const [theme, setTheme] = useState<ThemePreference>(readInitialTheme)
+  const [systemDark, setSystemDark] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches
+  )
+
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const onChange = (e: MediaQueryListEvent): void => setSystemDark(e.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+
+  useEffect(() => {
+    const root = document.documentElement
+    if (theme === 'system') {
+      delete root.dataset.theme
+      try {
+        localStorage.removeItem(THEME_STORAGE_KEY)
+      } catch {}
+    } else {
+      root.dataset.theme = theme
+      try {
+        localStorage.setItem(THEME_STORAGE_KEY, theme)
+      } catch {}
+    }
+  }, [theme])
+
+  const effectiveTheme: 'light' | 'dark' =
+    theme === 'system' ? (systemDark ? 'dark' : 'light') : theme
+
+  const handleCycleTheme = (): void => {
+    setTheme((prev) => {
+      if (prev === 'system') return systemDark ? 'light' : 'dark'
+      if (prev === 'light') return 'dark'
+      return 'light'
+    })
+  }
+
+  const { setEmbeddedBrowserVisible } = store
+  const embeddedOpen = Boolean(store.snapshot?.embeddedBrowser?.open)
+  const embeddedSiteId = store.snapshot?.embeddedBrowser?.siteId
+  const prevEmbeddedOpenRef = useRef(false)
+  const prevEmbeddedSiteIdRef = useRef<string | undefined>(undefined)
+
+  // Automatically switch to the embedded browser tab when main process opens a site (e.g. after auto-login+manual handoff)
+  useEffect(() => {
+    const openedNow = embeddedOpen && !prevEmbeddedOpenRef.current
+    const switchedWhileOpen =
+      embeddedOpen && Boolean(embeddedSiteId) && embeddedSiteId !== prevEmbeddedSiteIdRef.current
+    if (openedNow || switchedWhileOpen) {
+      setActiveView('browser')
+    }
+    prevEmbeddedOpenRef.current = embeddedOpen
+    prevEmbeddedSiteIdRef.current = embeddedSiteId
+  }, [embeddedOpen, embeddedSiteId])
+
+  // Keep native WebContentsView hidden whenever drawer is open or user switches to another tab
+  useEffect(() => {
+    if (!embeddedOpen) return
+    const shouldShow = activeView === 'browser' && !drawerOpen
+    void setEmbeddedBrowserVisible(shouldShow)
+  }, [activeView, drawerOpen, embeddedOpen, setEmbeddedBrowserVisible])
+
+  if (store.loading || !store.snapshot) {
+    return (
+      <div className="app-shell">
+        <div className="workspace">
+          <p className="field-hint">{store.error ? `加载失败: ${store.error}` : '正在初始化工作台...'}</p>
+        </div>
+      </div>
+    )
+  }
+
+  const { snapshot } = store
+  const hasEnabledAutoSites = snapshot.sites.some((s) => hasAutoCheckinTarget(s))
+
+  const handleOpenAddSite = (preset?: SitePreset): void => {
+    setEditingSite(null)
+    setDrawerPreset(preset ?? null)
+    setDrawerOpen(true)
+  }
+
+  const handleOpenEditSite = (site: SiteConfig): void => {
+    setDrawerPreset(null)
+    setEditingSite(site)
+    setDrawerOpen(true)
+  }
+
+  const handleDeleteSite = (site: SiteConfig): void => {
+    if (window.confirm(`确定要删除签到站点「${site.name}」吗？此操作无法撤销。`)) {
+      void store.deleteSite(site.id)
+    }
+  }
+
+  const handleOpenSiteEmbedded = async (siteId: string): Promise<void> => {
+    await store.openSiteInBrowser(siteId)
+    setActiveView('browser')
+  }
+
+  const handleOpenManualEmbedded = async (siteId: string): Promise<void> => {
+    await store.openManualSite(siteId)
+    setActiveView('browser')
+  }
+
+  const handleOpenManualQueueEmbedded = async (
+    siteId: string,
+    accountId?: string
+  ): Promise<void> => {
+    await store.openManualQueueItem(siteId, accountId)
+    setActiveView('browser')
+  }
+
+  const handleCloseEmbeddedBrowser = async (): Promise<void> => {
+    await store.closeEmbeddedBrowser()
+    setActiveView('sites')
+  }
+
+  return (
+    <div className="app-shell">
+      <TopBar
+        activeView={activeView}
+        onSelectView={setActiveView}
+        today={snapshot.today}
+        activeRun={snapshot.activeRun}
+        hasEnabledAutoSites={hasEnabledAutoSites}
+        hasEmbeddedBrowser={snapshot.embeddedBrowser.open}
+        embeddedSiteName={snapshot.embeddedBrowser.siteName}
+        effectiveTheme={effectiveTheme}
+        onToggleTheme={handleCycleTheme}
+        onRunAll={() => void store.runAll()}
+        onCancelRun={() => void store.cancelRun()}
+      />
+
+      {activeView !== 'browser' && (
+        <div className="shell-band">
+          <IdentityHealthStrip
+            identities={snapshot.identities}
+            sites={snapshot.sites}
+            dailyStatus={snapshot.dailyStatus}
+            nextScheduledTime={snapshot.nextScheduledTime}
+            running={snapshot.activeRun.running}
+            onCheckIdentity={(p) => void store.checkIdentity(p)}
+            onOpenLogin={(p) => void store.openIdentityLogin(p)}
+          />
+
+          <ActionBanner
+            activeRun={snapshot.activeRun}
+            onFocusRunner={() => void store.focusRunnerWindow()}
+            onCancelRun={() => void store.cancelRun()}
+            onOpenLogin={(p) => void store.openIdentityLogin(p)}
+            onResumeSkipped={(p) => void store.resumeSkipped(p)}
+            onOpenManualQueueItem={(siteId, accountId) =>
+              void handleOpenManualQueueEmbedded(siteId, accountId)
+            }
+            onClearManualQueue={() => void store.clearManualQueue()}
+          />
+        </div>
+      )}
+
+      {activeView === 'sites' && (
+        <SitesWorkspace
+          sites={snapshot.sites}
+          dailyStatus={snapshot.dailyStatus}
+          activeRun={snapshot.activeRun}
+          onAddSite={handleOpenAddSite}
+          onEditSite={handleOpenEditSite}
+          onDeleteSite={handleDeleteSite}
+          onToggleSite={(id, enabled) => void store.toggleSite(id, enabled)}
+          onRunSingle={(id) => void store.runSingle(id)}
+          onOpenSite={(id) => void handleOpenSiteEmbedded(id)}
+          onOpenManualSite={(id) => void handleOpenManualEmbedded(id)}
+          onMarkManualSigned={(id) => void store.markManualSigned(id)}
+        />
+      )}
+
+      {activeView === 'browser' && snapshot.embeddedBrowser.open && (
+        <EmbeddedBrowserView
+          browser={snapshot.embeddedBrowser}
+          sites={snapshot.sites}
+          dailyStatus={snapshot.dailyStatus}
+          onBackToSites={() => setActiveView('sites')}
+          onSelectSite={(id) => void handleOpenSiteEmbedded(id)}
+          onNavigate={(url) => void store.navigateEmbeddedBrowser(url)}
+          onAction={(action) => void store.embeddedBrowserAction(action)}
+          onClose={() => void handleCloseEmbeddedBrowser()}
+          onMarkManualSigned={(id) => void store.markManualSigned(id)}
+          onBoundsChange={(bounds) => void store.setEmbeddedBrowserBounds(bounds)}
+        />
+      )}
+
+      {activeView === 'logs' && (
+        <LogsView
+          runs={snapshot.runs}
+          activeRun={snapshot.activeRun}
+          liveLogs={store.liveLogs}
+          onClearLogs={() => void store.clearLogs()}
+        />
+      )}
+
+      {activeView === 'settings' && (
+        <SettingsView
+          settings={snapshot.settings}
+          onUpdateSettings={store.updateSettings}
+          onClearBrowserCache={store.clearBrowserCache}
+          onRefreshSnapshot={store.refreshSnapshot}
+        />
+      )}
+
+      <SiteDrawer
+        open={drawerOpen}
+        editingSite={editingSite}
+        initialPreset={drawerPreset}
+        onClose={() => setDrawerOpen(false)}
+        onSave={store.upsertSite}
+      />
+    </div>
+  )
+}

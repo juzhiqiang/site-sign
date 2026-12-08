@@ -1,0 +1,757 @@
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import {
+  _electron as electron,
+  expect,
+  test,
+  type ElectronApplication,
+  type Page
+} from '@playwright/test'
+import type { SiteSignApi } from '../../src/shared/ipc'
+import type { SiteConfig, SiteUpsertInput } from '../../src/shared/types'
+import { startMockSitesServer, type MockSitesHarness } from './mock-sites-server'
+
+const SCREENSHOT_DIR = path.resolve(process.cwd(), 'test-results/screenshots')
+
+async function waitForWindowByUrl(
+  electronApp: ElectronApplication,
+  urlSubstring: string,
+  timeoutMs: number = 15_000
+): Promise<Page> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    for (const page of electronApp.windows()) {
+      try {
+        if (!page.isClosed() && page.url().includes(urlSubstring)) {
+          return page
+        }
+      } catch {
+        // ignore closing windows
+      }
+    }
+    await new Promise((r) => setTimeout(r, 150))
+  }
+  throw new Error(`Timed out waiting for Electron window matching "${urlSubstring}"`)
+}
+
+async function isWindowVisibleByUrl(
+  electronApp: ElectronApplication,
+  urlSubstring: string
+): Promise<boolean> {
+  return await electronApp.evaluate(({ BrowserWindow }, needle) => {
+    const win = BrowserWindow.getAllWindows().find(
+      (w) => !w.isDestroyed() && w.webContents.getURL().includes(needle)
+    )
+    return win ? win.isVisible() : false
+  }, urlSubstring)
+}
+
+async function setMainWindowSize(
+  electronApp: ElectronApplication,
+  width: number,
+  height: number
+): Promise<void> {
+  await electronApp.evaluate(
+    ({ BrowserWindow }, size) => {
+      const mainWin = BrowserWindow.getAllWindows().find(
+        (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
+      )
+      if (mainWin) {
+        mainWin.setContentSize(size.width, size.height)
+        mainWin.center()
+      }
+    },
+    { width, height }
+  )
+  await new Promise((r) => setTimeout(r, 200))
+}
+
+async function assertDesignSpecOnPage(page: Page, label: string): Promise<void> {
+  const audit = await page.evaluate(() => {
+    const overflow = document.documentElement.scrollWidth - window.innerWidth
+    const tableShell = document.querySelector('.table-shell') as HTMLElement | null
+    const tableOverflow = tableShell ? tableShell.scrollWidth - tableShell.clientWidth : 0
+
+    const topbar = document.querySelector('.topbar') as HTMLElement | null
+    const topbarHeight = topbar ? topbar.getBoundingClientRect().height : 0
+    const navTabs = Array.from(document.querySelectorAll('.nav-tab')) as HTMLElement[]
+    const navTops = navTabs.map((el) => Math.round(el.getBoundingClientRect().top))
+    const navSingleLine = navTops.length > 0 && navTops.every((t) => Math.abs(t - navTops[0]) <= 2)
+
+    const smallFontViolations: Array<{ text: string; fontSize: number }> = []
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    let node: Node | null = walker.nextNode()
+    while (node) {
+      const text = (node.textContent || '').trim()
+      if (text.length > 0 && node.parentElement) {
+        const el = node.parentElement
+        const rect = el.getBoundingClientRect()
+        const style = window.getComputedStyle(el)
+        if (rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none') {
+          const px = parseFloat(style.fontSize)
+          if (px < 12.9) {
+            smallFontViolations.push({ text: text.slice(0, 30), fontSize: px })
+          }
+        }
+      }
+      node = walker.nextNode()
+    }
+
+    const bodyText = document.body.innerText || ''
+    const hasEmDash = bodyText.includes('—')
+    const hasSpacedEnDash = bodyText.includes(' – ')
+
+    return {
+      overflow,
+      tableOverflow,
+      topbarHeight,
+      navSingleLine,
+      smallFontViolations,
+      hasEmDash,
+      hasSpacedEnDash
+    }
+  })
+
+  expect(audit.overflow, `${label}: horizontal overflow`).toBeLessThanOrEqual(0)
+  expect(audit.tableOverflow, `${label}: table horizontal overflow`).toBeLessThanOrEqual(0)
+  expect(audit.topbarHeight, `${label}: topbar single-line height`).toBeLessThanOrEqual(62)
+  expect(audit.navSingleLine, `${label}: nav tabs single line`).toBe(true)
+  expect(audit.smallFontViolations, `${label}: font-size >= 13px`).toEqual([])
+  expect(audit.hasEmDash, `${label}: zero em-dash`).toBe(false)
+  expect(audit.hasSpacedEnDash, `${label}: zero spaced en-dash`).toBe(false)
+}
+
+test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
+  let mock: MockSitesHarness
+  let electronApp: ElectronApplication
+  let mainPage: Page
+  let userDataDir: string
+
+  let linuxdoSiteId = ''
+  let passwordSiteId = ''
+  let cfSlowSiteId = ''
+  let cfTurnstileSiteId = ''
+  let manualAutoSiteId = ''
+  let manualMarkSiteId = ''
+
+  test.beforeAll(async () => {
+    fs.mkdirSync(SCREENSHOT_DIR, { recursive: true })
+    mock = await startMockSitesServer()
+    userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sitesign-e2e-'))
+
+    const env: Record<string, string> = {}
+    for (const [k, v] of Object.entries(process.env)) {
+      if (v !== undefined) env[k] = v
+    }
+    delete env.ELECTRON_RUN_AS_NODE
+    env.SITESIGN_E2E = '1'
+    env.SITESIGN_DISABLE_TRAY = '1'
+    env.SITESIGN_USER_DATA_DIR = userDataDir
+    env.SITESIGN_LINUXDO_BASE_URL = mock.linuxdoBaseUrl
+    env.SITESIGN_GITHUB_BASE_URL = mock.githubBaseUrl
+
+    electronApp = await electron.launch({
+      args: [path.resolve(process.cwd(), 'out/main/index.js')],
+      env
+    })
+
+    mainPage = await electronApp.firstWindow()
+    await mainPage.waitForLoadState('domcontentloaded')
+    await expect(mainPage.locator('.brand-title')).toHaveText('SiteSign')
+  })
+
+  test.afterAll(async () => {
+    if (electronApp) {
+      await electronApp.close()
+    }
+    if (mock) {
+      await mock.close()
+    }
+    if (userDataDir && fs.existsSync(userDataDir)) {
+      fs.rmSync(userDataDir, { recursive: true, force: true })
+    }
+  })
+
+  test('1. Pre-flight gating skips Linux.do sites when logged out while password site succeeds, then login + one-click resume succeeds', async () => {
+    // Add Linux.do dependent site through the real SiteDrawer UI
+    await mainPage.getByTestId('btn-add-site').click()
+    await expect(mainPage.getByTestId('site-drawer')).toBeVisible()
+    await mainPage.getByTestId('input-site-name').fill('Linux.do 中转站')
+    await mainPage.getByTestId('select-auth-type').selectOption('linuxdo')
+    await mainPage.getByTestId('input-site-url').fill(`${mock.sitesBaseUrl}/ld-site`)
+    await mainPage.getByTestId('input-checkin-url').fill(`${mock.sitesBaseUrl}/ld-site/checkin`)
+    await mainPage.getByTestId('input-login-url').fill(`${mock.sitesBaseUrl}/ld-site/login`)
+    await mainPage.getByTestId('btn-save-site').click()
+    await expect(mainPage.getByTestId('site-drawer')).toBeHidden()
+
+    // Add independent password site through the real SiteDrawer UI
+    await mainPage.getByTestId('btn-add-site').click()
+    await expect(mainPage.getByTestId('site-drawer')).toBeVisible()
+    await mainPage.getByTestId('select-auth-type').selectOption('password')
+    await mainPage.getByTestId('input-site-name').fill('账密独立签到站')
+    await mainPage.getByTestId('input-site-url').fill(`${mock.sitesBaseUrl}/pwd-site`)
+    await mainPage.getByTestId('input-checkin-url').fill(`${mock.sitesBaseUrl}/pwd-site/checkin`)
+    await mainPage.getByTestId('input-login-url').fill(`${mock.sitesBaseUrl}/pwd-site/login`)
+    await mainPage.getByTestId('input-username').fill('demo@example.com')
+    await mainPage.getByTestId('input-password').fill('s3cr3t-pass')
+    await mainPage.getByTestId('btn-save-site').click()
+    await expect(mainPage.getByTestId('site-drawer')).toBeHidden()
+
+    const sites = await mainPage.evaluate(async () => {
+      const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+      const snap = await api.getSnapshot()
+      return snap.sites
+    })
+    linuxdoSiteId = sites.find((s: SiteConfig) => s.name === 'Linux.do 中转站')!.id
+    passwordSiteId = sites.find((s: SiteConfig) => s.name === '账密独立签到站')!.id
+
+    // Trigger one-click Run All while Linux.do is NOT logged in
+    await mainPage.getByTestId('btn-run-all').click()
+
+    // Linux.do site MUST be skipped with auth_required; password site MUST succeed independently
+    await expect(mainPage.getByTestId(`site-status-${linuxdoSiteId}`)).toHaveText('待登录已跳过', {
+      timeout: 15_000
+    })
+    await expect(mainPage.getByTestId(`site-status-${passwordSiteId}`)).toHaveText('已签到', {
+      timeout: 20_000
+    })
+    await expect(mainPage.getByTestId('banner-blocked-linuxdo')).toBeVisible()
+    await expect(mainPage.getByTestId('identity-status-linuxdo')).toHaveText('未登录')
+
+    // Strictly verify the Linux.do-dependent site was NEVER hit during gating
+    expect(mock.stats.linuxdoSiteHits).toBe(0)
+    expect(mock.stats.passwordCheckins).toBe(1)
+
+    // Click "去登录 Linux.do" in the banner, sign in inside the opened login window
+    await mainPage.getByTestId('banner-btn-login-linuxdo').click()
+    const loginWin = await waitForWindowByUrl(electronApp, `${mock.linuxdoBaseUrl}/login`)
+    await loginWin.waitForLoadState('domcontentloaded')
+    await loginWin.locator('#mock-ld-login-btn').click()
+
+    // Identity strip should update automatically and offer one-click resume
+    await expect(mainPage.getByTestId('identity-status-linuxdo')).toContainText('已登录 @linuxtester', {
+      timeout: 15_000
+    })
+    await expect(mainPage.getByTestId('banner-resume-ready')).toBeVisible({ timeout: 10_000 })
+
+    // Click "立即补跑跳过站点" -> Linux.do site performs OAuth consent + check-in
+    await mainPage.getByTestId('btn-resume-skipped').click()
+    await expect(mainPage.getByTestId(`site-status-${linuxdoSiteId}`)).toHaveText('已签到', {
+      timeout: 20_000
+    })
+    await expect(mainPage.getByTestId('banner-resume-ready')).toBeHidden()
+    expect(mock.stats.linuxdoSiteHits).toBeGreaterThanOrEqual(1)
+    expect(mock.stats.linuxdoCheckins).toBe(1)
+  })
+
+  test('2. Slow Cloudflare JS challenge resolves silently in hidden window and completes check-in', async () => {
+    const saved = await mainPage.evaluate(
+      async (input: SiteUpsertInput) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        return await api.upsertSite(input)
+      },
+      {
+        name: '慢盾测试站',
+        siteUrl: `${mock.sitesBaseUrl}/cf-slow`,
+        checkinUrl: `${mock.sitesBaseUrl}/cf-slow/checkin`,
+        authType: 'password' as const,
+        enabled: true,
+        cfAutoWaitSeconds: 10,
+        loginRule: { username: 'cf-user', password: 'unused-password' },
+        checkinRule: {
+          mode: 'click' as const,
+          buttonSelector: '#checkin-btn',
+          successKeywords: ['签到成功'],
+          alreadySignedKeywords: ['已签到'],
+          settleDelayMs: 200
+        }
+      }
+    )
+    cfSlowSiteId = saved.id
+    await mainPage.reload()
+    await expect(mainPage.getByTestId(`site-row-${cfSlowSiteId}`)).toBeVisible()
+
+    // Run single site with slow CF challenge
+    await mainPage.getByTestId(`btn-run-single-${cfSlowSiteId}`).click()
+
+    // Ensure it completes silently without ever showing manual CF banner or popping up the window
+    let sawVisibleRunner = false
+    let sawManualBanner = false
+    const deadline = Date.now() + 20_000
+    while (Date.now() < deadline) {
+      const text = await mainPage.getByTestId(`site-status-${cfSlowSiteId}`).textContent()
+      if (await mainPage.getByTestId('banner-cf-manual').isVisible()) {
+        sawManualBanner = true
+      }
+      if (await isWindowVisibleByUrl(electronApp, '/cf-slow/checkin')) {
+        sawVisibleRunner = true
+      }
+      if (text?.trim() === '已签到') break
+      await new Promise((r) => setTimeout(r, 250))
+    }
+
+    await expect(mainPage.getByTestId(`site-status-${cfSlowSiteId}`)).toHaveText('已签到')
+    expect(sawManualBanner).toBe(false)
+    expect(sawVisibleRunner).toBe(false)
+    expect(mock.stats.cfSlowChallengeServed).toBeGreaterThanOrEqual(1)
+    expect(mock.stats.cfSlowCheckins).toBe(1)
+  })
+
+  test('3. Interactive Cloudflare Turnstile pops up visible window, user clicks checkbox, window auto-hides and check-in continues', async () => {
+    const saved = await mainPage.evaluate(
+      async (input: SiteUpsertInput) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        return await api.upsertSite(input)
+      },
+      {
+        name: 'Turnstile 验证站',
+        siteUrl: `${mock.sitesBaseUrl}/cf-turnstile`,
+        checkinUrl: `${mock.sitesBaseUrl}/cf-turnstile/checkin`,
+        authType: 'password' as const,
+        enabled: true,
+        cfAutoWaitSeconds: 10,
+        loginRule: { username: 'ts-user', password: 'unused-password' },
+        checkinRule: {
+          mode: 'click' as const,
+          buttonSelector: '#checkin-btn',
+          successKeywords: ['签到成功'],
+          alreadySignedKeywords: ['已签到'],
+          settleDelayMs: 200
+        }
+      }
+    )
+    cfTurnstileSiteId = saved.id
+    await mainPage.reload()
+    await expect(mainPage.getByTestId(`site-row-${cfTurnstileSiteId}`)).toBeVisible()
+
+    // Start single site run -> Turnstile should escalate to manual popup after ~3.5s
+    await mainPage.getByTestId(`btn-run-single-${cfTurnstileSiteId}`).click()
+
+    await expect(mainPage.getByTestId('banner-cf-manual')).toBeVisible({ timeout: 15_000 })
+    await expect(mainPage.getByTestId(`site-status-${cfTurnstileSiteId}`)).toHaveText('需 CF 人工确认')
+
+    // Verify runner window actually popped up visible
+    await expect
+      .poll(() => isWindowVisibleByUrl(electronApp, '/cf-turnstile/checkin'), { timeout: 5_000 })
+      .toBe(true)
+
+    // Click the Turnstile checkbox in the popped-up Electron BrowserWindow
+    const cfWin = await waitForWindowByUrl(electronApp, '/cf-turnstile/checkin')
+    await cfWin.locator('#mock-turnstile-checkbox').click()
+
+    // Window should auto-hide after CF clears, banner disappears, and check-in finishes automatically
+    await expect(mainPage.getByTestId(`site-status-${cfTurnstileSiteId}`)).toHaveText('已签到', {
+      timeout: 15_000
+    })
+    await expect(mainPage.getByTestId('banner-cf-manual')).toBeHidden()
+    await expect
+      .poll(() => isWindowVisibleByUrl(electronApp, '/cf-turnstile/checkin'), { timeout: 5_000 })
+      .toBe(false)
+    expect(mock.stats.cfTurnstileCheckins).toBe(1)
+  })
+
+  test('4. Manual check-in site supports both automatic keyword detection and explicit UI mark', async () => {
+    const manualAuto = await mainPage.evaluate(
+      async (input: SiteUpsertInput) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        return await api.upsertSite(input)
+      },
+      {
+        name: '手动识别演示站',
+        siteUrl: `${mock.sitesBaseUrl}/manual-site`,
+        checkinUrl: `${mock.sitesBaseUrl}/manual-site/checkin`,
+        authType: 'manual' as const,
+        enabled: true,
+        loginRule: {},
+        checkinRule: {
+          mode: 'click' as const,
+          successKeywords: ['签到成功'],
+          alreadySignedKeywords: ['已签到']
+        }
+      }
+    )
+    const manualMark = await mainPage.evaluate(
+      async (input: SiteUpsertInput) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        return await api.upsertSite(input)
+      },
+      {
+        name: '手动标记快捷站',
+        siteUrl: `${mock.sitesBaseUrl}/manual-mark`,
+        checkinUrl: `${mock.sitesBaseUrl}/manual-mark/checkin`,
+        authType: 'manual' as const,
+        enabled: true,
+        loginRule: {},
+        checkinRule: {
+          mode: 'click' as const,
+          successKeywords: [],
+          alreadySignedKeywords: []
+        }
+      }
+    )
+
+    manualAutoSiteId = manualAuto.id
+    manualMarkSiteId = manualMark.id
+    await mainPage.reload()
+    await expect(mainPage.getByTestId(`site-row-${manualAutoSiteId}`)).toBeVisible()
+
+    // Open manual site inside the embedded in-app browser (no extra BrowserWindow!)
+    await mainPage.getByTestId(`btn-manual-open-${manualAutoSiteId}`).click()
+    await expect(mainPage.getByTestId('embedded-browser-view')).toBeVisible()
+
+    // Strictly verify NO extra BrowserWindow was created
+    const visibleWindows = await electronApp.evaluate(({ BrowserWindow }) => {
+      return BrowserWindow.getAllWindows()
+        .filter((w) => !w.isDestroyed() && w.isVisible())
+        .map((w) => ({ title: w.getTitle(), url: w.webContents.getURL() }))
+    })
+    expect(visibleWindows).toHaveLength(1)
+
+    // Wait for embedded WebContentsView to load and click the manual check-in button inside it
+    await expect
+      .poll(
+        () =>
+          electronApp.evaluate(async ({ BrowserWindow }) => {
+            const mainWin = BrowserWindow.getAllWindows().find(
+              (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
+            )
+            const child = mainWin?.contentView.children[0] as
+              | { webContents?: Electron.WebContents }
+              | undefined
+            if (!child?.webContents || child.webContents.isDestroyed()) return false
+            return child.webContents.getURL().includes('/manual-site/checkin')
+          }),
+        { timeout: 10_000 }
+      )
+      .toBe(true)
+
+    await electronApp.evaluate(async ({ BrowserWindow }) => {
+      const mainWin = BrowserWindow.getAllWindows().find(
+        (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
+      )
+      const child = mainWin?.contentView.children[0] as
+        | { webContents?: Electron.WebContents }
+        | undefined
+      if (child?.webContents && !child.webContents.isDestroyed()) {
+        await child.webContents.executeJavaScript(
+          `document.getElementById('manual-checkin-btn')?.click()`,
+          true
+        )
+      }
+    })
+
+    // Return to site list and verify auto keyword detection marked it signed
+    await mainPage.getByTestId('btn-browser-close').click()
+    await expect(mainPage.getByTestId(`site-status-${manualAutoSiteId}`)).toHaveText('已签到', {
+      timeout: 10_000
+    })
+
+    // Explicitly mark second manual site as signed in workspace table
+    await mainPage.getByTestId(`btn-manual-mark-${manualMarkSiteId}`).click()
+    await expect(mainPage.getByTestId(`site-status-${manualMarkSiteId}`)).toHaveText('已签到')
+  })
+
+  test('5. GitHub OAuth site with window.open popup (New-API pattern) completes login and visit check-in', async () => {
+    // Log into mock GitHub first via Identity Strip
+    await mainPage.getByTestId('btn-login-github').click()
+    const ghLoginWin = await waitForWindowByUrl(electronApp, `${mock.githubBaseUrl}/login`)
+    await ghLoginWin.waitForLoadState('domcontentloaded')
+    await ghLoginWin.locator('#mock-gh-login-btn').click()
+
+    await expect(mainPage.getByTestId('identity-status-github')).toContainText('已登录 @octodev', {
+      timeout: 15_000
+    })
+
+    const saved = await mainPage.evaluate(
+      async (input: SiteUpsertInput) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        return await api.upsertSite(input)
+      },
+      {
+        name: 'GitHub 生态站点',
+        siteUrl: `${mock.sitesBaseUrl}/gh-site/console/log`,
+        loginUrl: `${mock.sitesBaseUrl}/gh-site/login`,
+        authType: 'github' as const,
+        enabled: true,
+        loginRule: {
+          oauthButtonText: 'GitHub',
+          autoApproveOAuth: true,
+          loginRedirectPatterns: ['/login', '/signin']
+        },
+        checkinRule: {
+          mode: 'visit' as const,
+          successKeywords: [],
+          alreadySignedKeywords: [],
+          settleDelayMs: 200
+        }
+      }
+    )
+
+    await mainPage.reload()
+    await expect(mainPage.getByTestId(`site-row-${saved.id}`)).toBeVisible()
+
+    await mainPage.getByTestId(`btn-run-single-${saved.id}`).click()
+    await expect(mainPage.getByTestId(`site-status-${saved.id}`)).toHaveText('已签到', {
+      timeout: 20_000
+    })
+    expect(mock.stats.githubCheckins).toBeGreaterThanOrEqual(1)
+  })
+
+  test('6. Closed-loop rules: requireFreshLogin + balance-delta verifier, L3 HTTP direct fast-path, and deferred need_manual queue', async () => {
+    // 6a. Site H: requireFreshLogin + rewardOnLogin + balance-delta (+1 USD verified)
+    const freshSite = await mainPage.evaluate(
+      async (input: SiteUpsertInput) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        return await api.upsertSite(input)
+      },
+      {
+        name: '退登重进验账站',
+        siteUrl: `${mock.sitesBaseUrl}/fresh-reward/console`,
+        loginUrl: `${mock.sitesBaseUrl}/fresh-reward/login`,
+        checkinUrl: `${mock.sitesBaseUrl}/fresh-reward/console`,
+        authType: 'password' as const,
+        enabled: true,
+        loginRule: { username: 'reward-user', password: 'reward-pass' },
+        checkinRule: {
+          mode: 'visit' as const,
+          successKeywords: [],
+          alreadySignedKeywords: [],
+          settleDelayMs: 150
+        },
+        rules: {
+          requireFreshLogin: true,
+          rewardOnLogin: true,
+          clearSiteCookiesOnLogout: true
+        },
+        verify: {
+          enabled: true,
+          mode: 'fetch_json' as const,
+          url: '/fresh-reward/api/self',
+          jsonPath: 'data.quota',
+          unitDivisor: 500_000,
+          unitLabel: 'USD',
+          requirePositiveDelta: true
+        }
+      }
+    )
+
+    // 6b. Site I: L3 HTTP direct fast-path API site (no BrowserWindow needed)
+    const directSite = await mainPage.evaluate(
+      async (input: SiteUpsertInput) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        return await api.upsertSite(input)
+      },
+      {
+        name: 'HTTP 直连快路径站',
+        siteUrl: `${mock.sitesBaseUrl}/direct-api`,
+        authType: 'password' as const,
+        enabled: true,
+        loginRule: { username: 'direct-u', password: 'direct-p' },
+        checkinRule: {
+          mode: 'fetch' as const,
+          fetchUrl: '/direct-api/checkin',
+          fetchMethod: 'POST' as const,
+          successKeywords: ['签到成功'],
+          alreadySignedKeywords: ['已签到']
+        },
+        rules: {
+          directHttpEnabled: true
+        }
+      }
+    )
+
+    await mainPage.reload()
+    await expect(mainPage.getByTestId(`site-row-${freshSite.id}`)).toBeVisible()
+    await expect(mainPage.getByTestId(`site-row-${directSite.id}`)).toBeVisible()
+
+    // First run logs in (quota 2 -> 3 USD); second run tests requireFreshLogin clearing cookie and earning +1 USD (3 -> 4 USD)
+    await mainPage.getByTestId(`btn-run-single-${freshSite.id}`).click()
+    await expect(mainPage.getByTestId(`site-status-${freshSite.id}`)).toHaveText('已签到', {
+      timeout: 20_000
+    })
+    await mainPage.getByTestId(`btn-run-single-${freshSite.id}`).click()
+    await expect(mainPage.getByTestId(`site-row-${freshSite.id}`)).toContainText('+1 USD', {
+      timeout: 20_000
+    })
+    expect(mock.stats.freshRewardLogins).toBe(2)
+
+    // Run HTTP direct fast-path site
+    await mainPage.getByTestId(`btn-run-single-${directSite.id}`).click()
+    await expect(mainPage.getByTestId(`site-status-${directSite.id}`)).toHaveText('已签到', {
+      timeout: 15_000
+    })
+    expect(mock.stats.directHttpCheckins).toBe(1)
+
+    // Open an auto site directly inside the embedded in-app browser without spawning an external window
+    await mainPage.getByTestId(`btn-open-site-${freshSite.id}`).click()
+    await expect(mainPage.getByTestId('embedded-browser-view')).toBeVisible()
+    await expect(mainPage.getByTestId('embedded-browser-url')).toHaveValue(/\/fresh-reward\/console/, {
+      timeout: 10_000
+    })
+
+    const visibleWindows = await electronApp.evaluate(({ BrowserWindow }) => {
+      return BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed() && w.isVisible()).length
+    })
+    expect(visibleWindows).toBe(1)
+
+    await expect
+      .poll(
+        () =>
+          electronApp.evaluate(async ({ BrowserWindow }) => {
+            const mainWin = BrowserWindow.getAllWindows().find(
+              (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
+            )
+            const child = mainWin?.contentView.children[0] as
+              | { webContents?: Electron.WebContents }
+              | undefined
+            if (!child?.webContents || child.webContents.isDestroyed()) return ''
+            return await child.webContents.executeJavaScript(
+              `document.querySelector('h1')?.textContent || ''`,
+              true
+            )
+          }),
+        { timeout: 10_000 }
+      )
+      .toContain('退登重进奖励站控制台')
+
+    await mainPage.waitForTimeout(250)
+    await mainPage.screenshot({ path: path.join(SCREENSHOT_DIR, 'embedded-browser-1200x780.png') })
+
+    await mainPage.getByTestId('btn-browser-close').click()
+    await expect(mainPage.getByTestId(`site-status-${freshSite.id}`)).toHaveText('已签到')
+
+    // 6c. Recipe DSL (steps) end-to-end verification: click -> extract_text -> fill {{copied}} -> click -> assert_text
+    const recipeSite = await mainPage.evaluate(
+      async (input: SiteUpsertInput) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        return await api.upsertSite(input)
+      },
+      {
+        name: '步骤链口令站',
+        siteUrl: `${mock.sitesBaseUrl}/recipe-site`,
+        checkinUrl: `${mock.sitesBaseUrl}/recipe-site/checkin`,
+        authType: 'password' as const,
+        enabled: true,
+        loginRule: { username: 'r-user', password: 'r-pass' },
+        checkinRule: {
+          mode: 'steps' as const,
+          successKeywords: ['签到成功'],
+          alreadySignedKeywords: ['已签到'],
+          settleDelayMs: 100
+        },
+        steps: [
+          { type: 'click' as const, selector: '#open-code-btn' },
+          { type: 'wait' as const, ms: 150 },
+          { type: 'extract_text' as const, selector: '#daily-token', saveAs: 'copied' },
+          { type: 'fill' as const, selector: '#token-input', value: '{{copied}}' },
+          { type: 'click' as const, selector: '#confirm-token-btn' },
+          { type: 'wait' as const, ms: 200 },
+          { type: 'assert_text' as const, keywords: ['口令校验通过'] }
+        ]
+      }
+    )
+
+    // 6d. Deferred need_manual queue during batch run (Turnstile defers to manual queue without blocking others)
+    const deferCfSite = await mainPage.evaluate(
+      async (input: SiteUpsertInput) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        return await api.upsertSite(input)
+      },
+      {
+        name: '延后人工队列站',
+        siteUrl: `${mock.sitesBaseUrl}/cf-turnstile`,
+        checkinUrl: `${mock.sitesBaseUrl}/cf-turnstile/checkin`,
+        authType: 'password' as const,
+        enabled: true,
+        cfAutoWaitSeconds: 4,
+        loginRule: { username: 'defer-u', password: 'defer-p' },
+        checkinRule: {
+          mode: 'click' as const,
+          buttonSelector: '#checkin-btn',
+          successKeywords: ['签到成功'],
+          alreadySignedKeywords: ['已签到'],
+          settleDelayMs: 100
+        },
+        challenge: {
+          softTimeoutSeconds: 4,
+          deferToManualQueue: true
+        }
+      }
+    )
+
+    await mainPage.reload()
+    await expect(mainPage.getByTestId(`site-row-${recipeSite.id}`)).toBeVisible()
+    await expect(mainPage.getByTestId(`site-row-${deferCfSite.id}`)).toBeVisible()
+
+    // Trigger Run All: previously completed sites are idempotently skipped, recipeSite succeeds, and deferCfSite queues into need_manual
+    await mainPage.getByTestId('btn-run-all').click()
+    await expect(mainPage.getByTestId(`site-status-${recipeSite.id}`)).toHaveText('已签到', {
+      timeout: 20_000
+    })
+    expect(mock.stats.recipeCheckins).toBe(1)
+
+    await expect(mainPage.getByTestId(`site-status-${deferCfSite.id}`)).toHaveText('待人工接力', {
+      timeout: 20_000
+    })
+    await expect(mainPage.getByTestId('banner-manual-queue')).toBeVisible({ timeout: 10_000 })
+
+    // Open deferred item from manual queue inside embedded browser, then close and clear queue
+    await mainPage.getByTestId(`btn-open-manual-queue-${deferCfSite.id}`).click()
+    await expect(mainPage.getByTestId('embedded-browser-view')).toBeVisible()
+    await mainPage.getByTestId('btn-browser-close').click()
+    await mainPage.getByTestId('btn-clear-manual-queue').click()
+    await expect(mainPage.getByTestId('banner-manual-queue')).toBeHidden()
+  })
+
+  test('7. Visual & design specification verification across 1200x780 and 960x640', async () => {
+    const viewports = [
+      { width: 1200, height: 780 },
+      { width: 960, height: 640 }
+    ]
+
+    for (const vp of viewports) {
+      const tag = `${vp.width}x${vp.height}`
+      await setMainWindowSize(electronApp, vp.width, vp.height)
+
+      // 1. Sites workspace
+      await mainPage.getByRole('tab', { name: '站点工作台' }).click()
+      await expect(mainPage.locator('h1.page-title')).toHaveText('站点签到列表')
+      await assertDesignSpecOnPage(mainPage, `workspace-${tag}`)
+      await mainPage.screenshot({ path: path.join(SCREENSHOT_DIR, `workspace-${tag}.png`) })
+
+      // 2. Add site drawer
+      await mainPage.getByTestId('btn-add-site').click()
+      await expect(mainPage.getByTestId('site-drawer')).toBeVisible()
+      await assertDesignSpecOnPage(mainPage, `drawer-${tag}`)
+      await mainPage.screenshot({ path: path.join(SCREENSHOT_DIR, `drawer-${tag}.png`) })
+      await mainPage.getByRole('button', { name: '关闭抽屉' }).click()
+      await expect(mainPage.getByTestId('site-drawer')).toBeHidden()
+
+      // 3. Logs view
+      await mainPage.getByRole('tab', { name: '执行日志' }).click()
+      await expect(mainPage.locator('h1.page-title')).toHaveText('执行日志与历史批次')
+      await assertDesignSpecOnPage(mainPage, `logs-${tag}`)
+      await mainPage.screenshot({ path: path.join(SCREENSHOT_DIR, `logs-${tag}.png`) })
+
+      // 4. Settings view
+      await mainPage.getByRole('tab', { name: '定时与设置' }).click()
+      await expect(mainPage.locator('h1.page-title')).toHaveText('定时与系统设置')
+      await assertDesignSpecOnPage(mainPage, `settings-${tag}`)
+      await mainPage.screenshot({ path: path.join(SCREENSHOT_DIR, `settings-${tag}.png`) })
+    }
+
+    // 5. Dark mode visual audit at 1200x780
+    await setMainWindowSize(electronApp, 1200, 780)
+    await mainPage.getByRole('tab', { name: '站点工作台' }).click()
+    await mainPage.getByTestId('btn-theme-toggle').click()
+    await mainPage.waitForTimeout(250)
+    await assertDesignSpecOnPage(mainPage, 'workspace-dark-1200x780')
+    await mainPage.screenshot({ path: path.join(SCREENSHOT_DIR, 'workspace-dark-1200x780.png') })
+
+    await mainPage.getByRole('tab', { name: '定时与设置' }).click()
+    await mainPage.waitForTimeout(150)
+    await assertDesignSpecOnPage(mainPage, 'settings-dark-1200x780')
+    await mainPage.screenshot({ path: path.join(SCREENSHOT_DIR, 'settings-dark-1200x780.png') })
+  })
+})

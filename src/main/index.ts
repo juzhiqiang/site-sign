@@ -1,0 +1,282 @@
+import path from 'path'
+import fs from 'fs'
+import { app, BrowserWindow, nativeTheme, powerMonitor } from 'electron'
+import { formatLocalDate } from '../shared/date'
+import { IPC_CHANNELS } from '../shared/ipc'
+import type { LiveProgressEvent } from '../shared/types'
+import { CheckinOrchestrator } from './engine/checkin-orchestrator'
+import { EmbeddedBrowserManager } from './engine/embedded-browser'
+import { RunnerWindowManager } from './engine/runner-window'
+import { SiteExecutor } from './engine/site-executor'
+import { registerIpcHandlers } from './ipc/register-handlers'
+import { CheckinScheduler } from './scheduler/scheduler'
+import { configureGlobalBrowserIdentity } from './session/browser-session'
+import { IdentityManager } from './session/identity-manager'
+import { AppRepository } from './storage/repository'
+import { TrayManager } from './tray/tray-manager'
+
+configureGlobalBrowserIdentity()
+
+if (process.env.SITESIGN_USER_DATA_DIR) {
+  app.setPath('userData', process.env.SITESIGN_USER_DATA_DIR)
+}
+
+const isTestMode = process.env.SITESIGN_E2E === '1'
+const gotSingleInstanceLock = isTestMode ? true : app.requestSingleInstanceLock()
+
+let mainWindow: BrowserWindow | null = null
+let isQuitting = false
+
+function resolveAppIcon(): string | undefined {
+  const candidates = [
+    path.join(process.resourcesPath || '', 'resources', 'icon.png'),
+    path.join(process.resourcesPath || '', 'icon.png'),
+    path.join(app.getAppPath(), 'resources', 'icon.png'),
+    path.join(__dirname, '../../resources/icon.png')
+  ]
+  return candidates.find((p) => p && fs.existsSync(p))
+}
+
+function showMainWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+if (!gotSingleInstanceLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    showMainWindow()
+  })
+
+  app.whenReady().then(() => {
+    app.setAppUserModelId('com.sitesign.desktop')
+
+    const dataDir = path.join(app.getPath('userData'), 'data')
+    const repo = new AppRepository(dataDir)
+    const runner = new RunnerWindowManager()
+    const executor = new SiteExecutor(runner)
+
+    const broadcast = (event: LiveProgressEvent): void => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(IPC_CHANNELS.PROGRESS_EVENT, event)
+      }
+    }
+
+    const embeddedBrowser = new EmbeddedBrowserManager({
+      getMainWindow: () => mainWindow,
+      onStateChange: (embeddedState) => {
+        broadcast({ type: 'embedded_browser', embeddedBrowser: embeddedState })
+      }
+    })
+
+    let orchestrator!: CheckinOrchestrator
+    let trayManager!: TrayManager
+
+    let trayRefreshTimer: NodeJS.Timeout | null = null
+    const refreshTray = (): void => {
+      if (!trayManager) return
+      if (trayRefreshTimer) return
+      trayRefreshTimer = setTimeout(() => {
+        trayRefreshTimer = null
+        if (!trayManager) return
+        trayManager.updateMenu({
+          sites: repo.getSitesForRenderer(),
+          dailyStatus: repo.getDailyStatus(formatLocalDate()),
+          identities: identity.getStates(),
+          running: orchestrator.isRunning(),
+          manualQueueCount: orchestrator.getActiveRun().manualQueue.length
+        })
+      }, 180)
+    }
+
+    const identity = new IdentityManager(
+      runner,
+      (states) => {
+        broadcast({ type: 'identities', identities: states })
+        orchestrator?.onIdentityUpdated(states)
+        refreshTray()
+      },
+      (provider, reason) => {
+        const label = provider === 'linuxdo' ? 'Linux.do' : 'GitHub'
+        trayManager?.notifyCfManualRequired(repo.getSettings(), `${label} 身份检查`, reason)
+      }
+    )
+
+    orchestrator = new CheckinOrchestrator({
+      repo,
+      identity,
+      runner: executor,
+      emit: (event) => {
+        broadcast(event)
+        if (event.type !== 'log') {
+          refreshTray()
+        }
+      },
+      notifier: {
+        onAuthExpired: (providers, skippedCount) => {
+          trayManager.notifyAuthExpired(repo.getSettings(), providers, skippedCount)
+        },
+        onCfManualRequired: (siteName, reason) => {
+          trayManager.notifyCfManualRequired(repo.getSettings(), siteName, reason)
+        },
+        onManualQueueSummary: (items) => {
+          trayManager.notifyManualQueueSummary(repo.getSettings(), items)
+        },
+        onRunComplete: (run) => {
+          trayManager.notifyRunComplete(repo.getSettings(), run)
+        }
+      },
+      onAutoOpenManualItem: (item) => {
+        const targetSite = repo.getSiteByIdRaw(item.siteId)
+        if (!targetSite) return
+        const ledgerKey = item.accountId ? `${targetSite.id}::${item.accountId}` : targetSite.id
+        showMainWindow()
+        embeddedBrowser.openSite(targetSite, {
+          url: item.url,
+          partition: item.partition,
+          isManualCheckin: true,
+          onManualKeywordDetected: (detectedStatus, message) => {
+            const dailyStatus = repo.setSiteDailyStatus(
+              {
+                siteId: targetSite.id,
+                accountId: item.accountId,
+                accountLabel: item.accountLabel,
+                date: formatLocalDate(),
+                status: detectedStatus,
+                message,
+                updatedAt: new Date().toISOString()
+              },
+              ledgerKey
+            )
+            orchestrator.removeFromManualQueue(item.siteId, item.accountId)
+            broadcast({
+              type: 'site_status',
+              siteId: targetSite.id,
+              status: detectedStatus,
+              message,
+              dailyStatus,
+              activeRun: orchestrator.getActiveRun()
+            })
+            refreshTray()
+          },
+          onManualClosed: () => {
+            refreshTray()
+          }
+        })
+      }
+    })
+
+    trayManager = new TrayManager({
+      onShowMainWindow: () => showMainWindow(),
+      onRunAll: () => {
+        void orchestrator.runAll('manual_all')
+      },
+      onOpenIdentityLogin: (provider) => {
+        void identity.openLoginWindow(provider)
+      },
+      onFocusRunner: () => runner.focus(),
+      onQuit: () => {
+        isQuitting = true
+        app.quit()
+      }
+    })
+
+    trayManager.init()
+    refreshTray()
+
+    const scheduler = new CheckinScheduler({
+      getContext: () => ({
+        settings: repo.getSettings(),
+        sites: repo.getSitesRaw(),
+        dailyStatus: repo.getDailyStatus(formatLocalDate()),
+        isRunning: orchestrator.isRunning()
+      }),
+      hasTriggeredKey: (key) => repo.hasTriggeredScheduleKey(key),
+      markTriggeredKey: (key) => repo.markScheduleKeyTriggered(key),
+      onTrigger: async (trigger) => {
+        await orchestrator.runAll(trigger)
+      }
+    })
+
+    scheduler.start()
+    identity.startKeepAlive(() => repo.getSettings().identityKeepAliveMinutes)
+    powerMonitor.on('resume', () => {
+      scheduler.onSystemResume()
+      void identity.probeSilentKeepAlive()
+    })
+
+    registerIpcHandlers({
+      repo,
+      identity,
+      orchestrator,
+      runner,
+      embeddedBrowser,
+      emit: broadcast,
+      onTrayRefresh: refreshTray
+    })
+
+    const startHidden = process.argv.includes('--hidden')
+    mainWindow = new BrowserWindow({
+      width: 1200,
+      height: 780,
+      minWidth: 960,
+      minHeight: 640,
+      show: false,
+      title: 'SiteSign 自动签到控制台',
+      backgroundColor: nativeTheme.shouldUseDarkColors ? '#0D1117' : '#EEF2F6',
+      icon: resolveAppIcon(),
+      autoHideMenuBar: true,
+      webPreferences: {
+        preload: path.join(__dirname, '../preload/index.cjs'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true
+      }
+    })
+
+    mainWindow.once('ready-to-show', () => {
+      if (!startHidden) {
+        showMainWindow()
+      }
+    })
+
+    mainWindow.on('close', (event) => {
+      if (!isQuitting && !isTestMode && repo.getSettings().minimizeToTrayOnClose) {
+        event.preventDefault()
+        mainWindow?.hide()
+        trayManager.notifyMinimizedToTray()
+      }
+    })
+
+    const rendererUrl = process.env['ELECTRON_RENDERER_URL']
+    if (rendererUrl) {
+      void mainWindow.loadURL(rendererUrl)
+    } else {
+      void mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
+    }
+
+    app.on('before-quit', () => {
+      isQuitting = true
+      if (trayRefreshTimer) {
+        clearTimeout(trayRefreshTimer)
+        trayRefreshTimer = null
+      }
+      scheduler.stop()
+      orchestrator.cancel()
+      repo.flushSync()
+      identity.closeAllLoginWindows()
+      embeddedBrowser.destroy()
+      runner.closeAll()
+      trayManager.destroy()
+    })
+  })
+
+  app.on('window-all-closed', () => {
+    if (isQuitting || isTestMode) {
+      app.quit()
+    }
+  })
+}
