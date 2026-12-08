@@ -2,6 +2,13 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.0.2] - 2026-12-08
+
+### Added
+- 全新翡翠玻璃质感品牌标识图标（主程序 `icon.svg` / `512x512 icon.png` / 7 帧多分辨率 `icon.ico` 及小尺寸高对比 `tray-icon.svg` / `64x64 tray-icon.png`）。
+- 全链路图标应用：覆盖主窗口、执行窗口、OAuth 登录窗口、系统托盘、桌面通知、应用顶栏矢量 `BrandIcon`、HTML favicon 及 `electron-builder` Windows 安装包图标。
+- 新增 `pnpm run icons:generate` 图标资产生成脚本（`scripts/generate-icons.mjs`）。
+
 ## [1.0.1] - 2026-12-08
 
 ### Changed
