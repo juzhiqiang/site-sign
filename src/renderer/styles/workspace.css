@@ -1,14 +1,14 @@
-/* Main workspace container */
+/* Main workspace container (design.md: 1440px content lock, generous breathing space) */
 .workspace {
   flex: 1;
   width: 100%;
-  max-width: 1360px;
+  max-width: 1440px;
   margin: 0 auto;
-  padding: 20px 24px 36px;
+  padding: 24px 24px 40px;
 }
 
 .workspace-settings {
-  max-width: 900px;
+  max-width: 980px;
 }
 
 .workspace-header {
@@ -16,15 +16,17 @@
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 16px;
+  margin-bottom: 18px;
   flex-wrap: wrap;
 }
 
+/* design.md: SF Pro Display 600, negative letter-spacing ("Apple tight") */
 .page-title {
+  font-family: var(--font-display);
   font-size: var(--text-page-title);
-  font-weight: 700;
-  line-height: 1.2;
-  letter-spacing: -0.025em;
+  font-weight: 600;
+  line-height: 1.14;
+  letter-spacing: -0.024em;
   color: var(--text-primary);
 }
 
@@ -35,12 +37,11 @@
   flex-wrap: wrap;
 }
 
-/* Elevated data table sheet (avoid nested backdrop-filter over sticky blurred thead to prevent Windows GPU repaints) */
+/* Pure flat data card (design.md: store-utility-card 18px radius + 1px hairline, zero shadow) */
 .table-shell {
   background-color: var(--surface-elevated);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-sheet);
+  border-radius: var(--radius-lg);
   overflow-x: auto;
   container-type: inline-size;
 }
@@ -60,7 +61,7 @@
 }
 
 .sites-table .col-toggle {
-  width: 58px;
+  width: 60px;
 }
 
 .sites-table .col-name {
@@ -68,11 +69,11 @@
 }
 
 .sites-table .col-auth {
-  width: 132px;
+  width: 140px;
 }
 
 .sites-table .col-status {
-  width: 128px;
+  width: 132px;
 }
 
 .sites-table .col-result {
@@ -80,28 +81,26 @@
 }
 
 .sites-table .col-actions {
-  width: 212px;
+  width: 218px;
   text-align: right;
 }
 
 .sites-table th {
-  padding: 12px 16px;
+  padding: 13px 18px;
   font-size: var(--text-sm);
   font-weight: 600;
-  letter-spacing: 0.005em;
-  color: var(--text-secondary);
-  background-color: var(--surface-chrome);
-  backdrop-filter: var(--blur-chrome);
-  -webkit-backdrop-filter: var(--blur-chrome);
+  letter-spacing: -0.012em;
+  color: var(--text-tertiary);
+  background-color: var(--surface-tile-alt);
   border-bottom: 1px solid var(--border-subtle);
   white-space: nowrap;
 }
 
 .sites-table td {
-  padding: 14px 16px;
+  padding: 16px 18px;
   font-size: var(--text-body);
   color: var(--text-primary);
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-divider);
   vertical-align: middle;
 }
 
@@ -114,7 +113,7 @@
 }
 
 .sites-table tbody tr.row-disabled {
-  opacity: 0.56;
+  opacity: 0.5;
 }
 
 .site-cell-trigger {
@@ -125,17 +124,17 @@
   background: transparent;
   text-align: left;
   cursor: pointer;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   transition: transform var(--dur-press) var(--ease-out);
 }
 
 .site-cell-trigger:active {
-  transform: scale(0.99);
+  transform: scale(0.98);
 }
 
 .site-cell-name {
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.018em;
   color: var(--text-primary);
   display: block;
   overflow: hidden;
@@ -157,7 +156,7 @@
 .auth-plain {
   font-size: var(--text-body);
   color: var(--text-primary);
-  font-weight: 500;
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -171,12 +170,12 @@
   white-space: nowrap;
 }
 
-/* Semantic status capsule (reserved strictly for live operational status) */
+/* Semantic status capsule */
 .status-cell {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 10px;
+  padding: 3px 11px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--status-neutral-border);
   background-color: var(--status-neutral-bg);
@@ -234,13 +233,13 @@
 .account-status-chip {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
-  border-radius: var(--radius-sm);
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--status-neutral-border);
   background-color: var(--status-neutral-bg);
   color: var(--status-neutral-fg);
   font-size: var(--text-sm);
-  font-weight: 500;
+  font-weight: 400;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -275,17 +274,18 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 3px;
+  gap: 2px;
   white-space: nowrap;
 }
 
-/* Empty state inside frosted sheet */
+/* Empty state inside flat card */
 .empty-state {
-  padding: 56px 28px;
+  padding: 64px 28px;
   text-align: center;
 }
 
 .empty-title {
+  font-family: var(--font-display);
   font-size: var(--text-heading);
   font-weight: 600;
   letter-spacing: -0.02em;
@@ -307,23 +307,23 @@
   gap: 10px;
 }
 
-/* Container-aware compact table adaptation (no horizontal clipping at 960x640) */
+/* Container-aware compact table adaptation (zero horizontal clipping at 960x640) */
 @container (max-width: 980px) {
   .sites-table th,
   .sites-table td {
-    padding: 12px 10px;
+    padding: 13px 10px;
   }
   .sites-table .col-toggle {
     width: 52px;
   }
   .sites-table .col-auth {
-    width: 112px;
+    width: 118px;
   }
   .sites-table .col-status {
-    width: 116px;
+    width: 118px;
   }
   .sites-table .col-actions {
-    width: 190px;
+    width: 194px;
   }
   .sites-table .btn-ghost {
     padding: 0 6px;

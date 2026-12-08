@@ -1,17 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
   <defs>
     <linearGradient id="tray-bg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#24C28E" />
-      <stop offset="55%" stop-color="#137857" />
-      <stop offset="100%" stop-color="#0A4333" />
+      <stop offset="0%" stop-color="#2997FF" />
+      <stop offset="52%" stop-color="#0071E3" />
+      <stop offset="100%" stop-color="#004999" />
     </linearGradient>
     <linearGradient id="tray-rim" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#A7F3D0" stop-opacity="0.72" />
-      <stop offset="100%" stop-color="#06281F" stop-opacity="0.45" />
-    </linearGradient>
-    <linearGradient id="tray-spark" x1="42" y1="8" x2="56" y2="22" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FEF08A" />
-      <stop offset="100%" stop-color="#6EE7B7" />
+      <stop offset="0%" stop-color="#DBEAFE" stop-opacity="0.72" />
+      <stop offset="100%" stop-color="#00234D" stop-opacity="0.45" />
     </linearGradient>
   </defs>
 
@@ -19,7 +15,7 @@
   <rect x="3" y="3" width="58" height="58" rx="15" fill="url(#tray-bg)" />
   <rect x="4" y="4" width="56" height="56" rx="14" stroke="url(#tray-rim)" stroke-width="2" />
 
-  <!-- Bold crisp checkmark with generous breathing room from top-right glint -->
+  <!-- Bold crisp checkmark -->
   <path
     d="M 15 35.5 L 25.5 46 L 45.5 25"
     stroke="#FFFFFF"
@@ -28,9 +24,9 @@
     stroke-linejoin="round"
   />
 
-  <!-- Crisp 4-point spark matching main app emblem -->
+  <!-- Crisp 4-point spark -->
   <path
     d="M 48.5 9.5 C 49 13 50.5 14.5 54 15 C 50.5 15.5 49 17 48.5 20.5 C 48 17 46.5 15.5 43 15 C 46.5 14.5 48 13 48.5 9.5 Z"
-    fill="url(#tray-spark)"
+    fill="#E0F2FE"
   />
 </svg>

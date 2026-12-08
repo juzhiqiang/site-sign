@@ -1,69 +1,69 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
   <defs>
-    <!-- Primary Apple Jade / Forest Emerald ceramic backdrop -->
+    <!-- Primary Apple Action Blue ceramic backdrop (#0071e3 -> #0066cc -> #003a78) -->
     <linearGradient id="bg-grad" x1="64" y1="32" x2="452" y2="484" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#24BE8B" />
-      <stop offset="48%" stop-color="#137857" />
-      <stop offset="100%" stop-color="#093B2D" />
+      <stop offset="0%" stop-color="#2997FF" />
+      <stop offset="46%" stop-color="#0071E3" />
+      <stop offset="100%" stop-color="#004494" />
     </linearGradient>
 
-    <!-- Soft specular radial glow top-left -->
-    <radialGradient id="top-glow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(148 98) rotate(42) scale(310 270)">
-      <stop offset="0%" stop-color="#99F6E4" stop-opacity="0.44" />
-      <stop offset="52%" stop-color="#34D399" stop-opacity="0.12" />
-      <stop offset="100%" stop-color="#093B2D" stop-opacity="0" />
+    <!-- Soft specular radial highlight top-left -->
+    <radialGradient id="top-glow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(148 96) rotate(42) scale(310 270)">
+      <stop offset="0%" stop-color="#BAE6FD" stop-opacity="0.44" />
+      <stop offset="52%" stop-color="#38BDF8" stop-opacity="0.12" />
+      <stop offset="100%" stop-color="#003A78" stop-opacity="0" />
     </radialGradient>
 
-    <!-- Bottom ambient emerald bounce -->
+    <!-- Subtle ambient sky bounce bottom-right -->
     <radialGradient id="bottom-glow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(390 430) rotate(-135) scale(230 190)">
-      <stop offset="0%" stop-color="#2DD4BF" stop-opacity="0.26" />
-      <stop offset="100%" stop-color="#06281F" stop-opacity="0" />
+      <stop offset="0%" stop-color="#60A5FA" stop-opacity="0.28" />
+      <stop offset="100%" stop-color="#00295C" stop-opacity="0" />
     </radialGradient>
 
     <!-- Inner glass rim stroke -->
     <linearGradient id="rim-grad" x1="96" y1="36" x2="416" y2="476" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.54" />
-      <stop offset="35%" stop-color="#A7F3D0" stop-opacity="0.18" />
-      <stop offset="100%" stop-color="#042119" stop-opacity="0.42" />
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.56" />
+      <stop offset="35%" stop-color="#BFDBFE" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#001D42" stop-opacity="0.4" />
     </linearGradient>
 
-    <!-- Translucent frosted site card -->
+    <!-- Frosted translucent site card -->
     <linearGradient id="glass-card" x1="120" y1="112" x2="392" y2="404" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.24" />
-      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.12" />
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.26" />
+      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.13" />
       <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.06" />
     </linearGradient>
 
     <linearGradient id="glass-stroke" x1="136" y1="110" x2="376" y2="404" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.55" />
-      <stop offset="50%" stop-color="#A7F3D0" stop-opacity="0.18" />
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.58" />
+      <stop offset="50%" stop-color="#DBEAFE" stop-opacity="0.2" />
       <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.08" />
     </linearGradient>
 
-    <!-- Crisp ivory-white checkmark gradient -->
+    <!-- Crisp pure white checkmark gradient -->
     <linearGradient id="check-grad" x1="156" y1="192" x2="352" y2="344" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#FFFFFF" />
-      <stop offset="72%" stop-color="#F0FDF9" />
-      <stop offset="100%" stop-color="#CCFBF1" />
+      <stop offset="75%" stop-color="#F5F9FF" />
+      <stop offset="100%" stop-color="#DBEAFE" />
     </linearGradient>
 
-    <!-- Automation pulse spark accent -->
+    <!-- Subtle bright sky-silver automation spark -->
     <linearGradient id="spark-grad" x1="358" y1="92" x2="420" y2="154" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FEF08A" />
-      <stop offset="55%" stop-color="#6EE7B7" />
-      <stop offset="100%" stop-color="#34D399" />
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="60%" stop-color="#BAE6FD" />
+      <stop offset="100%" stop-color="#7DD3FC" />
     </linearGradient>
 
     <filter id="card-shadow" x="92" y="100" width="328" height="332" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#04241B" flood-opacity="0.28" />
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#001D42" flood-opacity="0.28" />
     </filter>
 
     <filter id="mark-shadow" x="92" y="112" width="332" height="316" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#04241B" flood-opacity="0.4" />
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#001D42" flood-opacity="0.38" />
     </filter>
 
     <filter id="spark-glow" x="322" y="64" width="132" height="132" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-      <feDropShadow dx="0" dy="4" stdDeviation="10" flood-color="#6EE7B7" flood-opacity="0.72" />
+      <feDropShadow dx="0" dy="4" stdDeviation="10" flood-color="#BAE6FD" flood-opacity="0.72" />
     </filter>
   </defs>
 
@@ -87,9 +87,9 @@
     />
   </g>
 
-  <!-- Minimal top chrome bar inside card (site/browser + active indicator) -->
-  <rect x="166" y="148" width="64" height="10" rx="5" fill="#FFFFFF" fill-opacity="0.38" />
-  <circle cx="316" cy="153" r="6" fill="#6EE7B7" fill-opacity="0.88" />
+  <!-- Minimal top chrome bar inside card -->
+  <rect x="166" y="148" width="64" height="10" rx="5" fill="#FFFFFF" fill-opacity="0.4" />
+  <circle cx="316" cy="153" r="6" fill="#BAE6FD" fill-opacity="0.92" />
   <circle cx="338" cy="153" r="6" fill="#FFFFFF" fill-opacity="0.34" />
 
   <!-- Hero sculpted checkmark -->

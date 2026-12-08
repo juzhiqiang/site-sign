@@ -5,21 +5,21 @@
   flex-direction: column;
 }
 
-/* Single-line translucent floating top navigation bar (Apple frosted chrome) */
+/* Frosted sticky navigation bar (design.md: sub-nav-frosted 52px, zero drop shadow, 1px hairline) */
 .topbar {
   position: sticky;
   top: 0;
   z-index: 30;
-  height: 58px;
+  height: 52px;
   background-color: var(--surface-chrome);
   backdrop-filter: var(--blur-chrome);
   -webkit-backdrop-filter: var(--blur-chrome);
-  box-shadow: var(--shadow-chrome);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .topbar-inner {
   height: 100%;
-  max-width: 1360px;
+  max-width: 1440px;
   margin: 0 auto;
   padding: 0 24px;
   display: flex;
@@ -45,8 +45,7 @@
 .brand-glyph {
   width: 28px;
   height: 28px;
-  border-radius: 8px;
-  box-shadow: var(--shadow-accent);
+  border-radius: var(--radius-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -55,13 +54,14 @@
 }
 
 .brand-title {
+  font-family: var(--font-display);
   font-size: var(--text-brand);
-  font-weight: 700;
-  letter-spacing: -0.03em;
+  font-weight: 600;
+  letter-spacing: -0.02em;
   color: var(--text-primary);
 }
 
-/* macOS segmented toolbar navigation */
+/* Flat segmented navigation bar (surface separation, zero shadows) */
 .nav-tabs {
   display: inline-flex;
   align-items: center;
@@ -74,14 +74,14 @@
 
 .nav-tab {
   position: relative;
-  height: 32px;
+  height: 30px;
   padding: 0 13px;
-  border: none;
-  border-radius: 7px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
   background: transparent;
   font-size: var(--text-sm);
-  font-weight: 500;
-  letter-spacing: 0.005em;
+  font-weight: 400;
+  letter-spacing: -0.014em;
   color: var(--text-secondary);
   display: inline-flex;
   align-items: center;
@@ -90,19 +90,19 @@
   transition:
     color var(--dur-fast) var(--ease-out),
     background-color var(--dur-fast) var(--ease-out),
-    box-shadow var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
     transform var(--dur-press) var(--ease-out);
 }
 
 .nav-tab:active {
-  transform: scale(0.97);
+  transform: scale(0.95);
 }
 
 .nav-tab[aria-selected='true'] {
-  background-color: var(--surface-control);
+  background-color: var(--surface-elevated);
+  border-color: var(--border-subtle);
   color: var(--text-primary);
   font-weight: 600;
-  box-shadow: var(--shadow-pill);
 }
 
 .topbar-right {
@@ -114,32 +114,29 @@
 
 .topbar-date {
   font-size: var(--text-sm);
-  letter-spacing: 0.005em;
+  letter-spacing: -0.01em;
   color: var(--text-tertiary);
   white-space: nowrap;
-  margin-right: 2px;
+  margin-right: 4px;
 }
 
-/* Floating top shell band (Identity strip + conditional banners) */
+/* Top shell band (Identity strip + conditional banners) */
 .shell-band {
   width: 100%;
-  max-width: 1360px;
+  max-width: 1440px;
   margin: 0 auto;
-  padding: 16px 24px 0;
+  padding: 20px 24px 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
-/* Floating frosted Identity Health Ribbon */
+/* Flat utility card Identity Health Ribbon (design.md: store-utility-card 18px radius + 1px hairline) */
 .identity-strip {
   background-color: var(--surface-elevated);
-  backdrop-filter: var(--blur-sheet);
-  -webkit-backdrop-filter: var(--blur-sheet);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sheet);
-  padding: 11px 18px;
+  padding: 14px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -175,7 +172,7 @@
 .identity-name {
   font-size: var(--text-body);
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.018em;
   color: var(--text-primary);
 }
 
@@ -187,18 +184,18 @@
 .identity-actions {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
 }
 
 .identity-link-action {
-  height: 28px;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid transparent;
-  background-color: var(--surface-subtle);
-  color: var(--text-primary);
+  height: 30px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--surface-control);
+  color: var(--accent-link);
   font-size: var(--text-sm);
-  font-weight: 500;
+  font-weight: 400;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -211,7 +208,7 @@
 }
 
 .identity-link-action:active:not(:disabled) {
-  transform: scale(0.96);
+  transform: scale(0.95);
 }
 
 .identity-link-action.urgent {
@@ -236,10 +233,11 @@
 }
 
 .progress-track {
-  width: 56px;
+  width: 60px;
   height: 5px;
   border-radius: var(--radius-pill);
   background-color: var(--surface-subtle);
+  border: 1px solid var(--border-divider);
   overflow: hidden;
   display: inline-block;
 }
@@ -269,11 +267,9 @@
 }
 
 .action-banner {
-  padding: 12px 16px;
+  padding: 12px 18px;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border-subtle);
-  backdrop-filter: var(--blur-sheet);
-  -webkit-backdrop-filter: var(--blur-sheet);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -304,7 +300,7 @@
   align-items: center;
   gap: 10px;
   font-size: var(--text-body);
-  font-weight: 500;
+  font-weight: 400;
   min-width: 0;
 }
 

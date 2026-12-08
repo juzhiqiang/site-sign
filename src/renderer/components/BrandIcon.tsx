@@ -14,17 +14,13 @@ export function BrandIcon({ size = 28 }: BrandIconProps) {
     >
       <defs>
         <linearGradient id="sitesign-brand-bg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#24C28E" />
-          <stop offset="55%" stopColor="#137857" />
-          <stop offset="100%" stopColor="#0A4333" />
+          <stop offset="0%" stopColor="#2997FF" />
+          <stop offset="52%" stopColor="#0071E3" />
+          <stop offset="100%" stopColor="#004999" />
         </linearGradient>
         <linearGradient id="sitesign-brand-rim" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.48" />
-          <stop offset="100%" stopColor="#06281F" stopOpacity="0.32" />
-        </linearGradient>
-        <linearGradient id="sitesign-brand-spark" x1="42" y1="8" x2="56" y2="22" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#FEF08A" />
-          <stop offset="100%" stopColor="#6EE7B7" />
+          <stop offset="100%" stopColor="#00234D" stopOpacity="0.32" />
         </linearGradient>
       </defs>
       <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#sitesign-brand-bg)" />
@@ -36,9 +32,9 @@ export function BrandIcon({ size = 28 }: BrandIconProps) {
         height="40"
         rx="10"
         fill="#FFFFFF"
-        fillOpacity="0.14"
+        fillOpacity="0.16"
         stroke="#FFFFFF"
-        strokeOpacity="0.28"
+        strokeOpacity="0.32"
         strokeWidth="1.2"
       />
       <path
@@ -50,7 +46,7 @@ export function BrandIcon({ size = 28 }: BrandIconProps) {
       />
       <path
         d="M 48.5 9.5 C 49 13 50.5 14.5 54 15 C 50.5 15.5 49 17 48.5 20.5 C 48 17 46.5 15.5 43 15 C 46.5 14.5 48 13 48.5 9.5 Z"
-        fill="url(#sitesign-brand-spark)"
+        fill="#E0F2FE"
       />
     </svg>
   )

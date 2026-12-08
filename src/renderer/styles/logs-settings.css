@@ -1,23 +1,20 @@
-/* Logs view (elevated frosted two-pane split) */
+/* Logs view (flat two-pane utility card, 18px radius + 1px hairline) */
 .logs-grid {
   display: grid;
-  grid-template-columns: 310px 1fr;
+  grid-template-columns: 316px 1fr;
   background-color: var(--surface-elevated);
-  backdrop-filter: var(--blur-sheet);
-  -webkit-backdrop-filter: var(--blur-sheet);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-sheet);
+  border-radius: var(--radius-lg);
   min-height: 480px;
   overflow: hidden;
 }
 
 .logs-sidebar {
   border-right: 1px solid var(--border-subtle);
-  background-color: var(--surface-subtle);
+  background-color: var(--surface-tile-alt);
   overflow-y: auto;
   max-height: 620px;
-  padding: 8px;
+  padding: 10px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -36,18 +33,16 @@
   transition:
     background-color var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out),
-    box-shadow var(--dur-fast) var(--ease-out),
     transform var(--dur-press) var(--ease-out);
 }
 
 .run-list-item:active {
-  transform: scale(0.985);
+  transform: scale(0.98);
 }
 
 .run-list-item.active {
-  background-color: var(--surface-control);
-  border-color: var(--border-subtle);
-  box-shadow: var(--shadow-pill);
+  background-color: var(--surface-elevated);
+  border-color: var(--accent-focus);
 }
 
 .run-item-top {
@@ -65,14 +60,14 @@
 }
 
 .logs-detail {
-  padding: 22px 26px;
+  padding: 24px 28px;
   overflow-y: auto;
   max-height: 620px;
 }
 
 .log-site-block {
   padding: 16px 0;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-divider);
 }
 
 .log-site-block:last-child {
@@ -122,11 +117,11 @@
   flex-shrink: 0;
 }
 
-/* Settings view (macOS System Settings grouped frosted sheets) */
+/* Settings view (Apple store-utility-card grouped sheets, 18px radius + 1px hairline) */
 .settings-stack {
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 28px;
 }
 
 .settings-section {
@@ -136,8 +131,10 @@
 }
 
 .settings-section-title {
+  font-family: var(--font-display);
   font-size: var(--text-heading);
   font-weight: 600;
+  line-height: 1.19;
   letter-spacing: -0.02em;
   color: var(--text-primary);
   padding-left: 4px;
@@ -145,16 +142,13 @@
 
 .settings-card {
   background-color: var(--surface-elevated);
-  backdrop-filter: var(--blur-sheet);
-  -webkit-backdrop-filter: var(--blur-sheet);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-sheet);
-  padding: 4px 22px;
+  border-radius: var(--radius-lg);
+  padding: 4px 24px;
 }
 
 .settings-card-actions {
-  padding: 18px 22px;
+  padding: 20px 24px;
 }
 
 .setting-row {
@@ -162,8 +156,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 20px;
-  padding: 16px 0;
-  border-bottom: 1px solid var(--border-subtle);
+  padding: 18px 0;
+  border-bottom: 1px solid var(--border-divider);
 }
 
 .setting-row:last-child {
@@ -185,7 +179,7 @@
 
 .setting-desc {
   font-size: var(--text-sm);
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
 }
 
 .schedule-times-wrap {
@@ -199,8 +193,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 10px;
-  border-radius: var(--radius-sm);
+  padding: 5px 11px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border-subtle);
   background-color: var(--surface-subtle);
   font-size: var(--text-sm);
@@ -221,18 +215,16 @@
   padding: 6px 10px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  background-color: var(--surface-control);
+  background-color: var(--surface-elevated);
   font-size: var(--text-body);
   text-align: right;
-  transition:
-    border-color var(--dur-fast) var(--ease-out),
-    box-shadow var(--dur-fast) var(--ease-out);
+  transition: border-color var(--dur-fast) var(--ease-out);
 }
 
 .number-input:focus {
-  outline: none;
-  border-color: var(--accent-primary);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  outline: 2px solid var(--accent-focus);
+  outline-offset: -1px;
+  border-color: var(--accent-focus);
 }
 
 .settings-actions-row {
@@ -244,7 +236,7 @@
 
 .inline-feedback {
   font-size: var(--text-sm);
-  color: var(--accent-primary);
+  color: var(--accent-link);
   font-weight: 600;
 }
 
@@ -254,10 +246,10 @@
     padding: 0 16px;
   }
   .shell-band {
-    padding: 14px 16px 0;
+    padding: 16px 16px 0;
   }
   .workspace {
-    padding: 16px 16px 28px;
+    padding: 18px 16px 32px;
   }
   .logs-grid {
     grid-template-columns: 1fr;

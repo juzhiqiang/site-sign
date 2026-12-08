@@ -1,4 +1,4 @@
-/* Native top-layer <dialog> slide-over sheet (animate-to-from-top-layer + Apple drawer physics) */
+/* Native top-layer <dialog> slide-over sheet */
 .drawer-dialog {
   position: fixed;
   inset: 0 0 0 auto;
@@ -82,8 +82,6 @@
   width: 100%;
   height: 100%;
   background-color: var(--surface-drawer);
-  backdrop-filter: var(--blur-chrome);
-  -webkit-backdrop-filter: var(--blur-chrome);
   border-left: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-drawer);
   display: flex;
@@ -100,6 +98,7 @@
 }
 
 .drawer-title {
+  font-family: var(--font-display);
   font-size: var(--text-heading);
   font-weight: 600;
   letter-spacing: -0.02em;
@@ -133,7 +132,7 @@
   flex-direction: column;
   gap: 14px;
   padding-top: 18px;
-  border-top: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--border-divider);
 }
 
 .form-section:first-child {
@@ -142,9 +141,10 @@
 }
 
 .section-heading {
+  font-family: var(--font-display);
   font-size: var(--text-heading);
   font-weight: 600;
-  line-height: 1.3;
+  line-height: 1.19;
   letter-spacing: -0.02em;
   color: var(--text-primary);
 }
@@ -179,20 +179,18 @@
   padding: 8px 12px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  background-color: var(--surface-control);
+  background-color: var(--surface-elevated);
   color: var(--text-primary);
   font-size: var(--text-body);
-  transition:
-    border-color var(--dur-fast) var(--ease-out),
-    box-shadow var(--dur-fast) var(--ease-out);
+  transition: border-color var(--dur-fast) var(--ease-out);
 }
 
 .text-input:focus,
 .select-input:focus,
 .textarea-input:focus {
-  outline: none;
-  border-color: var(--accent-primary);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  outline: 2px solid var(--accent-focus);
+  outline-offset: -1px;
+  border-color: var(--accent-focus);
 }
 
 .textarea-input {
@@ -240,8 +238,8 @@
 .advanced-summary::after {
   content: '展开';
   font-size: var(--text-sm);
-  font-weight: 500;
-  color: var(--accent-primary);
+  font-weight: 400;
+  color: var(--accent-link);
 }
 
 .advanced-disclosure[open] .advanced-summary::after {
@@ -267,8 +265,8 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px 12px;
-  border-radius: var(--radius-sm);
+  padding: 12px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   background-color: var(--surface-elevated);
 }
