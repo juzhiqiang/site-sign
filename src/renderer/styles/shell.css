@@ -124,26 +124,45 @@
   margin-right: 4px;
 }
 
-/* Top shell band (Identity strip + conditional banners) */
+/* Top shell band (Sticky frosted-glass floating Identity strip + conditional banners) */
 .shell-band {
+  position: sticky;
+  top: 52px;
+  z-index: 20;
   width: 100%;
   max-width: 1440px;
   margin: 0 auto;
-  padding: 20px 24px 0;
+  padding: 12px 24px 0;
+  background: linear-gradient(180deg, var(--bg-canvas) 0px, transparent 14px);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+  pointer-events: none;
 }
 
-/* Tactile ceramic-glass Identity Health Ribbon */
+.shell-band > * {
+  pointer-events: auto;
+}
+
+@media (max-height: 670px) {
+  .shell-band {
+    position: static;
+  }
+}
+
+/* Frosted Liquid-Glass floating Identity Health Ribbon */
 .identity-strip {
-  background-color: var(--surface-elevated);
-  backdrop-filter: var(--blur-sheet);
-  -webkit-backdrop-filter: var(--blur-sheet);
-  border: 1px solid var(--border-subtle);
+  background: linear-gradient(
+    180deg,
+    var(--glass-bar-bg-strong) 0%,
+    var(--glass-bar-bg) 100%
+  );
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  border: 1px solid var(--glass-bar-border);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-card);
-  padding: 13px 20px;
+  box-shadow: var(--shadow-glass-bar);
+  padding: 12px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -279,9 +298,9 @@
   padding: 12px 18px;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border-subtle);
-  backdrop-filter: var(--blur-sheet);
-  -webkit-backdrop-filter: var(--blur-sheet);
-  box-shadow: var(--shadow-card);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  box-shadow: var(--shadow-glass-bar);
   display: flex;
   align-items: center;
   justify-content: space-between;

@@ -28,8 +28,9 @@ body {
   color: var(--text-primary);
   background-color: var(--bg-canvas);
   background-image:
-    radial-gradient(920px 380px at 14% -6%, var(--bg-ambient-1), transparent 64%),
-    radial-gradient(760px 340px at 88% -8%, var(--bg-ambient-2), transparent 62%);
+    radial-gradient(940px 400px at 14% -4%, var(--bg-ambient-1), transparent 62%),
+    radial-gradient(820px 380px at 88% -6%, var(--bg-ambient-2), transparent 60%),
+    radial-gradient(720px 420px at 52% 42%, var(--bg-ambient-3), transparent 68%);
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;

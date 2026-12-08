@@ -92,9 +92,9 @@
   font-weight: 600;
   letter-spacing: -0.012em;
   color: var(--text-tertiary);
-  background-color: var(--surface-tile-alt);
-  backdrop-filter: var(--blur-chrome);
-  -webkit-backdrop-filter: var(--blur-chrome);
+  background-color: var(--glass-bar-bg);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
   border-bottom: 1px solid var(--border-subtle);
   white-space: nowrap;
 }

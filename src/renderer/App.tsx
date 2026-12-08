@@ -93,6 +93,11 @@ export function App() {
     void setEmbeddedBrowserVisible(shouldShow)
   }, [activeView, drawerOpen, embeddedOpen, setEmbeddedBrowserVisible])
 
+  const handleSelectView = (nextView: AppView): void => {
+    setActiveView(nextView)
+    window.scrollTo({ top: 0, behavior: 'instant' })
+  }
+
   if (store.loading || !store.snapshot) {
     return (
       <div className="app-shell">
@@ -153,7 +158,7 @@ export function App() {
     <div className="app-shell">
       <TopBar
         activeView={activeView}
-        onSelectView={setActiveView}
+        onSelectView={handleSelectView}
         today={snapshot.today}
         activeRun={snapshot.activeRun}
         hasEnabledAutoSites={hasEnabledAutoSites}
