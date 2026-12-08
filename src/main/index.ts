@@ -13,10 +13,14 @@ import { configureGlobalBrowserIdentity } from './session/browser-session'
 import { IdentityManager } from './session/identity-manager'
 import { AppRepository } from './storage/repository'
 import { TrayManager } from './tray/tray-manager'
-import { APP_USER_MODEL_ID, applyWindowIcon, createAppWindowIcon } from './utils/app-icon'
+import {
+  applyWindowIcon,
+  createAppWindowIcon,
+  getEffectiveAppUserModelId
+} from './utils/app-icon'
 
 configureGlobalBrowserIdentity()
-app.setAppUserModelId(APP_USER_MODEL_ID)
+app.setAppUserModelId(getEffectiveAppUserModelId())
 
 if (process.env.SITESIGN_USER_DATA_DIR) {
   app.setPath('userData', process.env.SITESIGN_USER_DATA_DIR)
@@ -43,7 +47,7 @@ if (!gotSingleInstanceLock) {
   })
 
   app.whenReady().then(() => {
-    app.setAppUserModelId(APP_USER_MODEL_ID)
+    app.setAppUserModelId(getEffectiveAppUserModelId())
 
     const dataDir = path.join(app.getPath('userData'), 'data')
     const repo = new AppRepository(dataDir)

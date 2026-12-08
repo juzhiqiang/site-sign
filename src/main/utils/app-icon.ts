@@ -4,6 +4,15 @@ import { app, nativeImage, type BrowserWindow, type NativeImage } from 'electron
 
 export const APP_USER_MODEL_ID = 'com.sitesign.desktop'
 
+/**
+ * Use a dedicated dev AppUserModelId when running unpackaged under electron.exe
+ * so Electron's auto-created Start Menu shortcut (`Electron.lnk`) never hijacks
+ * the packaged `com.sitesign.desktop` taskbar icon on Windows 11.
+ */
+export function getEffectiveAppUserModelId(): string {
+  return app.isPackaged ? APP_USER_MODEL_ID : `${APP_USER_MODEL_ID}.dev`
+}
+
 function resolveResourceFile(fileName: string): string | undefined {
   const candidates = [
     path.join(process.resourcesPath || '', 'resources', fileName),
@@ -34,8 +43,6 @@ export function resolveTrayIconPath(): string | undefined {
 
 /**
  * Load a NativeImage strictly <= 256x256 for Windows HICON compatibility.
- * Windows 11 taskbar / DWM silently rejects WM_SETICON handles larger than 256x256
- * (e.g. a raw 512x512 PNG), falling back to a default/cached icon.
  */
 export function createAppWindowIcon(): NativeImage | undefined {
   if (process.platform === 'win32') {
@@ -64,8 +71,10 @@ export function createAppWindowIcon(): NativeImage | undefined {
 }
 
 /**
- * Explicitly apply a valid <=256x256 window icon and complete Windows AppUserModelDetails
- * (including relaunchCommand + relaunchDisplayName required by Windows Shell for appIconPath).
+ * Apply the <=256x256 window icon to BrowserWindow.
+ * In packaged Windows builds, also bind AppUserModelDetails to the packaged executable.
+ * In dev mode (electron.exe), rely on WM_SETICON directly so Windows 11 taskbar uses
+ * our custom icon instead of resolving electron.exe's embedded atom icon via shortcut cache.
  */
 export function applyWindowIcon(win: BrowserWindow): void {
   if (win.isDestroyed()) return
@@ -73,16 +82,12 @@ export function applyWindowIcon(win: BrowserWindow): void {
   if (img && process.platform !== 'darwin') {
     win.setIcon(img)
   }
-  if (process.platform === 'win32') {
-    const icoPath = resolveResourceFile('icon.ico')
-    const relaunchCommand = app.isPackaged
-      ? `"${process.execPath}"`
-      : `"${process.execPath}" "${app.getAppPath()}"`
+  if (process.platform === 'win32' && app.isPackaged) {
     win.setAppDetails({
       appId: APP_USER_MODEL_ID,
-      appIconPath: app.isPackaged ? process.execPath : icoPath ?? process.execPath,
+      appIconPath: process.execPath,
       appIconIndex: 0,
-      relaunchCommand,
+      relaunchCommand: `"${process.execPath}"`,
       relaunchDisplayName: 'SiteSign'
     })
   }
