@@ -27,6 +27,12 @@ export function configureGlobalBrowserIdentity(): void {
   globalUaConfigured = true
   app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled')
   app.userAgentFallback = buildCleanUserAgent(app.userAgentFallback, process.versions.chrome)
+
+  // Disable non-proxied WebRTC UDP/STUN probing across all windows and WebContentsViews
+  // to eliminate Chromium p2p/socket_manager -105 (stun1.l.google.com) log spam and prevent local IP leaks.
+  app.on('web-contents-created', (_event, contents) => {
+    contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
+  })
 }
 
 export function getConfiguredBrowserSession(partition: string = SHARED_BROWSER_PARTITION): Session {
