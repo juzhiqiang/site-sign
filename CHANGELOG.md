@@ -2,6 +2,13 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.0.13] - 2026-12-09
+
+### Fixed
+- 修复开启「退登重进」的 New-API 系站点（如 `agentrouter.org`）触发 `unauthorized_client` 报错的问题：
+  - `clearTargetSiteAuthCookies` 在清理目标站登录态时保留 `localStorage` 中的公共站点配置键（如 `status`、`theme`、`i18nextLng`），避免误删 `linuxdo_client_id` / `github_client_id`；
+  - 退登重载登录页后增加 SPA 配置就绪等待，并在 `performOAuthLogin` 中新增 `hasInvalidOAuthClientId` 自愈重试：若检测到跳转地址携带空或 `client_id=undefined`，自动关闭弹窗等待配置加载完成后重试点击，不再误判为站点侧故障。
+
 ## [1.0.12] - 2026-12-09
 
 ### Fixed
