@@ -2,6 +2,11 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.0.12] - 2026-12-09
+
+### Fixed
+- 消除控制台刷屏 `Failed to resolve address for stun1.l.google.com., errorcode: -105`：在全局 `web-contents-created` 钩子中统一为所有窗口与内置浏览视图设置 `setWebRTCIPHandlingPolicy('disable_non_proxied_udp')`，阻断第三方页面触发的直连 UDP/STUN 探测并防止局域网 IP 泄露。
+
 ## [1.0.11] - 2026-12-09
 
 ### Fixed
