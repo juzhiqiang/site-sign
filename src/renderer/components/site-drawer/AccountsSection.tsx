@@ -1,3 +1,9 @@
+import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from 'lucide-react'
+import {
+  GITHUB_BROWSER_PARTITION,
+  LINUXDO_BROWSER_PARTITION,
+  SHARED_BROWSER_PARTITION
+} from '../../../shared/session-utils'
 import type { AuthType } from '../../../shared/types'
 import { defaultAccountPartition, type AccountDraft } from './form-model'
 
@@ -7,18 +13,64 @@ interface AccountsSectionProps {
   onChange: (next: AccountDraft[]) => void
 }
 
+function resolveAccountPartitionPreview(acct: AccountDraft): string {
+  const custom = acct.partition?.trim()
+  if (custom) return custom
+  if (acct.authType === 'linuxdo') return LINUXDO_BROWSER_PARTITION
+  if (acct.authType === 'github') return GITHUB_BROWSER_PARTITION
+  return SHARED_BROWSER_PARTITION
+}
+
 export function AccountsSection({ defaultAuthType, accounts, onChange }: AccountsSectionProps) {
   const updateAt = (index: number, updater: (acct: AccountDraft) => AccountDraft): void => {
     onChange(accounts.map((a, i) => (i === index ? updater(a) : a)))
   }
 
+  const moveAt = (index: number, direction: -1 | 1): void => {
+    const target = index + direction
+    if (target < 0 || target >= accounts.length) return
+    const next = [...accounts]
+    const [moved] = next.splice(index, 1)
+    next.splice(target, 0, moved)
+    onChange(next)
+  }
+
+  const duplicateAt = (index: number): void => {
+    const src = accounts[index]
+    const clone: AccountDraft = {
+      label: `${src.label.trim() || `账号 ${index + 1}`} 副本`,
+      authType: src.authType,
+      partition:
+        src.authType === 'linuxdo' || src.authType === 'github'
+          ? src.partition
+          : defaultAccountPartition(src.authType, accounts.length),
+      enabled: src.enabled,
+      username: src.username,
+      password: '',
+      oauthButtonSelector: src.oauthButtonSelector,
+      oauthButtonText: src.oauthButtonText
+    }
+    const next = [...accounts]
+    next.splice(index + 1, 0, clone)
+    onChange(next)
+  }
+
+  const enabledCount = accounts.filter((a) => a.enabled).length
+
   return (
-    <div className="field">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <span className="field-label">同站多账号分区 (accounts[])</span>
+    <div className="field" data-testid="accounts-section">
+      <div className="accounts-section-head">
+        <div className="recipe-editor-title">
+          <span className="field-label">同站多账号分区 (accounts[])</span>
+          {accounts.length > 0 && (
+            <span className="field-hint tabular">
+              共 {accounts.length} 个 · 启用 {enabledCount} 个
+            </span>
+          )}
+        </div>
         <button
           type="button"
-          className="btn-ghost"
+          className="btn-ghost accounts-add-btn"
           onClick={() =>
             onChange([
               ...accounts,
@@ -32,7 +84,8 @@ export function AccountsSection({ defaultAuthType, accounts, onChange }: Account
           }
           data-testid="btn-add-subaccount"
         >
-          + 添加账号
+          <Plus size={14} strokeWidth={2} />
+          添加账号
         </button>
       </div>
 
@@ -43,23 +96,62 @@ export function AccountsSection({ defaultAuthType, accounts, onChange }: Account
       ) : (
         <div className="accounts-card-list">
           {accounts.map((acct, idx) => (
-            <div key={acct.id ?? idx} className="account-card">
+            <div key={acct.id ?? idx} className="account-card" data-testid="subaccount-card">
               <div className="account-card-head">
-                <label className="checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={acct.enabled}
-                    onChange={(e) => updateAt(idx, (a) => ({ ...a, enabled: e.target.checked }))}
-                  />
-                  <span>启用</span>
-                </label>
-                <button
-                  type="button"
-                  className="btn-ghost btn-ghost-danger"
-                  onClick={() => onChange(accounts.filter((_, i) => i !== idx))}
-                >
-                  移除
-                </button>
+                <div className="recipe-step-head-left">
+                  <span className="recipe-step-index tabular">#{idx + 1}</span>
+                  <label className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={acct.enabled}
+                      onChange={(e) =>
+                        updateAt(idx, (a) => ({ ...a, enabled: e.target.checked }))
+                      }
+                    />
+                    <span>启用</span>
+                  </label>
+                </div>
+                <div className="recipe-step-actions">
+                  <button
+                    type="button"
+                    className="btn-ghost recipe-icon-btn"
+                    disabled={idx === 0}
+                    onClick={() => moveAt(idx, -1)}
+                    aria-label={`上移第 ${idx + 1} 个子账号`}
+                    title="上移执行顺序"
+                  >
+                    <ArrowUp size={14} strokeWidth={2} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-ghost recipe-icon-btn"
+                    disabled={idx === accounts.length - 1}
+                    onClick={() => moveAt(idx, 1)}
+                    aria-label={`下移第 ${idx + 1} 个子账号`}
+                    title="下移执行顺序"
+                  >
+                    <ArrowDown size={14} strokeWidth={2} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-ghost recipe-icon-btn"
+                    onClick={() => duplicateAt(idx)}
+                    aria-label={`复制第 ${idx + 1} 个子账号`}
+                    title="复制并分配独立分区"
+                    data-testid={`btn-duplicate-subaccount-${idx}`}
+                  >
+                    <Copy size={14} strokeWidth={2} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-ghost btn-ghost-danger recipe-icon-btn"
+                    onClick={() => onChange(accounts.filter((_, i) => i !== idx))}
+                    aria-label={`移除第 ${idx + 1} 个子账号`}
+                    title="移除账号"
+                  >
+                    <Trash2 size={14} strokeWidth={2} />
+                  </button>
+                </div>
               </div>
 
               <div className="account-inline-row">
@@ -104,6 +196,10 @@ export function AccountsSection({ defaultAuthType, accounts, onChange }: Account
                 />
               </div>
 
+              <span className="field-hint mono-input">
+                实际会话分区: {resolveAccountPartitionPreview(acct)}
+              </span>
+
               {acct.authType === 'password' && (
                 <div className="field-row">
                   <input
@@ -116,7 +212,13 @@ export function AccountsSection({ defaultAuthType, accounts, onChange }: Account
                     type="password"
                     className="text-input"
                     value={acct.password ?? ''}
-                    onChange={(e) => updateAt(idx, (a) => ({ ...a, password: e.target.value }))}
+                    onChange={(e) =>
+                      updateAt(idx, (a) => ({
+                        ...a,
+                        password: e.target.value,
+                        clearPassword: false
+                      }))
+                    }
                     placeholder={acct.hasPassword ? '已保存，留空不修改' : '子账号密码'}
                   />
                 </div>

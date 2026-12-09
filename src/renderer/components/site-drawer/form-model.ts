@@ -1,4 +1,5 @@
 import { SITE_PRESETS } from '../../../shared/presets'
+import { parseRecipeStepsJson, validateRecipeSteps } from '../../../shared/recipe-utils'
 import { isHttpOrHttpsUrl } from '../../../shared/site-utils'
 import type {
   AuthType,
@@ -339,14 +340,16 @@ export function validateAndBuildSitePayload(
 
   let parsedSteps: RecipeStep[] | undefined
   if (form.stepsJson.trim()) {
-    try {
-      const raw = JSON.parse(form.stepsJson) as unknown
-      if (!Array.isArray(raw)) {
-        return { ok: false, error: '自定义步骤链 (steps) 必须是合法 JSON 数组' }
-      }
-      parsedSteps = raw as RecipeStep[]
-    } catch {
-      return { ok: false, error: '自定义步骤链 (steps) JSON 格式有误，请检查语法' }
+    const stepParsed = parseRecipeStepsJson(form.stepsJson)
+    if (!stepParsed.ok) {
+      return { ok: false, error: stepParsed.error }
+    }
+    const semanticErr = validateRecipeSteps(stepParsed.steps)
+    if (semanticErr) {
+      return { ok: false, error: semanticErr }
+    }
+    if (stepParsed.steps.length > 0) {
+      parsedSteps = stepParsed.steps
     }
   }
 

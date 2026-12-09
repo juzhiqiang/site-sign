@@ -73,4 +73,31 @@ describe('site-drawer form-model', () => {
       expect(res.ok, `Preset ${preset.id} should produce a valid payload`).toBe(true)
     }
   })
+
+  it('rejects semantically invalid recipe steps and preserves valid steps in payload', () => {
+    const form = buildInitialFormState(null)
+    form.name = '动作链站'
+    form.siteUrl = 'https://recipe.example.com'
+    form.mode = 'steps'
+
+    form.stepsJson = JSON.stringify([{ type: 'extract_text', selector: '' }])
+    const missingSel = validateAndBuildSitePayload(form, null)
+    expect(missingSel.ok).toBe(false)
+
+    form.stepsJson = JSON.stringify([{ type: 'bogus_step' }])
+    const bogusType = validateAndBuildSitePayload(form, null)
+    expect(bogusType.ok).toBe(false)
+
+    form.stepsJson = JSON.stringify([
+      { type: 'click', text: '立即签到' },
+      { type: 'extract_text', selector: '#code', saveAs: 'copied', copyToClipboard: true },
+      { type: 'fill', selector: '#input', value: '{{copied}}' },
+      { type: 'assert_text', keywords: ['签到成功'] }
+    ])
+    const ok = validateAndBuildSitePayload(form, null)
+    expect(ok.ok).toBe(true)
+    if (ok.ok) {
+      expect(ok.payload.steps).toHaveLength(4)
+    }
+  })
 })

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { BalanceVerifyRule } from '../../../shared/types'
 import { AccountsSection } from './AccountsSection'
 import type { DrawerFormState, IdempotentOverride } from './form-model'
@@ -8,12 +9,31 @@ interface AdvancedRulesSectionProps {
 }
 
 export function AdvancedRulesSection({ form, onPatch }: AdvancedRulesSectionProps) {
+  const [initialOpen] = useState(() =>
+    Boolean(
+      form.accountsList.length > 0 ||
+        form.requireFreshLogin ||
+        form.verifyEnabled ||
+        form.deferToManualQueue ||
+        form.directHttpEnabled ||
+        form.sitePartition.trim()
+    )
+  )
+
   if (form.authType === 'manual') return null
 
+  const summaryTags: string[] = []
+  if (form.accountsList.length > 0) summaryTags.push(`${form.accountsList.length} 个子账号`)
+  if (form.verifyEnabled) summaryTags.push('余额验账')
+  if (form.requireFreshLogin) summaryTags.push('退登重进')
+
   return (
-    <details className="advanced-disclosure">
+    <details className="advanced-disclosure" open={initialOpen || undefined}>
       <summary className="advanced-summary">
-        进阶闭环规则（退登重进、余额验账、多账号分区与三段式挑战）
+        <span>
+          进阶闭环规则（退登重进、余额验账、多账号分区与三段式挑战）
+          {summaryTags.length > 0 ? ` · ${summaryTags.join(' / ')}` : ''}
+        </span>
       </summary>
       <div className="advanced-body">
         <label className="checkbox-row">

@@ -1,5 +1,6 @@
 import type { CheckinActionMode } from '../../../shared/types'
 import type { DrawerFormState } from './form-model'
+import { RecipeStepsEditor } from './RecipeStepsEditor'
 
 interface CheckinActionSectionProps {
   form: DrawerFormState
@@ -152,19 +153,10 @@ export function CheckinActionSection({ form, onPatch }: CheckinActionSectionProp
       )}
 
       {form.mode === 'steps' && (
-        <div className="field">
-          <label className="field-label" htmlFor="steps-json">
-            Recipe 动作链 JSON (goto / logout / login / click / extract_text / fill / fetch / wait / assert_text)
-          </label>
-          <textarea
-            id="steps-json"
-            className="textarea-input mono-input"
-            rows={6}
-            value={form.stepsJson}
-            onChange={(e) => onPatch({ stepsJson: e.target.value })}
-            placeholder='[{"type":"click","text":"签到"},{"type":"wait","ms":600},{"type":"extract_text","selector":".modal code","saveAs":"copied"},{"type":"fill","selector":".modal input","value":"{{copied}}"},{"type":"click","text":"确认"},{"type":"assert_text","keywords":["签到成功","已签到"]}]'
-          />
-        </div>
+        <RecipeStepsEditor
+          stepsJson={form.stepsJson}
+          onChange={(nextJson) => onPatch({ stepsJson: nextJson })}
+        />
       )}
 
       <div className="field-row">

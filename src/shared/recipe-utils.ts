@@ -1,0 +1,153 @@
+import type { RecipeStep } from './types'
+
+export type RecipeStepType = RecipeStep['type']
+
+export interface RecipeStepMeta {
+  type: RecipeStepType
+  label: string
+  summary: string
+}
+
+export const RECIPE_STEP_METAS: RecipeStepMeta[] = [
+  { type: 'click', label: '点击元素 (click)', summary: '按文本或 CSS 选择器点击按钮/链接' },
+  { type: 'extract_text', label: '提取文本 (extract_text)', summary: '读取弹窗/页面文本并存入变量' },
+  { type: 'fill', label: '填充输入 (fill)', summary: '向输入框填入文案或 {{copied}} 变量' },
+  { type: 'wait', label: '等待延时 (wait)', summary: '等待指定毫秒后再执行下一步' },
+  { type: 'assert_text', label: '断言关键词 (assert_text)', summary: '校验页面是否出现签到成功/已签文案' },
+  { type: 'goto', label: '跳转页面 (goto)', summary: '导航到指定地址并可选等待 CF 通过' },
+  { type: 'fetch', label: '页内请求 (fetch)', summary: '在当前页面上下文发送 GET/POST 请求' },
+  { type: 'logout', label: '退出会话 (logout)', summary: '退出当前目标站会话以便重登' },
+  { type: 'login', label: '执行登录 (login)', summary: '按站点认证模式触发自动登录' }
+]
+
+const VALID_STEP_TYPES = new Set<string>(RECIPE_STEP_METAS.map((m) => m.type))
+
+export const PHRASE_MODAL_RECIPE_TEMPLATE: RecipeStep[] = [
+  { type: 'click', text: '立即签到' },
+  { type: 'wait', ms: 600 },
+  {
+    type: 'extract_text',
+    selector: '.modal code',
+    saveAs: 'copied',
+    copyToClipboard: true
+  },
+  { type: 'fill', selector: '.modal input', value: '{{copied}}' },
+  { type: 'wait', ms: 200 },
+  { type: 'click', text: '确认签到' },
+  { type: 'wait', ms: 1200 },
+  { type: 'assert_text', keywords: ['签到成功', '已签到', '今日已签'] }
+]
+
+export function createDefaultRecipeStep(type: RecipeStepType): RecipeStep {
+  switch (type) {
+    case 'click':
+      return { type: 'click', text: '签到' }
+    case 'extract_text':
+      return { type: 'extract_text', selector: '.modal code', saveAs: 'copied', copyToClipboard: true }
+    case 'fill':
+      return { type: 'fill', selector: '.modal input', value: '{{copied}}' }
+    case 'wait':
+      return { type: 'wait', ms: 600 }
+    case 'assert_text':
+      return { type: 'assert_text', keywords: ['签到成功', '已签到'] }
+    case 'goto':
+      return { type: 'goto', url: '/checkin', waitCf: true }
+    case 'fetch':
+      return { type: 'fetch', url: '/api/user/checkin', method: 'POST', extractNewApiUserHeader: true }
+    case 'logout':
+      return { type: 'logout' }
+    case 'login':
+      return { type: 'login' }
+  }
+}
+
+export function serializeRecipeSteps(steps: RecipeStep[]): string {
+  if (steps.length === 0) return ''
+  return JSON.stringify(steps, null, 2)
+}
+
+export function moveRecipeStep(
+  steps: RecipeStep[],
+  index: number,
+  direction: -1 | 1
+): RecipeStep[] {
+  const target = index + direction
+  if (index < 0 || index >= steps.length || target < 0 || target >= steps.length) {
+    return steps
+  }
+  const next = [...steps]
+  const [moved] = next.splice(index, 1)
+  next.splice(target, 0, moved)
+  return next
+}
+
+export function parseRecipeStepsJson(
+  jsonText: string
+): { ok: true; steps: RecipeStep[] } | { ok: false; error: string } {
+  const trimmed = jsonText.trim()
+  if (!trimmed) {
+    return { ok: true, steps: [] }
+  }
+  let raw: unknown
+  try {
+    raw = JSON.parse(trimmed)
+  } catch {
+    return { ok: false, error: '自定义步骤链 (steps) JSON 格式有误，请检查语法' }
+  }
+  if (!Array.isArray(raw)) {
+    return { ok: false, error: '自定义步骤链 (steps) 必须是合法 JSON 数组' }
+  }
+  const steps: RecipeStep[] = []
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i]
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return { ok: false, error: `第 ${i + 1} 步必须是对象` }
+    }
+    const type = (item as { type?: unknown }).type
+    if (typeof type !== 'string' || !VALID_STEP_TYPES.has(type)) {
+      return { ok: false, error: `第 ${i + 1} 步包含未知类型 "${String(type ?? '')}"` }
+    }
+    steps.push(item as RecipeStep)
+  }
+  return { ok: true, steps }
+}
+
+export function validateRecipeSteps(steps: RecipeStep[]): string | null {
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i]
+    const n = i + 1
+    switch (step.type) {
+      case 'goto':
+        if (!step.url?.trim()) return `第 ${n} 步 (goto) 必须填写跳转地址`
+        break
+      case 'wait':
+        if (typeof step.ms !== 'number' || Number.isNaN(step.ms) || step.ms < 0) {
+          return `第 ${n} 步 (wait) 的等待毫秒数必须为大于等于 0 的数字`
+        }
+        break
+      case 'click':
+        if (!step.selector?.trim() && !step.text?.trim()) {
+          return `第 ${n} 步 (click) 至少填写按钮文本或 CSS 选择器之一`
+        }
+        break
+      case 'extract_text':
+        if (!step.selector?.trim()) return `第 ${n} 步 (extract_text) 必须填写目标 CSS 选择器`
+        break
+      case 'fill':
+        if (!step.selector?.trim()) return `第 ${n} 步 (fill) 必须填写输入框 CSS 选择器`
+        break
+      case 'fetch':
+        if (!step.url?.trim()) return `第 ${n} 步 (fetch) 必须填写请求接口路径或 URL`
+        break
+      case 'assert_text':
+        if (!Array.isArray(step.keywords) || step.keywords.filter((k) => k.trim()).length === 0) {
+          return `第 ${n} 步 (assert_text) 至少需要一个期望关键词`
+        }
+        break
+      case 'logout':
+      case 'login':
+        break
+    }
+  }
+  return null
+}

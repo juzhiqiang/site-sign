@@ -931,6 +931,40 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     })
     expect(afterDryRun.sitesCount).toBe(beforeDryRun.sitesCount)
     expect(afterDryRun.runsCount).toBe(beforeDryRun.runsCount)
+
+    // 7f. Visual Recipe DSL editor & multi-account duplicate/reorder inside SiteDrawer
+    await mainPage.getByTestId('btn-add-site').click()
+    await expect(mainPage.getByTestId('site-drawer')).toBeVisible()
+    await mainPage.getByTestId('select-auth-type').selectOption('password')
+    await mainPage.getByTestId('select-checkin-mode').selectOption('steps')
+    await expect(mainPage.getByTestId('recipe-steps-editor')).toBeVisible()
+
+    // Insert phrase modal template -> 8 visual cards -> append a wait step -> 9 cards
+    await mainPage.getByTestId('btn-insert-phrase-template').click()
+    await expect(mainPage.getByTestId('recipe-step-card')).toHaveCount(8)
+    await mainPage.getByTestId('select-new-recipe-step').selectOption('wait')
+    await mainPage.getByTestId('btn-add-recipe-step').click()
+    await expect(mainPage.getByTestId('recipe-step-card')).toHaveCount(9)
+
+    // Toggle to JSON source mode and verify live sync, then switch back to visual mode
+    await mainPage.getByTestId('btn-recipe-mode-json').click()
+    await expect(mainPage.getByTestId('textarea-steps-json')).toHaveValue(/extract_text/)
+    await expect(mainPage.getByTestId('textarea-steps-json')).toHaveValue(/\{\{copied\}\}/)
+    await mainPage.getByTestId('btn-recipe-mode-visual').click()
+    await expect(mainPage.getByTestId('recipe-step-card')).toHaveCount(9)
+
+    // Expand advanced rules, add & duplicate sub-account to verify auto-partition isolation
+    await mainPage.locator('.advanced-summary').click()
+    await mainPage.getByTestId('btn-add-subaccount').click()
+    await expect(mainPage.getByTestId('subaccount-card')).toHaveCount(1)
+    await mainPage.getByTestId('btn-duplicate-subaccount-0').click()
+    await expect(mainPage.getByTestId('subaccount-card')).toHaveCount(2)
+    await expect(mainPage.getByTestId('accounts-section')).toContainText('persist:sitesign-custom-1')
+    await expect(mainPage.getByTestId('accounts-section')).toContainText('persist:sitesign-custom-2')
+
+    await assertDesignSpecOnPage(mainPage, 'drawer-recipe-and-accounts')
+    await mainPage.getByRole('button', { name: '关闭抽屉' }).click()
+    await expect(mainPage.getByTestId('site-drawer')).toBeHidden()
   })
 
   test('8. Visual & design specification verification across 1200x780 and 960x640', async () => {
