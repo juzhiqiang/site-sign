@@ -9,7 +9,11 @@ import type {
   SiteConfig,
   SiteDailyStatus
 } from '../../shared/types'
-import { createTrayIconImage, resolveNotificationIconPath } from '../utils/app-icon'
+import {
+  createTrayIconImage,
+  resolveNotificationIconPath,
+  syncWindowsDevStartMenuShortcut
+} from '../utils/app-icon'
 
 export interface TrayCallbacks {
   onShowMainWindow: () => void
@@ -105,44 +109,50 @@ export class TrayManager {
     this.tray.setToolTip(`SiteSign 自动签到 (${doneCount}/${enabledSites.length})`)
   }
 
+  private showNotification(title: string, body: string, onClick: () => void): void {
+    if (!Notification.isSupported()) return
+    syncWindowsDevStartMenuShortcut()
+    const n = new Notification({
+      title,
+      body,
+      icon: resolveNotificationIconPath()
+    })
+    n.on('click', onClick)
+    n.show()
+  }
+
   notifyMinimizedToTray(): void {
     if (this.hasShownMinimizeHint || !Notification.isSupported()) return
     this.hasShownMinimizeHint = true
-    const n = new Notification({
-      title: 'SiteSign 已最小化到系统托盘',
-      body: '应用将在后台保持定时签到，点击托盘图标可随时恢复窗口。',
-      icon: resolveNotificationIconPath()
-    })
-    n.on('click', () => this.callbacks.onShowMainWindow())
-    n.show()
+    this.showNotification(
+      'SiteSign 已最小化到系统托盘',
+      '应用将在后台保持定时签到，点击托盘图标可随时恢复窗口。',
+      () => this.callbacks.onShowMainWindow()
+    )
   }
 
   notifyAuthExpired(settings: AppSettings, providers: IdentityProvider[], skippedCount: number): void {
     if (!settings.notifyOnAttention || !Notification.isSupported()) return
     const names = providers.map((p) => (p === 'linuxdo' ? 'Linux.do' : 'GitHub')).join('、')
-    const n = new Notification({
-      title: `${names} 登录已失效`,
-      body: `已跳过 ${skippedCount} 个依赖站点，点击立即打开登录窗口。`,
-      icon: resolveNotificationIconPath()
-    })
-    n.on('click', () => {
-      this.callbacks.onShowMainWindow()
-      if (providers[0]) {
-        this.callbacks.onOpenIdentityLogin(providers[0])
+    this.showNotification(
+      `${names} 登录已失效`,
+      `已跳过 ${skippedCount} 个依赖站点，点击立即打开登录窗口。`,
+      () => {
+        this.callbacks.onShowMainWindow()
+        if (providers[0]) {
+          this.callbacks.onOpenIdentityLogin(providers[0])
+        }
       }
-    })
-    n.show()
+    )
   }
 
   notifyCfManualRequired(settings: AppSettings, siteName: string, reason: string): void {
     if (!settings.notifyOnAttention || !Notification.isSupported()) return
-    const n = new Notification({
-      title: `${siteName} 需要 Cloudflare 确认`,
-      body: `${reason}，点击切换至验证窗口完成确认。`,
-      icon: resolveNotificationIconPath()
-    })
-    n.on('click', () => this.callbacks.onFocusRunner())
-    n.show()
+    this.showNotification(
+      `${siteName} 需要 Cloudflare 确认`,
+      `${reason}，点击切换至验证窗口完成确认。`,
+      () => this.callbacks.onFocusRunner()
+    )
   }
 
   notifyManualQueueSummary(settings: AppSettings, items: ManualQueueItem[]): void {
@@ -152,13 +162,11 @@ export class TrayManager {
       .map((i) => (i.accountLabel ? `${i.siteName}(${i.accountLabel})` : i.siteName))
       .join('、')
     const suffix = items.length > 3 ? ` 等 ${items.length} 项` : ''
-    const n = new Notification({
-      title: `有 ${items.length} 项签到待人工接力`,
-      body: `${names}${suffix} 需人工确认，其余自动站点已完成，点击打开工作台统一处理。`,
-      icon: resolveNotificationIconPath()
-    })
-    n.on('click', () => this.callbacks.onShowMainWindow())
-    n.show()
+    this.showNotification(
+      `有 ${items.length} 项签到待人工接力`,
+      `${names}${suffix} 需人工确认，其余自动站点已完成，点击打开工作台统一处理。`,
+      () => this.callbacks.onShowMainWindow()
+    )
   }
 
   notifyRunComplete(settings: AppSettings, run: RunRecord): void {
@@ -171,13 +179,11 @@ export class TrayManager {
     if (authBlocked > 0) parts.push(`待登录跳过 ${authBlocked}`)
     if (failed > 0) parts.push(`失败 ${failed}`)
 
-    const n = new Notification({
-      title: 'SiteSign 签到批次完成',
-      body: `本次共处理 ${run.results.length} 个站点：${parts.join('，')}。`,
-      icon: resolveNotificationIconPath()
-    })
-    n.on('click', () => this.callbacks.onShowMainWindow())
-    n.show()
+    this.showNotification(
+      'SiteSign 签到批次完成',
+      `本次共处理 ${run.results.length} 个站点：${parts.join('，')}。`,
+      () => this.callbacks.onShowMainWindow()
+    )
   }
 
   destroy(): void {

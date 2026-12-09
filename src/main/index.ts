@@ -16,7 +16,8 @@ import { TrayManager } from './tray/tray-manager'
 import {
   applyWindowIcon,
   createAppWindowIcon,
-  getEffectiveAppUserModelId
+  getEffectiveAppUserModelId,
+  syncWindowsDevStartMenuShortcut
 } from './utils/app-icon'
 
 configureGlobalBrowserIdentity()
@@ -48,6 +49,7 @@ if (!gotSingleInstanceLock) {
 
   app.whenReady().then(() => {
     app.setAppUserModelId(getEffectiveAppUserModelId())
+    syncWindowsDevStartMenuShortcut()
 
     const dataDir = path.join(app.getPath('userData'), 'data')
     const repo = new AppRepository(dataDir)
