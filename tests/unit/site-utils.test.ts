@@ -3,6 +3,7 @@ import {
   aggregateSiteDailyStatus,
   classifySiteSideFault,
   collectPartitionsFromSites,
+  cookieBelongsToSiteHost,
   countConsecutiveSiteFaultDays,
   hasAutoCheckinTarget,
   hasInvalidOAuthClientId,
@@ -204,5 +205,15 @@ describe('site-utils multi-account & validation helpers', () => {
     ).toBe(false)
     expect(hasInvalidOAuthClientId('https://connect.linux.do/oauth2/authorize')).toBe(false)
     expect(hasInvalidOAuthClientId('https://agentrouter.org/login?client_id=undefined')).toBe(false)
+  })
+
+  it('matches target site cookies across root, parent, and subdomains without touching unrelated domains', () => {
+    expect(cookieBelongsToSiteHost('freegg.app', 'freegg.app')).toBe(true)
+    expect(cookieBelongsToSiteHost('.freegg.app', 'freegg.app')).toBe(true)
+    expect(cookieBelongsToSiteHost('api.freegg.app', 'freegg.app')).toBe(true)
+    expect(cookieBelongsToSiteHost('.freegg.app', 'app.freegg.app')).toBe(true)
+    expect(cookieBelongsToSiteHost('notfreegg.app', 'freegg.app')).toBe(false)
+    expect(cookieBelongsToSiteHost('github.com', 'freegg.app')).toBe(false)
+    expect(cookieBelongsToSiteHost('linux.do', 'freegg.app')).toBe(false)
   })
 })

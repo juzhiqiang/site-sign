@@ -1192,6 +1192,38 @@ export class SiteExecutor {
         if (isOAuthProviderAuthorizeUrl(afterNavUrl)) {
           alreadyOnOAuthFlow = true
           pushLog('info', 'logging_in', `访问登录页后已自动跳转至 ${label} OAuth 授权页`)
+        } else {
+          // If visiting the explicit loginUrl automatically bounced straight into a non-login
+          // dashboard/console route on the same host without any login button/form, session is already active.
+          try {
+            const parsedAfter = new URL(afterNavUrl)
+            const bouncedToLoggedInRoute =
+              parsedAfter.host === siteHost &&
+              parsedAfter.pathname !== '/' &&
+              !urlMatchesLoginPatterns(afterNavUrl, site.loginRule.loginRedirectPatterns, site.loginUrl) &&
+              !isOAuthCallbackRoute(afterNavUrl)
+            if (bouncedToLoggedInRoute) {
+              const afterState = await inspectPage(win, {
+                loggedInSelector: site.loginRule.loggedInSelector,
+                successKeywords: [],
+                alreadySignedKeywords: []
+              })
+              const hasLoginBtn = await hasVisibleLoginTrigger(win)
+              if (
+                (site.loginRule.loggedInSelector && afterState.hasLoggedInSelector) ||
+                (!afterState.hasPasswordInput && !hasLoginBtn)
+              ) {
+                pushLog(
+                  'info',
+                  'logging_in',
+                  `访问登录页后已自动跳转至已登录页 (${sanitizeUrlForLog(afterNavUrl)})，无需重复授权`
+                )
+                return 'ok'
+              }
+            }
+          } catch {
+            // ignore URL parse error
+          }
         }
       }
     }

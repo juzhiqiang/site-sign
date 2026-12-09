@@ -1,4 +1,5 @@
 import { app, session, type BrowserWindow, type Cookie, type Session } from 'electron'
+import { cookieBelongsToSiteHost } from '../../shared/site-utils'
 import {
   buildCleanUserAgent,
   DEFAULT_ACCEPT_LANGUAGES,
@@ -141,7 +142,12 @@ export async function clearTargetSiteAuthCookies(
   }
 
   const ses = getConfiguredBrowserSession(partition)
-  const cookies = await ses.cookies.get({ url: parsed.origin })
+  // Fetch all partition cookies and filter by target site host so non-root path cookies
+  // (e.g. path=/api or /auth) and subdomain cookies (e.g. api.example.com) are also cleared.
+  const allCookies = await ses.cookies.get({})
+  const cookies = allCookies.filter((c: Cookie) =>
+    cookieBelongsToSiteHost(c.domain || '', parsed.hostname)
+  )
   let removed = 0
   for (const c of cookies) {
     if (preserveCfClearance && c.name === 'cf_clearance') continue
@@ -192,6 +198,14 @@ export async function clearTargetSiteAuthCookies(
     } catch {
       // ignore if origin storage not present
     }
+  }
+  try {
+    await ses.clearStorageData({
+      origin: parsed.origin,
+      storages: ['indexdb']
+    })
+  } catch {
+    // ignore if indexdb not present
   }
   return removed
 }

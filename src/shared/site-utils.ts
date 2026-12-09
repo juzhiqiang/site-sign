@@ -307,3 +307,19 @@ export function hasInvalidOAuthClientId(url: string): boolean {
     return false
   }
 }
+
+/**
+ * Determine whether a cookie's domain belongs to the target site host (same host,
+ * parent domain cookie like `.freegg.app`, or child subdomain like `api.freegg.app`),
+ * strictly respecting dot boundaries so unrelated domains (e.g. `github.com`, `linux.do`,
+ * `notfreegg.app`) are never matched.
+ */
+export function cookieBelongsToSiteHost(cookieDomain: string, siteHostname: string): boolean {
+  const c = (cookieDomain || '').trim().toLowerCase().replace(/^\./, '')
+  const h = (siteHostname || '').trim().toLowerCase().replace(/^\./, '')
+  if (!c || !h) return false
+  if (c === h) return true
+  if (h.endsWith(`.${c}`)) return true
+  if (c.endsWith(`.${h}`)) return true
+  return false
+}
