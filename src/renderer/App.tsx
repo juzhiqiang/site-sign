@@ -321,8 +321,10 @@ export function App() {
         sessionKey={drawerSession}
         editingSite={editingSite}
         initialPreset={drawerPreset}
+        isAnyRunActive={snapshot.activeRun.running}
         onClose={() => setDrawerOpen(false)}
         onSave={store.upsertSite}
+        onDryRun={store.dryRunSite}
       />
     </div>
   )

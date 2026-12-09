@@ -895,6 +895,42 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     ])
 
     await mainPage.getByTestId('btn-browser-close').click()
+
+    // 7e. Preset template selection + visible-window dry-run inside SiteDrawer BEFORE saving (zero persistence)
+    const beforeDryRun = await mainPage.evaluate(async () => {
+      const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+      const snap = await api.getSnapshot()
+      return { sitesCount: snap.sites.length, runsCount: snap.runs.length }
+    })
+
+    await mainPage.getByTestId('btn-add-site').click()
+    await expect(mainPage.getByTestId('site-drawer')).toBeVisible()
+    await mainPage.locator('#preset-select').selectOption('collapsible-password-checkin')
+    await mainPage.getByTestId('input-site-name').fill('试运行折叠账密站')
+    await mainPage.getByTestId('input-site-url').fill(`${mock.sitesBaseUrl}/accordion-pwd/checkin`)
+    await mainPage.getByTestId('input-login-url').fill(`${mock.sitesBaseUrl}/accordion-pwd/sign-in`)
+    await mainPage
+      .getByTestId('input-checkin-url')
+      .fill(`${mock.sitesBaseUrl}/accordion-pwd/checkin`)
+    await mainPage.getByTestId('input-username').fill('123456789')
+    await mainPage.getByTestId('input-password').fill('secret-password')
+
+    await mainPage.getByTestId('btn-dry-run-site').click()
+    await expect(mainPage.getByTestId('dry-run-result')).toBeVisible({ timeout: 20_000 })
+    await expect(mainPage.getByTestId('dry-run-status')).toHaveText(/^(已签到|今日已签)$/)
+    await assertDesignSpecOnPage(mainPage, 'drawer-dry-run')
+
+    // Close drawer WITHOUT saving and verify neither sites nor runs were mutated
+    await mainPage.getByRole('button', { name: '关闭抽屉' }).click()
+    await expect(mainPage.getByTestId('site-drawer')).toBeHidden()
+
+    const afterDryRun = await mainPage.evaluate(async () => {
+      const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+      const snap = await api.getSnapshot()
+      return { sitesCount: snap.sites.length, runsCount: snap.runs.length }
+    })
+    expect(afterDryRun.sitesCount).toBe(beforeDryRun.sitesCount)
+    expect(afterDryRun.runsCount).toBe(beforeDryRun.runsCount)
   })
 
   test('8. Visual & design specification verification across 1200x780 and 960x640', async () => {

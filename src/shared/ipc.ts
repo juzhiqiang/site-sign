@@ -7,6 +7,7 @@ import type {
   IdentityState,
   LiveProgressEvent,
   SiteConfig,
+  SiteRunResult,
   SiteUpsertInput
 } from './types'
 
@@ -21,6 +22,7 @@ export const IPC_CHANNELS = {
   OPEN_IDENTITY_LOGIN: 'sitesign:open-identity-login',
   RUN_ALL: 'sitesign:run-all',
   RUN_SINGLE: 'sitesign:run-single',
+  DRY_RUN_SITE: 'sitesign:dry-run-site',
   RESUME_SKIPPED: 'sitesign:resume-skipped',
   OPEN_MANUAL_QUEUE_ITEM: 'sitesign:open-manual-queue-item',
   CLEAR_MANUAL_QUEUE: 'sitesign:clear-manual-queue',
@@ -54,6 +56,7 @@ export interface SiteSignApi {
   openIdentityLogin(provider: IdentityProvider): Promise<IdentityState>
   runAll(): Promise<void>
   runSingle(siteId: string): Promise<void>
+  dryRunSite(input: SiteUpsertInput): Promise<SiteRunResult>
   resumeSkipped(provider?: IdentityProvider): Promise<void>
   openManualQueueItem(siteId: string, accountId?: string): Promise<void>
   clearManualQueue(): Promise<void>

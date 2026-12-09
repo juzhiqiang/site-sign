@@ -12,10 +12,11 @@ import type {
   SiteConfig,
   SiteRunResult,
   SiteRunStatus,
+  SiteUpsertInput,
   StepLogEntry
 } from '../../shared/types'
 import { getPartitionForSite } from '../../shared/session-utils'
-import { countConsecutiveSiteFaultDays } from '../../shared/site-utils'
+import { countConsecutiveSiteFaultDays, isHttpOrHttpsUrl } from '../../shared/site-utils'
 import type { AppRepository } from '../storage/repository'
 import type { SiteExecutionContext } from './site-executor'
 
@@ -171,6 +172,246 @@ export class CheckinOrchestrator {
       resetSkipped: false,
       resetManualQueue: false
     })
+  }
+
+  /**
+   * Dry-run a site configuration in a visible runner window without mutating
+   * sites.json, daily-status.json, or runs.json.
+   */
+  async dryRunSite(input: SiteUpsertInput): Promise<SiteRunResult> {
+    const startedAt = new Date().toISOString()
+    const siteId = input.id?.trim() || 'dry-run-temp'
+    const siteName = input.name?.trim() || '试运行站点'
+
+    const makeImmediateResult = (
+      status: SiteRunStatus,
+      message: string,
+      authType: SiteConfig['authType'] = input.authType
+    ): SiteRunResult => {
+      const nowIso = new Date().toISOString()
+      return {
+        siteId,
+        siteName,
+        authType,
+        status,
+        message,
+        startedAt,
+        finishedAt: nowIso,
+        durationMs: 0,
+        logs: [
+          {
+            timestamp: nowIso,
+            level: status === 'failed' ? 'error' : 'warn',
+            phase: status,
+            message
+          }
+        ]
+      }
+    }
+
+    if (this.activeRun.running) {
+      return makeImmediateResult('failed', '当前已有签到任务正在执行，请等待完成后再试运行')
+    }
+
+    const trimmedSiteUrl = (input.siteUrl ?? '').trim()
+    if (!isHttpOrHttpsUrl(trimmedSiteUrl)) {
+      return makeImmediateResult('failed', '站点主地址必须为有效的 http:// 或 https:// URL')
+    }
+    const trimmedLoginUrl = input.loginUrl?.trim() || undefined
+    if (trimmedLoginUrl && !isHttpOrHttpsUrl(trimmedLoginUrl)) {
+      return makeImmediateResult('failed', '登录页地址必须为有效的 http:// 或 https:// URL')
+    }
+    const trimmedCheckinUrl = input.checkinUrl?.trim() || undefined
+    if (trimmedCheckinUrl && !isHttpOrHttpsUrl(trimmedCheckinUrl)) {
+      return makeImmediateResult('failed', '签到页地址必须为有效的 http:// 或 https:// URL')
+    }
+
+    const normalizedAccounts: SiteAccount[] | undefined = input.accounts
+      ? input.accounts
+          .filter((a) => a && typeof a.label === 'string' && a.label.trim().length > 0)
+          .map((a, idx) => ({
+            id: a.id || `dry-run-acct-${idx + 1}`,
+            label: a.label.trim(),
+            authType: a.authType,
+            partition: a.partition?.trim() || undefined,
+            enabled: a.enabled ?? true,
+            username: a.username?.trim() || undefined,
+            oauthButtonSelector: a.oauthButtonSelector?.trim() || undefined,
+            oauthButtonText: a.oauthButtonText?.trim() || undefined
+          }))
+      : undefined
+
+    const activeAutoAccountInput = input.accounts?.find(
+      (a) => a && a.label.trim().length > 0 && (a.enabled ?? true) && a.authType !== 'manual'
+    )
+    const activeAutoAccount = activeAutoAccountInput
+      ? normalizedAccounts?.find(
+          (a) =>
+            (activeAutoAccountInput.id && a.id === activeAutoAccountInput.id) ||
+            a.label === activeAutoAccountInput.label.trim()
+        )
+      : undefined
+
+    const effectiveAuthType = activeAutoAccount?.authType ?? input.authType
+    if (effectiveAuthType === 'manual') {
+      return makeImmediateResult(
+        'failed',
+        '纯手动打开站点无需自动试运行，请保存后直接通过内置浏览器打开'
+      )
+    }
+
+    const { password: rawInputPassword, clearPassword, ...restLoginRule } = input.loginRule
+    const sessionScope =
+      input.authType === 'linuxdo' || input.authType === 'github'
+        ? 'shared'
+        : input.sessionScope ?? 'shared'
+
+    const tempSite: SiteConfig = {
+      id: siteId,
+      name: siteName,
+      siteUrl: trimmedSiteUrl,
+      loginUrl: trimmedLoginUrl,
+      checkinUrl: trimmedCheckinUrl,
+      authType: input.authType,
+      enabled: input.enabled,
+      sessionScope,
+      partition: input.partition?.trim() || undefined,
+      cfAutoWaitSeconds: input.cfAutoWaitSeconds,
+      notes: input.notes?.trim() || undefined,
+      loginRule: {
+        ...restLoginRule
+      },
+      checkinRule: {
+        ...input.checkinRule,
+        successKeywords: (input.checkinRule.successKeywords ?? []).map((k) => k.trim()).filter(Boolean),
+        alreadySignedKeywords: (input.checkinRule.alreadySignedKeywords ?? [])
+          .map((k) => k.trim())
+          .filter(Boolean),
+        failureKeywords: (input.checkinRule.failureKeywords ?? []).map((k) => k.trim()).filter(Boolean)
+      },
+      accounts: normalizedAccounts && normalizedAccounts.length > 0 ? normalizedAccounts : undefined,
+      rules: input.rules ? { ...input.rules } : undefined,
+      verify: input.verify ? { ...input.verify } : undefined,
+      challenge: input.challenge ? { ...input.challenge } : undefined,
+      steps: input.steps && input.steps.length > 0 ? input.steps.map((st) => ({ ...st })) : undefined,
+      createdAt: startedAt,
+      updatedAt: startedAt
+    }
+
+    let resolvedPassword: string | undefined
+    if (effectiveAuthType === 'password') {
+      if (activeAutoAccountInput) {
+        if (activeAutoAccountInput.clearPassword) {
+          resolvedPassword = ''
+        } else if (
+          typeof activeAutoAccountInput.password === 'string' &&
+          activeAutoAccountInput.password.length > 0
+        ) {
+          resolvedPassword = activeAutoAccountInput.password
+        } else if (input.id && activeAutoAccountInput.id) {
+          resolvedPassword = this.repo.decryptSitePassword(input.id, activeAutoAccountInput.id)
+        }
+      } else {
+        if (clearPassword) {
+          resolvedPassword = ''
+        } else if (typeof rawInputPassword === 'string' && rawInputPassword.length > 0) {
+          resolvedPassword = rawInputPassword
+        } else if (input.id) {
+          resolvedPassword = this.repo.decryptSitePassword(input.id)
+        }
+      }
+    }
+
+    const settings = this.repo.getSettings()
+    const displayName = activeAutoAccount ? `${siteName} (${activeAutoAccount.label})` : siteName
+
+    this.abortController = new AbortController()
+    const signal = this.abortController.signal
+
+    this.activeRun.running = true
+    this.activeRun.runId = `dry-run-${crypto.randomUUID()}`
+    this.activeRun.currentSiteId = tempSite.id
+    this.activeRun.currentSiteName = `试运行 · ${displayName}`
+    this.activeRun.currentStatus = 'navigating'
+    this.activeRun.cfManualSiteId = undefined
+    this.activeRun.cfManualSiteName = undefined
+    this.activeRun.cfManualMessage = undefined
+    this.emit({ type: 'state', activeRun: this.getActiveRun() })
+
+    try {
+      if (effectiveAuthType === 'linuxdo' || effectiveAuthType === 'github') {
+        const label = effectiveAuthType === 'linuxdo' ? 'Linux.do' : 'GitHub'
+        this.activeRun.currentStatus = 'checking_auth'
+        this.activeRun.currentSiteName = `试运行预检 · ${label}`
+        this.emit({ type: 'state', activeRun: this.getActiveRun() })
+
+        const identityState = await this.identity.checkProvider(effectiveAuthType, {
+          force: false,
+          cacheMs: 5 * 60_000,
+          cfAutoWaitSeconds: settings.cfAutoWaitSeconds,
+          cfManualTimeoutSeconds: settings.cfManualTimeoutSeconds,
+          autoHideAfterCf: settings.autoHideAfterCf,
+          alwaysShowWindow: true,
+          signal
+        })
+
+        if (identityState.status !== 'authenticated') {
+          return makeImmediateResult(
+            'auth_required',
+            `${label} 未登录或已掉登，无法试运行，请先登录 ${label}`,
+            effectiveAuthType
+          )
+        }
+      }
+
+      this.activeRun.currentSiteName = `试运行 · ${displayName}`
+      this.activeRun.currentStatus = 'navigating'
+      this.emit({ type: 'state', activeRun: this.getActiveRun() })
+
+      return await this.runner.executeAutoSite({
+        site: tempSite,
+        account: activeAutoAccount,
+        password: resolvedPassword,
+        settings,
+        signal,
+        forceVisible: true,
+        evidenceDir: this.repo.getEvidenceDir(),
+        deferToManualQueue: false,
+        otherAccountPartitions: [],
+        onStatus: (status: SiteRunStatus) => {
+          this.activeRun.currentStatus = status
+          if (status !== 'cf_manual_required' && this.activeRun.cfManualSiteId === tempSite.id) {
+            this.activeRun.cfManualSiteId = undefined
+            this.activeRun.cfManualSiteName = undefined
+            this.activeRun.cfManualMessage = undefined
+          }
+          this.emit({ type: 'state', activeRun: this.getActiveRun() })
+        },
+        onLog: () => {
+          // Dry-run logs are returned inside SiteRunResult without polluting main run logs
+        },
+        onCfManualRequired: (targetSite, reason) => {
+          this.activeRun.cfManualSiteId = targetSite.id
+          this.activeRun.cfManualSiteName = `试运行 · ${displayName}`
+          this.activeRun.cfManualMessage = reason
+          this.emit({ type: 'state', activeRun: this.getActiveRun() })
+        },
+        onProviderSessionInvalidated: (provider, reason) => {
+          this.identity.markUnauthenticated(provider, reason)
+        }
+      })
+    } finally {
+      this.activeRun.running = false
+      this.activeRun.runId = undefined
+      this.activeRun.currentSiteId = undefined
+      this.activeRun.currentSiteName = undefined
+      this.activeRun.currentStatus = undefined
+      this.activeRun.cfManualSiteId = undefined
+      this.activeRun.cfManualSiteName = undefined
+      this.activeRun.cfManualMessage = undefined
+      this.abortController = null
+      this.emit({ type: 'state', activeRun: this.getActiveRun() })
+    }
   }
 
   async resumeSkipped(provider?: IdentityProvider): Promise<RunRecord | null> {

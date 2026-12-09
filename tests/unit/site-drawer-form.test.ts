@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { SITE_PRESETS } from '../../src/shared/presets'
 import {
+  buildFormFromTemplate,
   buildInitialFormState,
   defaultAccountPartition,
   validateAndBuildSitePayload
@@ -46,6 +48,29 @@ describe('site-drawer form-model', () => {
       expect(valid.payload.checkinRule.fetchHeaders).toEqual({ 'X-Custom': 'ok' })
       expect(valid.payload.accounts?.[0].username).toBe('sub@example.com')
       expect(valid.payload.accounts?.[0].password).toBe('sub-pass')
+    }
+  })
+
+  it('produces valid payloads from every built-in preset template including real-world site patterns', () => {
+    const presetIds = SITE_PRESETS.map((p) => p.id)
+    expect(presetIds).toEqual(
+      expect.arrayContaining([
+        'new-api-turnstile-modal',
+        'spa-modal-linuxdo',
+        'collapsible-password-checkin',
+        'phrase-modal-steps',
+        'auto-login-manual-checkin'
+      ])
+    )
+
+    for (const preset of SITE_PRESETS) {
+      const form = buildFormFromTemplate(preset.template, preset.id, false)
+      if (form.authType === 'password') {
+        form.username = 'demo@example.com'
+        form.password = 'demo-pass'
+      }
+      const res = validateAndBuildSitePayload(form, null)
+      expect(res.ok, `Preset ${preset.id} should produce a valid payload`).toBe(true)
     }
   })
 })

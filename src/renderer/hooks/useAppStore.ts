@@ -258,6 +258,10 @@ export function useAppStore() {
     await window.siteSignApi.runSingle(siteId)
   }, [])
 
+  const dryRunSite = useCallback(async (input: SiteUpsertInput) => {
+    return await window.siteSignApi.dryRunSite(input)
+  }, [])
+
   const resumeSkipped = useCallback(async (provider?: IdentityProvider) => {
     setLiveLogs([])
     await window.siteSignApi.resumeSkipped(provider)
@@ -341,6 +345,7 @@ export function useAppStore() {
     openIdentityLogin,
     runAll,
     runSingle,
+    dryRunSite,
     resumeSkipped,
     openManualQueueItem,
     clearManualQueue,

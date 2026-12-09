@@ -230,6 +230,8 @@ export interface SiteExecutionContext {
   signal: AbortSignal
   /** Directory for storing failure screenshots */
   evidenceDir?: string
+  /** Force runner window visible during execution (used by SiteDrawer dry-run) */
+  forceVisible?: boolean
   /** Defer manual CF challenges to need_manual queue instead of blocking with popup */
   deferToManualQueue?: boolean
   /** Sibling partitions to replicate cf_clearance into after clearing CF */
@@ -364,7 +366,8 @@ export class SiteExecutor {
       }
     }
 
-    const win = this.runner.ensureWindow(partition, settings.showRunnerWindowAlways)
+    const showVisible = Boolean(settings.showRunnerWindowAlways || ctx.forceVisible)
+    const win = this.runner.ensureWindow(partition, showVisible)
 
     const waitCf = async (targetWin: BrowserWindow, stageLabel: string): Promise<void> => {
       const res = await waitForPageReadyAndClearCF(targetWin, {
@@ -374,7 +377,7 @@ export class SiteExecutor {
         idleTimeoutSeconds,
         deferToManualQueue: deferManual,
         autoHideAfterCf: settings.autoHideAfterCf,
-        alwaysShowWindow: settings.showRunnerWindowAlways,
+        alwaysShowWindow: showVisible,
         signal,
         onWaiting: (reason) => {
           updateStatus('cf_waiting', `${stageLabel}: ${reason}，静默等待通过`)

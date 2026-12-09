@@ -12,7 +12,7 @@ interface RunRecordDetailProps {
   run: RunRecord
 }
 
-function FailureEvidenceBox({ evidence }: { evidence: FailureEvidence }) {
+export function FailureEvidenceBox({ evidence }: { evidence: FailureEvidence }) {
   const [expanded, setExpanded] = useState(false)
   const [imageUrl, setImageUrl] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)

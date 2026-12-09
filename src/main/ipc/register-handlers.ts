@@ -108,6 +108,10 @@ export function registerIpcHandlers(deps: {
     void orchestrator.runSingle(siteId)
   })
 
+  ipcMain.handle(IPC_CHANNELS.DRY_RUN_SITE, async (_e, input: SiteUpsertInput) => {
+    return await orchestrator.dryRunSite(input)
+  })
+
   ipcMain.handle(IPC_CHANNELS.RESUME_SKIPPED, async (_e, provider?: IdentityProvider) => {
     void orchestrator.resumeSkipped(provider)
   })

@@ -277,4 +277,97 @@ describe('CheckinOrchestrator pre-flight auth gating', () => {
     expect(secondRun?.results).toHaveLength(3)
     expect(executedKeys).toEqual([deferredSite.id])
   })
+
+  it('dryRunSite runs with forceVisible=true without persisting sites, ledger, or runs, rejects unsafe URLs, and gates unauthenticated OAuth', async () => {
+    const repo = makeRepo()
+    const states: Record<IdentityProvider, IdentityState> = {
+      linuxdo: { provider: 'linuxdo', status: 'unauthenticated', error: 'expired' },
+      github: { provider: 'github', status: 'authenticated', username: 'octocat' }
+    }
+
+    const identity: IdentityCheckerPort = {
+      checkProvider: vi.fn(async (p: IdentityProvider) => ({ ...states[p] })),
+      getStates: () => states,
+      markUnauthenticated: (p: IdentityProvider, reason: string) => {
+        states[p] = { provider: p, status: 'unauthenticated', error: reason }
+        return { ...states[p] }
+      }
+    }
+
+    const capturedContexts: SiteExecutionContext[] = []
+    const runner: SiteRunnerPort = {
+      executeAutoSite: vi.fn(async (ctx: SiteExecutionContext): Promise<SiteRunResult> => {
+        capturedContexts.push(ctx)
+        const now = new Date().toISOString()
+        return {
+          siteId: ctx.site.id,
+          siteName: ctx.site.name,
+          authType: ctx.site.authType,
+          status: 'success',
+          message: '试运行签到成功',
+          startedAt: now,
+          finishedAt: now,
+          durationMs: 120,
+          logs: [{ timestamp: now, level: 'info', phase: 'success', message: '已点击立即签到' }]
+        }
+      })
+    }
+
+    const orchestrator = new CheckinOrchestrator({
+      repo,
+      identity,
+      runner,
+      emit: () => {}
+    })
+
+    // 1. Unsafe URL protocol is rejected before execution
+    const unsafeRes = await orchestrator.dryRunSite({
+      name: '危险协议站',
+      siteUrl: 'javascript:alert(1)',
+      authType: 'password',
+      enabled: true,
+      loginRule: { username: 'u', password: 'p' },
+      checkinRule: { mode: 'click', successKeywords: [], alreadySignedKeywords: [] }
+    })
+    expect(unsafeRes.status).toBe('failed')
+    expect(unsafeRes.message).toContain('http://')
+    expect(capturedContexts).toHaveLength(0)
+
+    // 2. Unauthenticated OAuth provider is gated without mutating skippedByProvider
+    const gatedRes = await orchestrator.dryRunSite({
+      name: '未登录 Linux.do 站',
+      siteUrl: 'https://ld-dry.example.com',
+      authType: 'linuxdo',
+      enabled: true,
+      loginRule: {},
+      checkinRule: { mode: 'click', successKeywords: [], alreadySignedKeywords: [] }
+    })
+    expect(gatedRes.status).toBe('auth_required')
+    expect(capturedContexts).toHaveLength(0)
+    expect(orchestrator.getActiveRun().skippedByProvider.linuxdo).toEqual([])
+
+    // 3. Valid password site dry-run runs with forceVisible=true and zero persistence side effects
+    const okRes = await orchestrator.dryRunSite({
+      name: '试运行账密站',
+      siteUrl: 'https://pwd-dry.example.com/checkin',
+      loginUrl: 'https://pwd-dry.example.com/sign-in',
+      checkinUrl: 'https://pwd-dry.example.com/checkin',
+      authType: 'password',
+      enabled: true,
+      loginRule: { username: 'alice', password: 'my-secret' },
+      checkinRule: { mode: 'click', buttonText: '立即签到', successKeywords: ['签到成功'], alreadySignedKeywords: [] }
+    })
+    expect(okRes.status).toBe('success')
+    expect(okRes.logs).toHaveLength(1)
+    expect(capturedContexts).toHaveLength(1)
+    expect(capturedContexts[0].forceVisible).toBe(true)
+    expect(capturedContexts[0].password).toBe('my-secret')
+    expect(capturedContexts[0].deferToManualQueue).toBe(false)
+
+    // Must not mutate sites.json, daily-status.json, or runs.json
+    expect(repo.getSitesRaw()).toHaveLength(0)
+    expect(Object.keys(repo.getDailyStatus())).toHaveLength(0)
+    expect(repo.getRuns()).toHaveLength(0)
+    expect(orchestrator.isRunning()).toBe(false)
+  })
 })

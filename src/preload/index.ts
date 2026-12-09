@@ -13,6 +13,7 @@ const api: SiteSignApi = {
   openIdentityLogin: (provider) => ipcRenderer.invoke(IPC_CHANNELS.OPEN_IDENTITY_LOGIN, provider),
   runAll: () => ipcRenderer.invoke(IPC_CHANNELS.RUN_ALL),
   runSingle: (siteId) => ipcRenderer.invoke(IPC_CHANNELS.RUN_SINGLE, siteId),
+  dryRunSite: (input) => ipcRenderer.invoke(IPC_CHANNELS.DRY_RUN_SITE, input),
   resumeSkipped: (provider) => ipcRenderer.invoke(IPC_CHANNELS.RESUME_SKIPPED, provider),
   openManualQueueItem: (siteId, accountId) =>
     ipcRenderer.invoke(IPC_CHANNELS.OPEN_MANUAL_QUEUE_ITEM, siteId, accountId),
