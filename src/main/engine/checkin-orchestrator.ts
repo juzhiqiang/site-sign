@@ -1,4 +1,5 @@
 import crypto from 'crypto'
+import { getTaskConflictKeys, runConflictAwarePool } from '../../shared/concurrency-utils'
 import { formatLocalDate } from '../../shared/date'
 import type {
   ActiveRunState,
@@ -92,6 +93,10 @@ export class CheckinOrchestrator {
   getActiveRun(): ActiveRunState {
     return {
       ...this.activeRun,
+      activeSiteIds: this.activeRun.activeSiteIds ? [...this.activeRun.activeSiteIds] : undefined,
+      activeSiteNames: this.activeRun.activeSiteNames
+        ? [...this.activeRun.activeSiteNames]
+        : undefined,
       skippedByProvider: {
         linuxdo: [...this.activeRun.skippedByProvider.linuxdo],
         github: [...this.activeRun.skippedByProvider.github]
@@ -585,46 +590,224 @@ export class CheckinOrchestrator {
         }
       }
 
-      // 2. Process sites x accounts sequentially (concurrency = 1)
-      for (const task of runnableTasks) {
-        if (signal.aborted) break
-        const { site, account, effectiveAuthType, ledgerKey, displayName } = task
+      // 2. Process sites x accounts with conflict-aware concurrency
+      //    (distinct hosts & distinct session partitions may run concurrently up to batchConcurrency;
+      //     same host or same partition strictly serialize)
+      const maxConcurrency = isBatchTrigger
+        ? Math.max(1, Math.min(3, settings.batchConcurrency ?? 2))
+        : 1
 
-        // Strict gating: if dependent provider is unauthenticated, skip without navigating
-        if (
-          (effectiveAuthType === 'linuxdo' || effectiveAuthType === 'github') &&
-          !providerValidity[effectiveAuthType]
-        ) {
-          const provider = effectiveAuthType
-          const label = provider === 'linuxdo' ? 'Linux.do' : 'GitHub'
-          const reason = `${label} 未登录或已掉登，已跳过自动签到，请先登录 ${label}`
-          const nowIso = new Date().toISOString()
+      const activeTasks = new Map<
+        string,
+        { siteId: string; displayName: string; status: SiteRunStatus }
+      >()
 
-          if (!this.activeRun.skippedByProvider[provider].includes(site.id)) {
-            this.activeRun.skippedByProvider[provider].push(site.id)
-          }
-          totalSkippedForAuth += 1
+      const syncActiveSummary = (): void => {
+        const list = [...activeTasks.values()]
+        if (list.length === 0) {
+          this.activeRun.activeSiteIds = undefined
+          this.activeRun.activeSiteNames = undefined
+          this.activeRun.currentSiteId = undefined
+          this.activeRun.currentSiteName = undefined
+          this.activeRun.currentStatus = undefined
+          return
+        }
+        this.activeRun.activeSiteIds = [...new Set(list.map((t) => t.siteId))]
+        this.activeRun.activeSiteNames = list.map((t) => t.displayName)
+        this.activeRun.currentSiteId = list[0].siteId
+        this.activeRun.currentSiteName =
+          list.length > 1 ? `${list[0].displayName} 等 ${list.length} 站并行` : list[0].displayName
+        this.activeRun.currentStatus = list[0].status
+      }
 
-          results.push({
-            siteId: site.id,
-            siteName: site.name,
-            accountId: account?.id,
-            accountLabel: account?.label,
-            authType: effectiveAuthType,
-            status: 'auth_required',
-            message: reason,
-            startedAt: nowIso,
-            finishedAt: nowIso,
-            durationMs: 0,
-            logs: [
+      const poolResults = await runConflictAwarePool({
+        items: runnableTasks,
+        maxConcurrency,
+        getConflictKeys: (task) => getTaskConflictKeys(task.site, task.account),
+        shouldPauseDispatch: () => Boolean(this.activeRun.cfManualSiteId),
+        signal,
+        worker: async (task): Promise<SiteRunResult> => {
+          const { site, account, effectiveAuthType, ledgerKey, displayName } = task
+
+          // Strict gating: if dependent provider is unauthenticated, skip without navigating
+          if (
+            (effectiveAuthType === 'linuxdo' || effectiveAuthType === 'github') &&
+            !providerValidity[effectiveAuthType]
+          ) {
+            const provider = effectiveAuthType
+            const label = provider === 'linuxdo' ? 'Linux.do' : 'GitHub'
+            const reason = `${label} 未登录或已掉登，已跳过自动签到，请先登录 ${label}`
+            const nowIso = new Date().toISOString()
+
+            if (!this.activeRun.skippedByProvider[provider].includes(site.id)) {
+              this.activeRun.skippedByProvider[provider].push(site.id)
+            }
+            totalSkippedForAuth += 1
+
+            const skippedRes: SiteRunResult = {
+              siteId: site.id,
+              siteName: site.name,
+              accountId: account?.id,
+              accountLabel: account?.label,
+              authType: effectiveAuthType,
+              status: 'auth_required',
+              message: reason,
+              startedAt: nowIso,
+              finishedAt: nowIso,
+              durationMs: 0,
+              logs: [
+                {
+                  timestamp: nowIso,
+                  level: 'warn',
+                  phase: 'auth_required',
+                  message: reason
+                }
+              ]
+            }
+
+            const dailyStatus = this.repo.setSiteDailyStatus(
               {
-                timestamp: nowIso,
-                level: 'warn',
-                phase: 'auth_required',
-                message: reason
-              }
-            ]
+                siteId: site.id,
+                accountId: account?.id,
+                accountLabel: account?.label,
+                date: today,
+                status: 'auth_required',
+                message: reason,
+                updatedAt: nowIso,
+                durationMs: 0
+              },
+              ledgerKey
+            )
+
+            this.emit({
+              type: 'site_status',
+              siteId: site.id,
+              status: 'auth_required',
+              message: reason,
+              dailyStatus,
+              activeRun: this.getActiveRun()
+            })
+            return skippedRes
+          }
+
+          // Task passed pre-flight gate (or is an independent password task)
+          activeTasks.set(ledgerKey, {
+            siteId: site.id,
+            displayName,
+            status: 'navigating'
           })
+          syncActiveSummary()
+          this.emit({ type: 'state', activeRun: this.getActiveRun() })
+
+          const password =
+            effectiveAuthType === 'password'
+              ? this.repo.decryptSitePassword(site.id, account?.id)
+              : undefined
+
+          const shouldDeferManual =
+            isBatchTrigger &&
+            (site.challenge?.deferToManualQueue ?? settings.deferCfToManualQueue)
+
+          let result: SiteRunResult
+          try {
+            result = await this.runner.executeAutoSite({
+              site,
+              account,
+              password,
+              settings,
+              signal,
+              evidenceDir: this.repo.getEvidenceDir(),
+              deferToManualQueue: shouldDeferManual,
+              otherAccountPartitions: task.otherAccountPartitions,
+              onStatus: (status: SiteRunStatus, message: string) => {
+                activeTasks.set(ledgerKey, { siteId: site.id, displayName, status })
+                syncActiveSummary()
+                if (status !== 'cf_manual_required' && this.activeRun.cfManualSiteId === site.id) {
+                  this.activeRun.cfManualSiteId = undefined
+                  this.activeRun.cfManualSiteName = undefined
+                  this.activeRun.cfManualMessage = undefined
+                }
+                const dailyStatus = this.repo.setSiteDailyStatus(
+                  {
+                    siteId: site.id,
+                    accountId: account?.id,
+                    accountLabel: account?.label,
+                    date: today,
+                    status,
+                    message,
+                    updatedAt: new Date().toISOString()
+                  },
+                  ledgerKey
+                )
+                this.emit({
+                  type: 'site_status',
+                  siteId: site.id,
+                  status,
+                  message,
+                  dailyStatus,
+                  activeRun: this.getActiveRun()
+                })
+              },
+              onLog: (entry: StepLogEntry) => {
+                this.emit({ type: 'log', siteId: site.id, log: entry })
+              },
+              onCfManualRequired: (targetSite, reason) => {
+                this.activeRun.cfManualSiteId = targetSite.id
+                this.activeRun.cfManualSiteName = displayName
+                this.activeRun.cfManualMessage = reason
+                this.emit({ type: 'state', activeRun: this.getActiveRun() })
+                this.notifier?.onCfManualRequired(displayName, reason)
+              },
+              onProviderSessionInvalidated: (provider, reason) => {
+                providerValidity[provider] = false
+                failedProviders.add(provider)
+                this.identity.markUnauthenticated(provider, reason)
+                if (!this.activeRun.skippedByProvider[provider].includes(site.id)) {
+                  this.activeRun.skippedByProvider[provider].push(site.id)
+                }
+              }
+            })
+          } finally {
+            activeTasks.delete(ledgerKey)
+            if (this.activeRun.cfManualSiteId === site.id) {
+              this.activeRun.cfManualSiteId = undefined
+              this.activeRun.cfManualSiteName = undefined
+              this.activeRun.cfManualMessage = undefined
+            }
+            syncActiveSummary()
+          }
+
+          if (result.status === 'need_manual') {
+            const item: ManualQueueItem = {
+              siteId: site.id,
+              siteName: site.name,
+              accountId: account?.id,
+              accountLabel: account?.label,
+              partition: result.deferredPartition || getPartitionForSite(site, account),
+              url: result.deferredUrl || site.checkinUrl || site.siteUrl,
+              reason: result.message,
+              queuedAt: result.finishedAt
+            }
+            const exists = this.activeRun.manualQueue.some(
+              (q) => q.siteId === item.siteId && q.accountId === item.accountId
+            )
+            if (!exists) {
+              this.activeRun.manualQueue.push(item)
+            }
+            newlyQueuedManual.push(item)
+            // For single-site auto-login+manual runs, immediately open the logged-in page in the embedded browser
+            if (trigger === 'manual_single' && site.checkinRule.mode === 'manual') {
+              this.onAutoOpenManualItem?.(item)
+            }
+          } else if (result.status === 'success' || result.status === 'already_signed') {
+            if (effectiveAuthType === 'linuxdo' || effectiveAuthType === 'github') {
+              this.activeRun.skippedByProvider[effectiveAuthType] =
+                this.activeRun.skippedByProvider[effectiveAuthType].filter((id) => id !== site.id)
+            }
+            this.activeRun.manualQueue = this.activeRun.manualQueue.filter(
+              (q) => !(q.siteId === site.id && q.accountId === account?.id)
+            )
+          }
 
           const dailyStatus = this.repo.setSiteDailyStatus(
             {
@@ -632,10 +815,13 @@ export class CheckinOrchestrator {
               accountId: account?.id,
               accountLabel: account?.label,
               date: today,
-              status: 'auth_required',
-              message: reason,
-              updatedAt: nowIso,
-              durationMs: 0
+              status: result.status,
+              message: result.message,
+              updatedAt: result.finishedAt,
+              durationMs: result.durationMs,
+              balance: result.balance,
+              siteFault: result.siteFault,
+              verification: result.verification
             },
             ledgerKey
           )
@@ -643,149 +829,18 @@ export class CheckinOrchestrator {
           this.emit({
             type: 'site_status',
             siteId: site.id,
-            status: 'auth_required',
-            message: reason,
+            status: result.status,
+            message: result.message,
             dailyStatus,
             activeRun: this.getActiveRun()
           })
-          continue
+
+          return result
         }
+      })
 
-        // Task passed pre-flight gate (or is an independent password task)
-        this.activeRun.currentSiteId = site.id
-        this.activeRun.currentSiteName = displayName
-        this.activeRun.currentStatus = 'navigating'
-        this.activeRun.cfManualSiteId = undefined
-        this.activeRun.cfManualSiteName = undefined
-        this.activeRun.cfManualMessage = undefined
-        this.emit({ type: 'state', activeRun: this.getActiveRun() })
-
-        const password =
-          effectiveAuthType === 'password'
-            ? this.repo.decryptSitePassword(site.id, account?.id)
-            : undefined
-
-        const shouldDeferManual =
-          isBatchTrigger &&
-          (site.challenge?.deferToManualQueue ?? settings.deferCfToManualQueue)
-
-        const result = await this.runner.executeAutoSite({
-          site,
-          account,
-          password,
-          settings,
-          signal,
-          evidenceDir: this.repo.getEvidenceDir(),
-          deferToManualQueue: shouldDeferManual,
-          otherAccountPartitions: task.otherAccountPartitions,
-          onStatus: (status: SiteRunStatus, message: string) => {
-            this.activeRun.currentStatus = status
-            if (status !== 'cf_manual_required' && this.activeRun.cfManualSiteId === site.id) {
-              this.activeRun.cfManualSiteId = undefined
-              this.activeRun.cfManualSiteName = undefined
-              this.activeRun.cfManualMessage = undefined
-            }
-            const dailyStatus = this.repo.setSiteDailyStatus(
-              {
-                siteId: site.id,
-                accountId: account?.id,
-                accountLabel: account?.label,
-                date: today,
-                status,
-                message,
-                updatedAt: new Date().toISOString()
-              },
-              ledgerKey
-            )
-            this.emit({
-              type: 'site_status',
-              siteId: site.id,
-              status,
-              message,
-              dailyStatus,
-              activeRun: this.getActiveRun()
-            })
-          },
-          onLog: (entry: StepLogEntry) => {
-            this.emit({ type: 'log', siteId: site.id, log: entry })
-          },
-          onCfManualRequired: (targetSite, reason) => {
-            this.activeRun.cfManualSiteId = targetSite.id
-            this.activeRun.cfManualSiteName = displayName
-            this.activeRun.cfManualMessage = reason
-            this.emit({ type: 'state', activeRun: this.getActiveRun() })
-            this.notifier?.onCfManualRequired(displayName, reason)
-          },
-          onProviderSessionInvalidated: (provider, reason) => {
-            providerValidity[provider] = false
-            failedProviders.add(provider)
-            this.identity.markUnauthenticated(provider, reason)
-            if (!this.activeRun.skippedByProvider[provider].includes(site.id)) {
-              this.activeRun.skippedByProvider[provider].push(site.id)
-            }
-          }
-        })
-
-        results.push(result)
-
-        if (result.status === 'need_manual') {
-          const item: ManualQueueItem = {
-            siteId: site.id,
-            siteName: site.name,
-            accountId: account?.id,
-            accountLabel: account?.label,
-            partition: result.deferredPartition || getPartitionForSite(site, account),
-            url: result.deferredUrl || site.checkinUrl || site.siteUrl,
-            reason: result.message,
-            queuedAt: result.finishedAt
-          }
-          const exists = this.activeRun.manualQueue.some(
-            (q) => q.siteId === item.siteId && q.accountId === item.accountId
-          )
-          if (!exists) {
-            this.activeRun.manualQueue.push(item)
-          }
-          newlyQueuedManual.push(item)
-          // For single-site auto-login+manual runs, immediately open the logged-in page in the embedded browser
-          if (trigger === 'manual_single' && site.checkinRule.mode === 'manual') {
-            this.onAutoOpenManualItem?.(item)
-          }
-        } else if (result.status === 'success' || result.status === 'already_signed') {
-          if (effectiveAuthType === 'linuxdo' || effectiveAuthType === 'github') {
-            this.activeRun.skippedByProvider[effectiveAuthType] = this.activeRun.skippedByProvider[
-              effectiveAuthType
-            ].filter((id) => id !== site.id)
-          }
-          this.activeRun.manualQueue = this.activeRun.manualQueue.filter(
-            (q) => !(q.siteId === site.id && q.accountId === account?.id)
-          )
-        }
-
-        const dailyStatus = this.repo.setSiteDailyStatus(
-          {
-            siteId: site.id,
-            accountId: account?.id,
-            accountLabel: account?.label,
-            date: today,
-            status: result.status,
-            message: result.message,
-            updatedAt: result.finishedAt,
-            durationMs: result.durationMs,
-            balance: result.balance,
-            siteFault: result.siteFault,
-            verification: result.verification
-          },
-          ledgerKey
-        )
-
-        this.emit({
-          type: 'site_status',
-          siteId: site.id,
-          status: result.status,
-          message: result.message,
-          dailyStatus,
-          activeRun: this.getActiveRun()
-        })
+      for (const res of poolResults) {
+        if (res) results.push(res)
       }
 
       if (failedProviders.size > 0 && totalSkippedForAuth > 0) {
@@ -834,6 +889,8 @@ export class CheckinOrchestrator {
       return runRecord
     } finally {
       this.activeRun.running = false
+      this.activeRun.activeSiteIds = undefined
+      this.activeRun.activeSiteNames = undefined
       this.activeRun.currentSiteId = undefined
       this.activeRun.currentSiteName = undefined
       this.activeRun.currentStatus = undefined

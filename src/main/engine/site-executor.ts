@@ -458,6 +458,7 @@ export class SiteExecutor {
       if (effectiveSite.authType === 'linuxdo' || effectiveSite.authType === 'github') {
         return await this.performOAuthLogin(
           win,
+          partition,
           effectiveSite,
           effectiveSite.authType,
           waitCf,
@@ -1038,17 +1039,14 @@ export class SiteExecutor {
 
     try {
       if (outcome.status === 'failed' && !outcome.evidence) {
-        const targetWin = this.runner.getActivePopup() ?? win
+        const targetWin = this.runner.getActivePopup(partition) ?? win
         const evidence = await captureFailureEvidence(targetWin, ctx.evidenceDir, ctx.site.id)
         if (evidence) {
           outcome = { ...outcome, evidence }
         }
       }
     } finally {
-      this.runner.closePopups()
-      if (!settings.showRunnerWindowAlways) {
-        this.runner.hide()
-      }
+      this.runner.releasePartition(partition, settings.showRunnerWindowAlways)
     }
 
     return outcome
@@ -1145,6 +1143,7 @@ export class SiteExecutor {
 
   private async performOAuthLogin(
     win: BrowserWindow,
+    partition: string,
     site: SiteConfig,
     provider: IdentityProvider,
     waitCf: (targetWin: BrowserWindow, stage: string) => Promise<void>,
@@ -1231,7 +1230,7 @@ export class SiteExecutor {
           pushLog('info', 'logging_in', `已点击「${modalTrigger.matchedLabel ?? '登录'}」，等待登录弹窗或 OAuth 跳转`)
           await sleep(450, signal)
           const postTriggerUrl = win.webContents.getURL()
-          if (isOAuthProviderAuthorizeUrl(postTriggerUrl) || Boolean(this.runner.getActivePopup())) {
+          if (isOAuthProviderAuthorizeUrl(postTriggerUrl) || Boolean(this.runner.getActivePopup(partition))) {
             alreadyOnOAuthFlow = true
           } else {
             const modalTerms = await checkTermsAgreementsIfPresent(win)
@@ -1248,7 +1247,7 @@ export class SiteExecutor {
           if (
             isOAuthProviderAuthorizeUrl(curUrl) ||
             isRedirectedToProviderLogin(curUrl, provider) ||
-            Boolean(this.runner.getActivePopup())
+            Boolean(this.runner.getActivePopup(partition))
           ) {
             alreadyOnOAuthFlow = true
             break
@@ -1295,7 +1294,7 @@ export class SiteExecutor {
 
     while (Date.now() < deadline) {
       await sleep(450, signal)
-      const popup = this.runner.getActivePopup()
+      const popup = this.runner.getActivePopup(partition)
       const activeWin = popup ?? win
       if (activeWin.isDestroyed()) continue
 
@@ -1380,7 +1379,7 @@ export class SiteExecutor {
 
       if (popup && !popup.isDestroyed() && hasReturnedLoggedIn(currentUrl)) {
         await sleep(500, signal)
-        this.runner.closePopups()
+        this.runner.closePopups(partition)
         pushLog('info', 'logging_in', `已通过 ${label} OAuth 弹窗完成目标站登录`)
         return 'ok'
       }
@@ -1389,7 +1388,7 @@ export class SiteExecutor {
         const mainUrl = win.webContents.getURL()
         if (
           hasReturnedLoggedIn(mainUrl) &&
-          !this.runner.getActivePopup() &&
+          !this.runner.getActivePopup(partition) &&
           (!startedOnNonLoginUrl || sawOAuthNavigation)
         ) {
           if (startedOnNonLoginUrl) {
@@ -1401,7 +1400,7 @@ export class SiteExecutor {
       }
     }
 
-    const activeOnTimeout = this.runner.getActivePopup() ?? win
+    const activeOnTimeout = this.runner.getActivePopup(partition) ?? win
     const diag = await inspectOAuthDiagnostics(activeOnTimeout)
     const diagParts: string[] = []
     if (lastObservedUrl) diagParts.push(`停留页面: ${sanitizeUrlForLog(lastObservedUrl)}`)

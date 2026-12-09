@@ -39,6 +39,15 @@ export function CloudflareSettingsSection({
         onChange={(v) => void onUpdateSettings({ cfIdleTimeoutSeconds: v })}
       />
 
+      <SettingNumberRow
+        title="批量执行最大并发路数（跨域名/跨分区）"
+        description="仅对不同域名且不同会话分区的站点启用并行（推荐 2，范围 1 到 3）；同域多账号或同会话分区始终严格串行。"
+        value={settings.batchConcurrency ?? 2}
+        min={1}
+        max={3}
+        onChange={(v) => void onUpdateSettings({ batchConcurrency: v })}
+      />
+
       <SettingToggleRow
         title="批量遇 CF 人工确认先入手动队列"
         description="开启后，批量签到遇到需人工确认的站点时不阻塞队列，先跑完其余自动站再汇总一次统一处理。"

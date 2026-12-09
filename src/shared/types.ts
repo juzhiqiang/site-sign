@@ -331,6 +331,8 @@ export interface AppSettings {
   idempotentSkipDoneToday: boolean
   /** Defer manual CF challenges into a consolidated need_manual queue during batch runs */
   deferCfToManualQueue: boolean
+  /** Max parallel sites across distinct hosts & session partitions during batch runs (1..3) */
+  batchConcurrency: number
 }
 
 export interface ActiveRunState {
@@ -339,6 +341,10 @@ export interface ActiveRunState {
   currentSiteId?: string
   currentSiteName?: string
   currentStatus?: SiteRunStatus
+  /** Site IDs currently executing in parallel (populated during concurrent batch runs) */
+  activeSiteIds?: string[]
+  /** Display names currently executing in parallel */
+  activeSiteNames?: string[]
   cfManualSiteId?: string
   cfManualSiteName?: string
   cfManualMessage?: string
@@ -431,5 +437,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   logRetentionDays: 30,
   identityKeepAliveMinutes: 30,
   idempotentSkipDoneToday: true,
-  deferCfToManualQueue: false
+  deferCfToManualQueue: false,
+  batchConcurrency: 2
 }

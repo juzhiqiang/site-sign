@@ -3,22 +3,37 @@ import { attachCfHeaderTracker, clearHeaderSignal } from './cloudflare'
 import { getConfiguredBrowserSession, SHARED_BROWSER_PARTITION } from '../session/browser-session'
 import { applyWindowIcon, createAppWindowIcon } from '../utils/app-icon'
 
-const MAX_POOLED_WINDOWS = 4
+const MAX_POOLED_WINDOWS = 6
 
 export class RunnerWindowManager {
   private readonly windowsByPartition = new Map<string, BrowserWindow>()
+  private readonly popupsByPartition = new Map<string, Set<BrowserWindow>>()
+  private readonly activePartitions = new Set<string>()
   private activeWin: BrowserWindow | null = null
-  private popupWindows = new Set<BrowserWindow>()
+
+  private getPartitionPopups(partition: string): Set<BrowserWindow> {
+    let set = this.popupsByPartition.get(partition)
+    if (!set) {
+      set = new Set<BrowserWindow>()
+      this.popupsByPartition.set(partition, set)
+    }
+    return set
+  }
 
   ensureWindow(partition: string = SHARED_BROWSER_PARTITION, visible: boolean = false): BrowserWindow {
+    this.activePartitions.add(partition)
     const existing = this.windowsByPartition.get(partition)
     if (existing && !existing.isDestroyed()) {
       // Touch LRU order
       this.windowsByPartition.delete(partition)
       this.windowsByPartition.set(partition, existing)
 
+      // Hide previously active window only if its partition is NOT actively executing concurrently
       if (this.activeWin && this.activeWin !== existing && !this.activeWin.isDestroyed()) {
-        this.activeWin.hide()
+        const prevPart = this.findPartitionForWindow(this.activeWin)
+        if (!prevPart || !this.activePartitions.has(prevPart)) {
+          this.activeWin.hide()
+        }
       }
       this.activeWin = existing
       if (visible && !existing.isVisible()) {
@@ -27,19 +42,29 @@ export class RunnerWindowManager {
       return existing
     }
 
-    // Hide previously active window and evict oldest pooled window if over limit
+    // Hide previously active idle window and close stale popups only for this partition
     if (this.activeWin && !this.activeWin.isDestroyed()) {
-      this.activeWin.hide()
-    }
-    this.closePopups()
-    while (this.windowsByPartition.size >= MAX_POOLED_WINDOWS) {
-      const oldestKey = this.windowsByPartition.keys().next().value
-      if (!oldestKey) break
-      const oldestWin = this.windowsByPartition.get(oldestKey)
-      this.windowsByPartition.delete(oldestKey)
-      if (oldestWin && !oldestWin.isDestroyed()) {
-        oldestWin.destroy()
+      const prevPart = this.findPartitionForWindow(this.activeWin)
+      if (!prevPart || !this.activePartitions.has(prevPart)) {
+        this.activeWin.hide()
       }
+    }
+    this.closePopups(partition)
+
+    // Evict oldest idle pooled window if over limit (never evict actively running partitions)
+    while (this.windowsByPartition.size >= MAX_POOLED_WINDOWS) {
+      let evicted = false
+      for (const [key, candidateWin] of this.windowsByPartition.entries()) {
+        if (this.activePartitions.has(key)) continue
+        this.windowsByPartition.delete(key)
+        this.closePopups(key)
+        if (!candidateWin.isDestroyed()) {
+          candidateWin.destroy()
+        }
+        evicted = true
+        break
+      }
+      if (!evicted) break
     }
 
     const ses = getConfiguredBrowserSession(partition)
@@ -84,10 +109,11 @@ export class RunnerWindowManager {
 
     win.webContents.on('did-create-window', (childWin) => {
       applyWindowIcon(childWin)
-      this.popupWindows.add(childWin)
+      const popups = this.getPartitionPopups(partition)
+      popups.add(childWin)
       attachCfHeaderTracker(childWin.webContents.session)
       childWin.once('closed', () => {
-        this.popupWindows.delete(childWin)
+        popups.delete(childWin)
       })
     })
 
@@ -95,6 +121,7 @@ export class RunnerWindowManager {
       if (this.windowsByPartition.get(partition) === win) {
         this.windowsByPartition.delete(partition)
       }
+      this.activePartitions.delete(partition)
       if (this.activeWin === win) {
         this.activeWin = null
       }
@@ -105,30 +132,77 @@ export class RunnerWindowManager {
     return win
   }
 
-  getActivePopup(): BrowserWindow | undefined {
-    for (const popup of this.popupWindows) {
-      if (!popup.isDestroyed()) return popup
+  private findPartitionForWindow(win: BrowserWindow): string | undefined {
+    for (const [part, w] of this.windowsByPartition.entries()) {
+      if (w === win) return part
     }
     return undefined
   }
 
-  getWindow(): BrowserWindow | null {
+  getActivePopup(partition?: string): BrowserWindow | undefined {
+    if (partition) {
+      const popups = this.popupsByPartition.get(partition)
+      if (!popups) return undefined
+      for (const popup of popups) {
+        if (!popup.isDestroyed()) return popup
+      }
+      return undefined
+    }
+    for (const popups of this.popupsByPartition.values()) {
+      for (const popup of popups) {
+        if (!popup.isDestroyed()) return popup
+      }
+    }
+    return undefined
+  }
+
+  getWindow(partition?: string): BrowserWindow | null {
+    if (partition) {
+      const w = this.windowsByPartition.get(partition)
+      if (w && !w.isDestroyed()) return w
+      return null
+    }
     if (this.activeWin && !this.activeWin.isDestroyed()) return this.activeWin
+    for (const w of this.windowsByPartition.values()) {
+      if (!w.isDestroyed()) return w
+    }
     return null
   }
 
-  focus(): void {
-    const popup = this.getActivePopup()
-    const target = popup ?? this.getWindow()
+  focus(partition?: string): void {
+    const popup = this.getActivePopup(partition)
+    let target = popup ?? this.getWindow(partition)
+    if (!target || target.isDestroyed()) {
+      // Fallback: prefer any currently visible runner window (e.g. awaiting CF manual confirmation)
+      for (const w of this.windowsByPartition.values()) {
+        if (!w.isDestroyed() && w.isVisible()) {
+          target = w
+          break
+        }
+      }
+    }
     if (!target || target.isDestroyed()) return
     if (target.isMinimized()) target.restore()
     target.show()
     target.focus()
   }
 
+  releasePartition(partition: string, keepVisible: boolean = false): void {
+    this.activePartitions.delete(partition)
+    this.closePopups(partition)
+    if (!keepVisible) {
+      const win = this.windowsByPartition.get(partition)
+      if (win && !win.isDestroyed() && win.isVisible()) {
+        win.hide()
+      }
+    }
+  }
+
   hide(): void {
-    for (const popup of this.popupWindows) {
-      if (!popup.isDestroyed()) popup.hide()
+    for (const popups of this.popupsByPartition.values()) {
+      for (const popup of popups) {
+        if (!popup.isDestroyed()) popup.hide()
+      }
     }
     for (const win of this.windowsByPartition.values()) {
       if (!win.isDestroyed() && win.isVisible()) {
@@ -157,13 +231,26 @@ export class RunnerWindowManager {
     }
   }
 
-  closePopups(): void {
-    for (const popup of this.popupWindows) {
-      if (!popup.isDestroyed()) {
-        popup.destroy()
+  closePopups(partition?: string): void {
+    if (partition) {
+      const popups = this.popupsByPartition.get(partition)
+      if (!popups) return
+      for (const popup of popups) {
+        if (!popup.isDestroyed()) {
+          popup.destroy()
+        }
       }
+      popups.clear()
+      return
     }
-    this.popupWindows.clear()
+    for (const popups of this.popupsByPartition.values()) {
+      for (const popup of popups) {
+        if (!popup.isDestroyed()) {
+          popup.destroy()
+        }
+      }
+      popups.clear()
+    }
   }
 
   closeAll(): void {
@@ -174,6 +261,8 @@ export class RunnerWindowManager {
       }
     }
     this.windowsByPartition.clear()
+    this.popupsByPartition.clear()
+    this.activePartitions.clear()
     this.activeWin = null
   }
 }

@@ -1,0 +1,114 @@
+import { getPartitionForSite } from './session-utils'
+import type { SiteAccount, SiteConfig } from './types'
+
+/**
+ * Extract normalized host key for conflict detection.
+ * Tasks targeting the same site host always run serially to avoid rate-limit
+ * collisions and allow cf_clearance replication between sibling accounts.
+ */
+export function getSiteHostKey(site: SiteConfig): string {
+  const raw = (site.checkinUrl || site.siteUrl || '').trim()
+  try {
+    const host = new URL(raw).hostname.toLowerCase().replace(/^www\./, '')
+    if (host) return host
+  } catch {
+    // fallback to site id
+  }
+  return site.id
+}
+
+/**
+ * Compute all conflict keys for a site x account execution task.
+ * Two tasks may run concurrently only when their conflict key sets are disjoint
+ * (different hostname AND different Electron session partition).
+ */
+export function getTaskConflictKeys(site: SiteConfig, account?: SiteAccount): string[] {
+  const host = getSiteHostKey(site)
+  const partition = getPartitionForSite(site, account)
+  return [`host:${host}`, `partition:${partition}`]
+}
+
+/**
+ * Execute tasks with up to `maxConcurrency` workers while strictly serializing
+ * any tasks that share a conflict key (e.g. same host or same session partition).
+ * Results are returned in the exact original input order.
+ */
+export async function runConflictAwarePool<T, R>(params: {
+  items: T[]
+  maxConcurrency: number
+  getConflictKeys: (item: T) => string[]
+  shouldPauseDispatch?: () => boolean
+  signal?: AbortSignal
+  worker: (item: T, index: number) => Promise<R>
+}): Promise<Array<R | undefined>> {
+  const { items, getConflictKeys, shouldPauseDispatch, signal, worker } = params
+  const limit = Math.max(1, Math.min(4, Math.floor(params.maxConcurrency) || 1))
+  const results: Array<R | undefined> = new Array(items.length).fill(undefined)
+
+  if (items.length === 0) return results
+
+  // Fast path: concurrency = 1 preserves exact sequential execution without overhead
+  if (limit === 1) {
+    for (let i = 0; i < items.length; i += 1) {
+      if (signal?.aborted) break
+      results[i] = await worker(items[i], i)
+    }
+    return results
+  }
+
+  const pending: Array<{ item: T; index: number; keys: string[] }> = items.map((item, index) => ({
+    item,
+    index,
+    keys: getConflictKeys(item)
+  }))
+  const activeKeys = new Set<string>()
+  const running = new Set<Promise<void>>()
+
+  const pickNextEligibleIndex = (): number => {
+    for (let i = 0; i < pending.length; i += 1) {
+      const candidate = pending[i]
+      if (candidate.keys.every((k) => !activeKeys.has(k))) {
+        return i
+      }
+    }
+    return -1
+  }
+
+  while (pending.length > 0 || running.size > 0) {
+    while (running.size < limit && pending.length > 0) {
+      if (signal?.aborted) break
+      if (shouldPauseDispatch?.() && running.size > 0) break
+      const nextIdx = pickNextEligibleIndex()
+      if (nextIdx < 0) break
+
+      const [entry] = pending.splice(nextIdx, 1)
+      for (const key of entry.keys) {
+        activeKeys.add(key)
+      }
+
+      const taskPromise = (async () => {
+        try {
+          results[entry.index] = await worker(entry.item, entry.index)
+        } finally {
+          for (const key of entry.keys) {
+            activeKeys.delete(key)
+          }
+        }
+      })()
+
+      running.add(taskPromise)
+      void taskPromise.finally(() => {
+        running.delete(taskPromise)
+      })
+    }
+
+    if (running.size === 0) {
+      // Aborted with remaining pending items
+      break
+    }
+
+    await Promise.race(running)
+  }
+
+  return results
+}

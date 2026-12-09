@@ -257,14 +257,16 @@ describe('CheckinOrchestrator pre-flight auth gating', () => {
       }
     })
 
-    // First batch run: runs both accounts of multiAcctSite (with sibling partitions!) and defers deferredSite
+    // First batch run: runs both accounts of multiAcctSite (serialized on same host with sibling partitions)
+    // and defers deferredSite (disjoint host/partition runs concurrently without blocking)
     const firstRun = await orchestrator.runAll('manual_all')
     expect(firstRun?.results).toHaveLength(3)
-    expect(executedKeys).toEqual([
-      `${multiAcctSite.id}::acct-a`,
-      `${multiAcctSite.id}::acct-b`,
-      deferredSite.id
-    ])
+    expect(new Set(executedKeys)).toEqual(
+      new Set([`${multiAcctSite.id}::acct-a`, `${multiAcctSite.id}::acct-b`, deferredSite.id])
+    )
+    expect(executedKeys.indexOf(`${multiAcctSite.id}::acct-a`)).toBeLessThan(
+      executedKeys.indexOf(`${multiAcctSite.id}::acct-b`)
+    )
     expect(siblingMap[`${multiAcctSite.id}::acct-a`]).toEqual(['persist:ag-b'])
     expect(siblingMap[`${multiAcctSite.id}::acct-b`]).toEqual(['persist:ag-a'])
     expect(orchestrator.getActiveRun().manualQueue).toHaveLength(1)
@@ -369,5 +371,95 @@ describe('CheckinOrchestrator pre-flight auth gating', () => {
     expect(Object.keys(repo.getDailyStatus())).toHaveLength(0)
     expect(repo.getRuns()).toHaveLength(0)
     expect(orchestrator.isRunning()).toBe(false)
+  })
+
+  it('runs cross-host and cross-partition batch sites concurrently while serializing same-host sites', async () => {
+    const repo = makeRepo()
+    repo.updateSettings({ batchConcurrency: 2 })
+
+    const ldSite = repo.upsertSite({
+      name: 'Alpha Linux.do',
+      siteUrl: 'https://alpha.example.com/checkin',
+      authType: 'linuxdo',
+      enabled: true,
+      loginRule: {},
+      checkinRule: { mode: 'click', successKeywords: ['成功'], alreadySignedKeywords: [] }
+    })
+
+    const sameHostPwd = repo.upsertSite({
+      name: 'Alpha 账密',
+      siteUrl: 'https://alpha.example.com/profile',
+      authType: 'password',
+      sessionScope: 'isolated',
+      enabled: true,
+      loginRule: { username: 'u', password: 'p' },
+      checkinRule: { mode: 'click', successKeywords: ['成功'], alreadySignedKeywords: [] }
+    })
+
+    const ghSite = repo.upsertSite({
+      name: 'Beta GitHub',
+      siteUrl: 'https://beta.example.com/checkin',
+      authType: 'github',
+      enabled: true,
+      loginRule: {},
+      checkinRule: { mode: 'click', successKeywords: ['成功'], alreadySignedKeywords: [] }
+    })
+
+    const states: Record<IdentityProvider, IdentityState> = {
+      linuxdo: { provider: 'linuxdo', status: 'authenticated', username: 'ld' },
+      github: { provider: 'github', status: 'authenticated', username: 'gh' }
+    }
+    const identity: IdentityCheckerPort = {
+      checkProvider: vi.fn(async (p: IdentityProvider) => ({ ...states[p] })),
+      getStates: () => states,
+      markUnauthenticated: (p: IdentityProvider) => ({ ...states[p] })
+    }
+
+    const active = new Set<string>()
+    let maxParallel = 0
+    const overlapped: string[] = []
+
+    const runner: SiteRunnerPort = {
+      executeAutoSite: vi.fn(async (ctx: SiteExecutionContext): Promise<SiteRunResult> => {
+        for (const other of active) {
+          overlapped.push(`${other}+${ctx.site.id}`)
+        }
+        active.add(ctx.site.id)
+        maxParallel = Math.max(maxParallel, active.size)
+        await new Promise((r) => setTimeout(r, 45))
+        active.delete(ctx.site.id)
+        const now = new Date().toISOString()
+        return {
+          siteId: ctx.site.id,
+          siteName: ctx.site.name,
+          authType: ctx.site.authType,
+          status: 'success',
+          message: '签到成功',
+          startedAt: now,
+          finishedAt: now,
+          durationMs: 45,
+          logs: []
+        }
+      })
+    }
+
+    const orchestrator = new CheckinOrchestrator({
+      repo,
+      identity,
+      runner,
+      emit: () => {}
+    })
+
+    const run = await orchestrator.runAll('manual_all')
+    expect(run?.results.map((r) => r.siteId)).toEqual([ldSite.id, sameHostPwd.id, ghSite.id])
+    expect(maxParallel).toBe(2)
+    expect(
+      overlapped.some(
+        (pair) => pair === `${ldSite.id}+${ghSite.id}` || pair === `${ghSite.id}+${ldSite.id}`
+      )
+    ).toBe(true)
+    expect(
+      overlapped.some((pair) => pair.includes(ldSite.id) && pair.includes(sameHostPwd.id))
+    ).toBe(false)
   })
 })
