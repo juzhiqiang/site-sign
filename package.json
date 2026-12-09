@@ -1,6 +1,6 @@
 {
   "name": "site-sign",
-  "version": "1.0.10",
+  "version": "1.0.11",
   "description": "SiteSign Electron automated daily check-in desktop console",
   "author": "SiteSign Contributors",
   "main": "./out/main/index.js",

@@ -2,6 +2,11 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.0.11] - 2026-12-09
+
+### Fixed
+- 修复 Windows 11 开发模式下触发桌面通知后任务栏图标回退为 Electron 默认原子图标的问题：启动及发送通知前自动将 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Electron.lnk`（绑定 `com.sitesign.desktop.dev`）的图标同步指向 `resources/icon.ico`，同时在开发态与打包态均按各自隔离的 `AppUserModelId` 完整绑定窗口 `setAppDetails`。
+
 ## [1.0.10] - 2026-12-09
 
 ### Added
