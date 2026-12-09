@@ -1,4 +1,4 @@
-import { app, session, type Cookie, type Session } from 'electron'
+import { app, session, type BrowserWindow, type Cookie, type Session } from 'electron'
 import {
   buildCleanUserAgent,
   DEFAULT_ACCEPT_LANGUAGES,
@@ -108,13 +108,30 @@ export async function replicateCfClearance(
 }
 
 /**
- * Clear ONLY the target site's cookies and origin storage (preserving cf_clearance & OAuth provider sessions)
- * so requireFreshLogin forces a clean re-login without invalidating Linux.do / GitHub sessions.
+ * Non-auth public site configuration keys preserved in localStorage on logout.
+ * New-API / One-API / Veloera cache public `/api/status` (including `linuxdo_client_id`
+ * and `github_client_id`) under `status`; nuking it causes premature OAuth clicks to
+ * navigate with `client_id=undefined` -> `unauthorized_client`.
+ */
+const PRESERVED_PUBLIC_LOCALSTORAGE_KEYS = [
+  'status',
+  'system_name',
+  'theme',
+  'i18nextLng',
+  'locale',
+  'lang'
+]
+
+/**
+ * Clear ONLY the target site's cookies and auth storage (preserving cf_clearance, OAuth provider
+ * sessions, and public non-auth SPA config such as New-API `localStorage.status`)
+ * so requireFreshLogin forces a clean re-login without breaking OAuth client_id resolution.
  */
 export async function clearTargetSiteAuthCookies(
   partition: string,
   targetUrl: string,
-  preserveCfClearance: boolean = true
+  preserveCfClearance: boolean = true,
+  activeWindow?: BrowserWindow
 ): Promise<number> {
   let parsed: URL
   try {
@@ -137,13 +154,44 @@ export async function clearTargetSiteAuthCookies(
       // ignore individual removal errors
     }
   }
-  try {
-    await ses.clearStorageData({
-      origin: parsed.origin,
-      storages: ['localstorage']
-    })
-  } catch {
-    // ignore if origin storage not present
+
+  let selectivelyCleared = false
+  if (activeWindow && !activeWindow.isDestroyed()) {
+    try {
+      const currentOrigin = new URL(activeWindow.webContents.getURL()).origin
+      if (currentOrigin === parsed.origin) {
+        selectivelyCleared = await activeWindow.webContents.executeJavaScript(
+          `(() => {
+            try {
+              const keep = new Set(${JSON.stringify(PRESERVED_PUBLIC_LOCALSTORAGE_KEYS)});
+              for (const key of Object.keys(window.localStorage)) {
+                if (!keep.has(key)) {
+                  window.localStorage.removeItem(key);
+                }
+              }
+              window.sessionStorage.clear();
+              return true;
+            } catch {
+              return false;
+            }
+          })()`,
+          true
+        )
+      }
+    } catch {
+      selectivelyCleared = false
+    }
+  }
+
+  if (!selectivelyCleared) {
+    try {
+      await ses.clearStorageData({
+        origin: parsed.origin,
+        storages: ['localstorage']
+      })
+    } catch {
+      // ignore if origin storage not present
+    }
   }
   return removed
 }

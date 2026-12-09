@@ -1,7 +1,7 @@
 import fsPromises from 'fs/promises'
 import path from 'path'
 import { type BrowserWindow, clipboard } from 'electron'
-import { classifySiteSideFault } from '../../shared/site-utils'
+import { classifySiteSideFault, hasInvalidOAuthClientId } from '../../shared/site-utils'
 import type {
   AppSettings,
   BalanceSnapshot,
@@ -445,13 +445,20 @@ export class SiteExecutor {
       }
 
       if (effectiveSite.rules?.clearSiteCookiesOnLogout !== false) {
-        const cleared = await clearTargetSiteAuthCookies(partition, effectiveSite.siteUrl, true)
+        const cleared = await clearTargetSiteAuthCookies(
+          partition,
+          effectiveSite.siteUrl,
+          true,
+          win
+        )
         pushLog('info', 'logging_in', `已清理目标站本地会话 (${cleared} 项 Cookie，保留 cf_clearance)`)
       }
 
       const nextLoginUrl = effectiveSite.loginUrl || targetUrl
       await this.runner.navigate(win, nextLoginUrl)
       await waitCf(win, '退登后加载登录页')
+      // Allow SPA login page (e.g. New-API /api/status) to hydrate OAuth client_id before clicking
+      await sleep(500, signal)
     }
 
     const performActiveLogin = async (): Promise<'ok' | 'provider_auth_required' | string> => {
@@ -1276,6 +1283,7 @@ export class SiteExecutor {
     let consentPageTicks = 0
     let sameLoginTicks = 0
     let retriedOAuthClick = false
+    let retriedMissingClientId = false
     let sawOAuthNavigation = alreadyOnOAuthFlow
 
     const hasReturnedLoggedIn = (candidateUrl: string): boolean => {
@@ -1347,6 +1355,37 @@ export class SiteExecutor {
         currentUrl.includes('/oauth2/authorize')
 
       if (isConsentPage) {
+        // Self-heal premature SPA OAuth click where client_id is empty/"undefined" before /api/status hydrated
+        if (hasInvalidOAuthClientId(currentUrl) && !retriedMissingClientId) {
+          retriedMissingClientId = true
+          pushLog(
+            'warn',
+            'logging_in',
+            `检测到 OAuth 跳转缺少有效 client_id（站点配置尚未加载完成），等待页面就绪后重试`
+          )
+          if (popup) {
+            this.runner.closePopups(partition)
+          } else {
+            const retryLoginUrl = site.loginUrl || site.siteUrl
+            await this.runner.navigate(win, retryLoginUrl)
+            await waitCf(win, '重新加载登录页')
+          }
+          await sleep(1500, signal)
+          const retryClick = await clickBySelectorOrText(
+            win,
+            site.loginRule.oauthButtonSelector,
+            effectiveBtnText
+          )
+          if (retryClick.clicked) {
+            pushLog(
+              'info',
+              'logging_in',
+              `已重试点击「${retryClick.matchedLabel ?? label}」，等待 OAuth 回调`
+            )
+          }
+          continue
+        }
+
         const oauthError = await detectOAuthProviderError(activeWin)
         if (oauthError) {
           return `目标站的 ${label} OAuth 应用被服务端拒绝或配置异常 (${oauthError})`

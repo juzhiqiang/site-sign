@@ -5,6 +5,7 @@ import {
   collectPartitionsFromSites,
   countConsecutiveSiteFaultDays,
   hasAutoCheckinTarget,
+  hasInvalidOAuthClientId,
   isHttpOrHttpsUrl,
   isSiteAutoCompletedToday,
   isSiteCompletedToday,
@@ -178,5 +179,30 @@ describe('site-utils multi-account & validation helpers', () => {
       ...threeDays
     ]
     expect(countConsecutiveSiteFaultDays(recovered, 's-fault')).toBe(0)
+  })
+
+  it('detects missing or undefined OAuth client_id caused by premature SPA click while allowing valid IDs', () => {
+    expect(
+      hasInvalidOAuthClientId(
+        'https://connect.linux.do/oauth2/authorize?response_type=code&client_id=undefined&state=abc'
+      )
+    ).toBe(true)
+    expect(
+      hasInvalidOAuthClientId(
+        'https://connect.linux.do/oauth2/authorize?response_type=code&client_id=&state=abc'
+      )
+    ).toBe(true)
+    expect(
+      hasInvalidOAuthClientId(
+        'https://github.com/login/oauth/authorize?client_id=null&scope=user'
+      )
+    ).toBe(true)
+    expect(
+      hasInvalidOAuthClientId(
+        'https://connect.linux.do/oauth2/authorize?response_type=code&client_id=KZUecGfhhDZMVnv8UtEdhOhf9sNOhqVX&state=abc'
+      )
+    ).toBe(false)
+    expect(hasInvalidOAuthClientId('https://connect.linux.do/oauth2/authorize')).toBe(false)
+    expect(hasInvalidOAuthClientId('https://agentrouter.org/login?client_id=undefined')).toBe(false)
   })
 })

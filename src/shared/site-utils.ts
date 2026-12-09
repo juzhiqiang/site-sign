@@ -287,3 +287,23 @@ export function collectPartitionsFromSites(sites: SiteConfig[]): string[] {
   }
   return [...set]
 }
+
+/**
+ * Detect OAuth authorize URLs launched before a target SPA finished hydrating
+ * its public OAuth client configuration (e.g. New-API clicking "Continue with LinuxDO"
+ * while localStorage.status is still empty, producing `client_id=undefined` or empty `client_id`).
+ */
+export function hasInvalidOAuthClientId(url: string): boolean {
+  try {
+    const parsed = new URL(url)
+    const lowerPath = parsed.pathname.toLowerCase()
+    if (!lowerPath.includes('/oauth/authorize') && !lowerPath.includes('/oauth2/authorize')) {
+      return false
+    }
+    if (!parsed.searchParams.has('client_id')) return false
+    const cid = (parsed.searchParams.get('client_id') ?? '').trim().toLowerCase()
+    return cid === '' || cid === 'undefined' || cid === 'null'
+  } catch {
+    return false
+  }
+}
