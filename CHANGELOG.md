@@ -2,6 +2,12 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.0.14] - 2026-12-09
+
+### Fixed
+- 修复部分站点（如 `freegg.app`）开启退登重进时遗漏非根路径或子域会话 Cookie 导致未能真正退出登录的问题：`clearTargetSiteAuthCookies` 改为按域名边界（`cookieBelongsToSiteHost`）清理目标站全部路径（`/api`、`/auth` 等）及子域名的非 `cf_clearance` Cookie 与 `IndexedDB`。
+- 修复访问登录页后若站点自动跳转回已登录控制台页面（如 `/dashboard/overview`），OAuth 登录流程仍误报「在登录页未找到 GitHub/Linux.do 登录按钮」的缺陷：自动识别无登录表单/按钮的非根已登录跳转并视为登录已完成。
+
 ## [1.0.13] - 2026-12-09
 
 ### Fixed
