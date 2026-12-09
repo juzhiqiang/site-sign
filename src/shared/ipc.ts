@@ -32,6 +32,7 @@ export const IPC_CHANNELS = {
   EMBEDDED_BROWSER_VISIBLE: 'sitesign:embedded-browser-visible',
   EMBEDDED_BROWSER_NAVIGATE: 'sitesign:embedded-browser-navigate',
   EMBEDDED_BROWSER_ACTION: 'sitesign:embedded-browser-action',
+  EMBEDDED_BROWSER_PICKER: 'sitesign:embedded-browser-picker',
   EMBEDDED_BROWSER_CLOSE: 'sitesign:embedded-browser-close',
   MARK_MANUAL_SIGNED: 'sitesign:mark-manual-signed',
   CLEAR_BROWSER_CACHE: 'sitesign:clear-browser-cache',
@@ -64,6 +65,7 @@ export interface SiteSignApi {
   setEmbeddedBrowserVisible(visible: boolean): Promise<void>
   navigateEmbeddedBrowser(url: string): Promise<void>
   embeddedBrowserAction(action: 'back' | 'forward' | 'reload'): Promise<void>
+  setEmbeddedBrowserPicker(enabled: boolean): Promise<EmbeddedBrowserState>
   closeEmbeddedBrowser(): Promise<void>
   markManualSigned(siteId: string, alreadySigned?: boolean): Promise<void>
   clearBrowserCache(scope: 'all' | 'cookies'): Promise<void>

@@ -349,6 +349,17 @@ export interface ActiveRunState {
   manualQueue: ManualQueueItem[]
 }
 
+export interface PickedElementResult {
+  selector: string
+  alternatives: string[]
+  tagName: string
+  text: string
+  inputType?: string
+  isStable: boolean
+  warning?: string
+  suggestedStep: RecipeStep
+}
+
 export interface EmbeddedBrowserState {
   open: boolean
   visible: boolean
@@ -360,6 +371,8 @@ export interface EmbeddedBrowserState {
   canGoBack: boolean
   canGoForward: boolean
   isManualCheckin?: boolean
+  pickerActive?: boolean
+  lastPicked?: PickedElementResult
 }
 
 export interface EmbeddedBrowserBounds {

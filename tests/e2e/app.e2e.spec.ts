@@ -823,6 +823,78 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     const naturalWidth = await img.evaluate((el) => (el as HTMLImageElement).naturalWidth)
     expect(naturalWidth).toBeGreaterThan(0)
     await toggleBtn.click()
+
+    // 7d. Visual element picker in embedded browser: skips dynamic Base UI ID, picks stable data-testid, and applies to site config
+    await mainPage.getByRole('tab', { name: '站点工作台' }).click()
+    await mainPage.getByTestId(`btn-open-site-${modalTermsSite.id}`).click()
+    await expect(mainPage.getByTestId('embedded-browser-view')).toBeVisible()
+
+    await expect
+      .poll(
+        () =>
+          electronApp.evaluate(async ({ BrowserWindow }) => {
+            const mainWin = BrowserWindow.getAllWindows().find(
+              (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
+            )
+            const child = mainWin?.contentView.children[0] as
+              | { webContents?: Electron.WebContents }
+              | undefined
+            if (!child?.webContents || child.webContents.isDestroyed()) return false
+            return child.webContents.getURL().includes('/modal-terms-site')
+          }),
+        { timeout: 10_000 }
+      )
+      .toBe(true)
+
+    await mainPage.getByTestId('btn-browser-picker').click()
+    await expect(mainPage.getByTestId('picker-active-banner')).toBeVisible()
+
+    // Simulate user clicking the button with dynamic Base UI ID + stable data-testid inside WebContentsView
+    await electronApp.evaluate(async ({ BrowserWindow }) => {
+      const mainWin = BrowserWindow.getAllWindows().find(
+        (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
+      )
+      const child = mainWin?.contentView.children[0] as
+        | { webContents?: Electron.WebContents }
+        | undefined
+      if (child?.webContents && !child.webContents.isDestroyed()) {
+        await child.webContents.executeJavaScript(
+          `document.getElementById('base-ui-_r_picker_')?.click()`,
+          true
+        )
+      }
+    })
+
+    await expect(mainPage.getByTestId('picker-result-bar')).toBeVisible({ timeout: 5_000 })
+    await expect(mainPage.getByTestId('picked-selector-value')).toHaveText(
+      '[data-testid="picker-demo-btn"]'
+    )
+    await assertDesignSpecOnPage(mainPage, 'picker-result-bar')
+
+    // Apply directly to site's check-in button and append to recipe steps, then verify persisted snapshot
+    await mainPage.getByTestId('btn-apply-checkin-btn').click()
+    await expect(mainPage.getByTestId('picker-feedback')).toContainText('已设为签到按钮')
+    await mainPage.getByTestId('btn-append-recipe-step').click()
+    await expect(mainPage.getByTestId('picker-feedback')).toContainText('已追加到动作链')
+
+    const updatedSite = await mainPage.evaluate(async (siteId: string) => {
+      const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+      const snap = await api.getSnapshot()
+      return snap.sites.find((s) => s.id === siteId)
+    }, modalTermsSite.id)
+
+    expect(updatedSite?.checkinRule.buttonSelector).toBe('[data-testid="picker-demo-btn"]')
+    expect(updatedSite?.checkinRule.buttonText).toBe('拾取目标按钮')
+    expect(updatedSite?.checkinRule.mode).toBe('steps')
+    expect(updatedSite?.steps).toEqual([
+      {
+        type: 'click',
+        selector: '[data-testid="picker-demo-btn"]',
+        text: '拾取目标按钮'
+      }
+    ])
+
+    await mainPage.getByTestId('btn-browser-close').click()
   })
 
   test('8. Visual & design specification verification across 1200x780 and 960x640', async () => {

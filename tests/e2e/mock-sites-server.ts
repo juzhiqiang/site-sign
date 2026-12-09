@@ -771,6 +771,7 @@ export async function startMockSitesServer(): Promise<MockSitesHarness> {
   <h1>弹窗协议站工作台</h1>
   <p>签到规则：每天可签到一次，不可重复签到，每次签到获得 10 积分。</p>
   <button type="button" id="modal-checkin-btn">立即签到</button>
+  <button type="button" id="base-ui-_r_picker_" data-testid="picker-demo-btn">拾取目标按钮</button>
   <div id="modal-checkin-toast"></div>
   <script>
     document.getElementById('modal-checkin-btn').addEventListener('click', async () => {

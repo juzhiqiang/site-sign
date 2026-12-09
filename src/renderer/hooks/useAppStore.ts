@@ -304,6 +304,11 @@ export function useAppStore() {
     await window.siteSignApi.embeddedBrowserAction(action)
   }, [])
 
+  const setEmbeddedBrowserPicker = useCallback(async (enabled: boolean) => {
+    const nextState = await window.siteSignApi.setEmbeddedBrowserPicker(enabled)
+    setSnapshot((prev) => (prev ? { ...prev, embeddedBrowser: nextState } : prev))
+  }, [])
+
   const closeEmbeddedBrowser = useCallback(async () => {
     await window.siteSignApi.closeEmbeddedBrowser()
   }, [])
@@ -347,6 +352,7 @@ export function useAppStore() {
     setEmbeddedBrowserVisible,
     navigateEmbeddedBrowser,
     embeddedBrowserAction,
+    setEmbeddedBrowserPicker,
     closeEmbeddedBrowser,
     markManualSigned,
     clearBrowserCache,

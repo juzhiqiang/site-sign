@@ -29,6 +29,8 @@ const api: SiteSignApi = {
     ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_NAVIGATE, url),
   embeddedBrowserAction: (action) =>
     ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_ACTION, action),
+  setEmbeddedBrowserPicker: (enabled) =>
+    ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_PICKER, enabled),
   closeEmbeddedBrowser: () => ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_CLOSE),
   markManualSigned: (siteId, alreadySigned) =>
     ipcRenderer.invoke(IPC_CHANNELS.MARK_MANUAL_SIGNED, siteId, alreadySigned),

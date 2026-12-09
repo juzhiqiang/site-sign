@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { hasAutoCheckinTarget } from '../shared/site-utils'
-import type { SiteConfig, SitePreset } from '../shared/types'
+import type { PickedElementResult, SiteConfig, SitePreset, SiteUpsertInput } from '../shared/types'
 import { ActionBanner } from './components/ActionBanner'
 import { EmbeddedBrowserView } from './components/EmbeddedBrowserView'
 import { IdentityHealthStrip } from './components/IdentityHealthStrip'
@@ -154,6 +154,75 @@ export function App() {
     setActiveView('sites')
   }
 
+  const handleApplyPickedElement = async (
+    siteId: string,
+    target: 'checkin_button' | 'oauth_button' | 'logged_in_selector' | 'append_step',
+    picked: PickedElementResult
+  ): Promise<void> => {
+    const site = snapshot.sites.find((s) => s.id === siteId)
+    if (!site) return
+
+    const basePayload: SiteUpsertInput = {
+      id: site.id,
+      name: site.name,
+      siteUrl: site.siteUrl,
+      loginUrl: site.loginUrl,
+      checkinUrl: site.checkinUrl,
+      authType: site.authType,
+      enabled: site.enabled,
+      sessionScope: site.sessionScope,
+      partition: site.partition,
+      cfAutoWaitSeconds: site.cfAutoWaitSeconds,
+      notes: site.notes,
+      loginRule: {
+        oauthButtonSelector: site.loginRule.oauthButtonSelector,
+        oauthButtonText: site.loginRule.oauthButtonText,
+        autoApproveOAuth: site.loginRule.autoApproveOAuth,
+        username: site.loginRule.username,
+        usernameSelector: site.loginRule.usernameSelector,
+        passwordSelector: site.loginRule.passwordSelector,
+        submitSelector: site.loginRule.submitSelector,
+        loggedInSelector: site.loginRule.loggedInSelector,
+        loginRedirectPatterns: site.loginRule.loginRedirectPatterns
+      },
+      checkinRule: { ...site.checkinRule },
+      accounts: site.accounts?.map((a) => ({
+        id: a.id,
+        label: a.label,
+        authType: a.authType,
+        partition: a.partition,
+        enabled: a.enabled,
+        username: a.username,
+        oauthButtonSelector: a.oauthButtonSelector,
+        oauthButtonText: a.oauthButtonText
+      })),
+      rules: site.rules ? { ...site.rules } : undefined,
+      verify: site.verify ? { ...site.verify } : undefined,
+      challenge: site.challenge ? { ...site.challenge } : undefined,
+      steps: site.steps ? site.steps.map((st) => ({ ...st })) : undefined
+    }
+
+    const shortText = picked.text.trim().length <= 24 ? picked.text.trim() : ''
+    if (target === 'checkin_button') {
+      basePayload.checkinRule.buttonSelector = picked.selector
+      if (shortText) {
+        basePayload.checkinRule.buttonText = shortText
+      }
+    } else if (target === 'oauth_button') {
+      basePayload.loginRule.oauthButtonSelector = picked.selector
+      if (shortText) {
+        basePayload.loginRule.oauthButtonText = shortText
+      }
+    } else if (target === 'logged_in_selector') {
+      basePayload.loginRule.loggedInSelector = picked.selector
+    } else if (target === 'append_step') {
+      basePayload.checkinRule.mode = 'steps'
+      basePayload.steps = [...(basePayload.steps ?? []), picked.suggestedStep]
+    }
+
+    await store.upsertSite(basePayload)
+  }
+
   return (
     <div className="app-shell">
       <TopBar
@@ -221,6 +290,8 @@ export function App() {
           onSelectSite={(id) => void handleOpenSiteEmbedded(id)}
           onNavigate={(url) => void store.navigateEmbeddedBrowser(url)}
           onAction={(action) => void store.embeddedBrowserAction(action)}
+          onTogglePicker={(enabled) => void store.setEmbeddedBrowserPicker(enabled)}
+          onApplyPicked={handleApplyPickedElement}
           onClose={() => void handleCloseEmbeddedBrowser()}
           onMarkManualSigned={(id) => void store.markManualSigned(id)}
           onBoundsChange={(bounds) => void store.setEmbeddedBrowserBounds(bounds)}

@@ -256,6 +256,10 @@ export function registerIpcHandlers(deps: {
     }
   )
 
+  ipcMain.handle(IPC_CHANNELS.EMBEDDED_BROWSER_PICKER, async (_e, enabled: boolean) => {
+    return await embeddedBrowser.setPickerActive(Boolean(enabled))
+  })
+
   ipcMain.handle(IPC_CHANNELS.EMBEDDED_BROWSER_CLOSE, async () => {
     await embeddedBrowser.close()
   })
