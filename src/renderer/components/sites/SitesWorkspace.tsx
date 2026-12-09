@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Plus } from 'lucide-react'
+import { computeSiteHealthSummaries } from '../../../shared/health-utils'
 import type {
   ActiveRunState,
   AuthType,
+  RunRecord,
   SiteConfig,
   SiteDailyStatus,
   SitePreset
@@ -14,6 +16,8 @@ type FilterKey = 'all' | AuthType
 
 interface SitesWorkspaceProps {
   sites: SiteConfig[]
+  runs: RunRecord[]
+  today: string
   dailyStatus: Record<string, SiteDailyStatus>
   activeRun: ActiveRunState
   onAddSite: (preset?: SitePreset) => void
@@ -36,6 +40,8 @@ const FILTERS: Array<{ key: FilterKey; label: string }> = [
 
 export function SitesWorkspace({
   sites,
+  runs,
+  today,
   dailyStatus,
   activeRun,
   onAddSite,
@@ -49,6 +55,10 @@ export function SitesWorkspace({
 }: SitesWorkspaceProps) {
   const [filter, setFilter] = useState<FilterKey>('all')
   const filteredSites = filter === 'all' ? sites : sites.filter((s) => s.authType === filter)
+  const healthBySiteId = useMemo(
+    () => new Map(computeSiteHealthSummaries(sites, runs, today, 7).map((h) => [h.siteId, h])),
+    [sites, runs, today]
+  )
 
   return (
     <main className="workspace">
@@ -111,6 +121,7 @@ export function SitesWorkspace({
                   site={site}
                   dailyStatus={dailyStatus}
                   activeRun={activeRun}
+                  health={healthBySiteId.get(site.id)}
                   onToggleSite={onToggleSite}
                   onRunSingle={onRunSingle}
                   onOpenSite={onOpenSite}

@@ -119,6 +119,38 @@
   opacity: 0.5;
 }
 
+.sites-table tbody tr.row-attention {
+  background-color: var(--status-danger-bg);
+}
+
+.sites-table tbody tr.row-attention td:first-child {
+  box-shadow: inset 3px 0 0 var(--status-danger-fg);
+}
+
+.health-streak-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.health-streak-pill.danger {
+  color: var(--status-danger-fg);
+  background-color: var(--status-danger-bg);
+  border: 1px solid var(--status-danger-border);
+}
+
+.health-streak-pill.warn {
+  color: var(--status-warn-fg);
+  background-color: var(--status-warn-bg);
+  border: 1px solid var(--status-warn-border);
+}
+
 .site-cell-trigger {
   display: block;
   width: 100%;

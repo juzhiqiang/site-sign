@@ -965,6 +965,31 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     await assertDesignSpecOnPage(mainPage, 'drawer-recipe-and-accounts')
     await mainPage.getByRole('button', { name: '关闭抽屉' }).click()
     await expect(mainPage.getByTestId('site-drawer')).toBeHidden()
+
+    // 7g. 7-day Site Health Dashboard & consecutive failure highlight badge
+    // Trigger faultyOAuthSite a second time so it reaches 2 consecutive failures
+    await mainPage.getByTestId(`btn-run-single-${faultyOAuthSite.id}`).click()
+    await expect(mainPage.getByTestId(`site-status-${faultyOAuthSite.id}`)).toHaveText(
+      '站点侧故障',
+      { timeout: 15_000 }
+    )
+    await expect(mainPage.getByTestId(`health-streak-badge-${faultyOAuthSite.id}`)).toContainText(
+      '连败 2 次'
+    )
+
+    // Switch to Logs -> Site Health (7d) tab and verify KPIs, attention filter, and visual spec
+    await mainPage.getByRole('tab', { name: '执行日志' }).click()
+    await mainPage.getByTestId('tab-site-health').click()
+    await expect(mainPage.getByTestId('site-health-panel')).toBeVisible()
+    await expect(mainPage.getByTestId('health-overall-rate')).toHaveText(/%$/)
+    await expect(mainPage.getByTestId(`health-panel-streak-${faultyOAuthSite.id}`)).toContainText(
+      '连败 2 次'
+    )
+    await assertDesignSpecOnPage(mainPage, 'site-health-1200x780')
+
+    await mainPage.getByTestId('btn-filter-health-attention').click()
+    await expect(mainPage.getByTestId(`health-row-${faultyOAuthSite.id}`)).toBeVisible()
+    await mainPage.getByTestId('tab-logs-runs').click()
   })
 
   test('8. Visual & design specification verification across 1200x780 and 960x640', async () => {

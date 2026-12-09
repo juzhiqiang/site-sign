@@ -1,24 +1,45 @@
-import { useState } from 'react'
-import { Activity, Trash2 } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { Activity, HeartPulse, ListChecks, Trash2 } from 'lucide-react'
 import { formatLocalTimeWithSeconds } from '../../../shared/date'
-import type { ActiveRunState, RunRecord } from '../../../shared/types'
+import { computeSiteHealthSummaries } from '../../../shared/health-utils'
+import type { ActiveRunState, RunRecord, SiteConfig } from '../../../shared/types'
 import type { LiveLogItem } from '../../hooks/useAppStore'
 import { getSiteStatusMeta, getTriggerLabel } from '../status-meta'
 import { LiveLogsPanel } from './LiveLogsPanel'
 import { RunRecordDetail } from './RunRecordDetail'
+import { SiteHealthPanel } from './SiteHealthPanel'
 
 const LIVE_RUN_KEY = '__live__'
 
 interface LogsViewProps {
+  sites: SiteConfig[]
   runs: RunRecord[]
+  today: string
   activeRun: ActiveRunState
   liveLogs: LiveLogItem[]
   onClearLogs: () => void
+  onRunSingle: (siteId: string) => void
+  onEditSite: (site: SiteConfig) => void
 }
 
-export function LogsView({ runs, activeRun, liveLogs, onClearLogs }: LogsViewProps) {
+export function LogsView({
+  sites,
+  runs,
+  today,
+  activeRun,
+  liveLogs,
+  onClearLogs,
+  onRunSingle,
+  onEditSite
+}: LogsViewProps) {
+  const [subTab, setSubTab] = useState<'runs' | 'health'>('runs')
   const showLiveEntry = activeRun.running || liveLogs.length > 0
   const [userSelectedId, setUserSelectedId] = useState<string | null>(null)
+
+  const attentionCount = useMemo(
+    () => computeSiteHealthSummaries(sites, runs, today, 7).filter((s) => s.needsAttention).length,
+    [sites, runs, today]
+  )
 
   const resolveSelectedId = (): string | null => {
     if (!showLiveEntry && runs.length === 0) return null
@@ -40,15 +61,53 @@ export function LogsView({ runs, activeRun, liveLogs, onClearLogs }: LogsViewPro
     <main className="workspace">
       <div className="workspace-header">
         <h1 className="page-title">执行日志与历史批次</h1>
-        {(runs.length > 0 || liveLogs.length > 0) && (
-          <button type="button" className="btn-secondary" onClick={onClearLogs}>
-            <Trash2 size={14} strokeWidth={1.8} />
-            <span>清空历史记录</span>
-          </button>
-        )}
+        <div className="workspace-controls">
+          <div className="segmented" role="tablist" aria-label="日志视图切换">
+            <button
+              type="button"
+              role="tab"
+              className="segmented-item"
+              aria-selected={subTab === 'runs'}
+              onClick={() => setSubTab('runs')}
+              data-testid="tab-logs-runs"
+            >
+              <ListChecks size={14} strokeWidth={2} />
+              <span>执行批次</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className="segmented-item tabular"
+              aria-selected={subTab === 'health'}
+              onClick={() => setSubTab('health')}
+              data-testid="tab-site-health"
+            >
+              <HeartPulse size={14} strokeWidth={2} />
+              <span>
+                站点健康 (7天){attentionCount > 0 ? ` · ${attentionCount}` : ''}
+              </span>
+            </button>
+          </div>
+
+          {subTab === 'runs' && (runs.length > 0 || liveLogs.length > 0) && (
+            <button type="button" className="btn-secondary" onClick={onClearLogs}>
+              <Trash2 size={14} strokeWidth={1.8} />
+              <span>清空历史记录</span>
+            </button>
+          )}
+        </div>
       </div>
 
-      {runs.length === 0 && !showLiveEntry ? (
+      {subTab === 'health' ? (
+        <SiteHealthPanel
+          sites={sites}
+          runs={runs}
+          today={today}
+          activeRun={activeRun}
+          onRunSingle={onRunSingle}
+          onEditSite={onEditSite}
+        />
+      ) : runs.length === 0 && !showLiveEntry ? (
         <div className="table-shell">
           <div className="empty-state">
             <h2 className="empty-title">暂无执行记录</h2>

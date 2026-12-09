@@ -268,6 +268,8 @@ export function App() {
       {activeView === 'sites' && (
         <SitesWorkspace
           sites={snapshot.sites}
+          runs={snapshot.runs}
+          today={snapshot.today}
           dailyStatus={snapshot.dailyStatus}
           activeRun={snapshot.activeRun}
           onAddSite={handleOpenAddSite}
@@ -300,10 +302,14 @@ export function App() {
 
       {activeView === 'logs' && (
         <LogsView
+          sites={snapshot.sites}
           runs={snapshot.runs}
+          today={snapshot.today}
           activeRun={snapshot.activeRun}
           liveLogs={store.liveLogs}
           onClearLogs={() => void store.clearLogs()}
+          onRunSingle={(id) => void store.runSingle(id)}
+          onEditSite={handleOpenEditSite}
         />
       )}
 

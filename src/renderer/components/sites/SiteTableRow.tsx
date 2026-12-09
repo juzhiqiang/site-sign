@@ -1,5 +1,6 @@
-import { Check, ExternalLink, Pencil, Play, Trash2 } from 'lucide-react'
+import { AlertTriangle, Check, ExternalLink, Pencil, Play, Trash2 } from 'lucide-react'
 import { formatLocalTimeWithSeconds } from '../../../shared/date'
+import type { SiteHealthSummary } from '../../../shared/health-utils'
 import { aggregateSiteDailyStatus, hasAutoCheckinTarget } from '../../../shared/site-utils'
 import type { ActiveRunState, SiteConfig, SiteDailyStatus } from '../../../shared/types'
 import { getAuthTypeLabel, getSiteStatusMeta, getVerificationBadge } from '../status-meta'
@@ -8,6 +9,7 @@ interface SiteTableRowProps {
   site: SiteConfig
   dailyStatus: Record<string, SiteDailyStatus>
   activeRun: ActiveRunState
+  health?: SiteHealthSummary
   onToggleSite: (siteId: string, enabled: boolean) => void
   onRunSingle: (siteId: string) => void
   onOpenSite: (siteId: string) => void
@@ -36,6 +38,7 @@ export function SiteTableRow({
   site,
   dailyStatus,
   activeRun,
+  health,
   onToggleSite,
   onRunSingle,
   onOpenSite,
@@ -45,9 +48,14 @@ export function SiteTableRow({
   onDeleteSite
 }: SiteTableRowProps) {
   const record = aggregateSiteDailyStatus(site, dailyStatus)
-  const isRunningThis = activeRun.running && activeRun.currentSiteId === site.id
+  const isRunningThis =
+    activeRun.running &&
+    (activeRun.activeSiteIds
+      ? activeRun.activeSiteIds.includes(site.id)
+      : activeRun.currentSiteId === site.id)
+  const hasFailStreak = Boolean(site.enabled && health && health.consecutiveFailures >= 2)
   const effectiveStatus = isRunningThis
-    ? activeRun.currentStatus ?? record?.status
+    ? record?.status ?? activeRun.currentStatus
     : record?.status
   const statusMeta = getSiteStatusMeta(
     effectiveStatus,
@@ -64,11 +72,15 @@ export function SiteTableRow({
   const isDone = effectiveStatus === 'success' || effectiveStatus === 'already_signed'
   const enabledAccounts = (site.accounts ?? []).filter((a) => a.enabled)
 
+  const rowClassName = [
+    !site.enabled ? 'row-disabled' : '',
+    hasFailStreak ? 'row-attention' : ''
+  ]
+    .filter(Boolean)
+    .join(' ') || undefined
+
   return (
-    <tr
-      className={!site.enabled ? 'row-disabled' : undefined}
-      data-testid={`site-row-${site.id}`}
-    >
+    <tr className={rowClassName} data-testid={`site-row-${site.id}`}>
       <td>
         <button
           type="button"
@@ -92,6 +104,16 @@ export function SiteTableRow({
           <span className="site-cell-name">{site.name}</span>
           <span className="site-cell-url">{site.checkinUrl || site.siteUrl}</span>
         </button>
+        {hasFailStreak && health && (
+          <span
+            className="health-streak-pill danger tabular"
+            title={`近 7 天连续失败 ${health.consecutiveFailures} 次${health.lastFailureReason ? `: ${health.lastFailureReason}` : ''}`}
+            data-testid={`health-streak-badge-${site.id}`}
+          >
+            <AlertTriangle size={12} strokeWidth={2.2} />
+            连败 {health.consecutiveFailures} 次
+          </span>
+        )}
       </td>
       <td>
         <span className="auth-plain">{getAuthTypeLabel(site.authType)}</span>
