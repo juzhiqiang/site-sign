@@ -2,6 +2,13 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.0.7] - 2026-12-09
+
+### Added
+- 内置浏览器可视化元素拾取器：在内置浏览顶栏点击「拾取元素」即可在目标网页上悬停高亮并点击捕获元素（不触发原页面点击，按 `Esc` 取消），无需向第三方页面暴露任何 preload 接口。
+- 稳定选择器智能生成与去噪：按 `data-testid` / `data-act` > 语义 `#id` > `name` / `aria-controls` / `aria-label` > 语义类/稳定父级锚点 > 结构路径排序，自动过滤 React 18/19 `useId()`、Base UI（如 `#base-ui-_r_sl_`）、Radix、UUID 与 Tailwind 工具类，并提供备选选择器一键切换与稳定性提示。
+- 一键回填站点配置：拾取后支持直接「复制」、「设为签到按钮」、「追加动作链」（按元素类型自动生成 `click` / `fill` / `extract_text` 步骤）、「已登录校验」及「OAuth 按钮」。
+
 ## [1.0.6] - 2026-12-09
 
 ### Fixed
