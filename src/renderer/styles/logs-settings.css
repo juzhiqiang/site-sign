@@ -1,14 +1,14 @@
 /* Logs view (tactile ceramic two-pane split) */
 .logs-grid {
   display: grid;
-  grid-template-columns: 316px 1fr;
+  grid-template-columns: clamp(300px, 24vw, 400px) 1fr;
   background-color: var(--surface-elevated);
   backdrop-filter: var(--blur-sheet);
   -webkit-backdrop-filter: var(--blur-sheet);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
-  min-height: 480px;
+  min-height: max(480px, calc(100vh - 250px));
   overflow: hidden;
 }
 
@@ -16,7 +16,7 @@
   border-right: 1px solid var(--border-subtle);
   background-color: var(--surface-tile-alt);
   overflow-y: auto;
-  max-height: 620px;
+  max-height: max(520px, calc(100vh - 230px));
   padding: 10px;
   display: flex;
   flex-direction: column;
@@ -67,7 +67,7 @@
 .logs-detail {
   padding: 24px 28px;
   overflow-y: auto;
-  max-height: 620px;
+  max-height: max(520px, calc(100vh - 230px));
 }
 
 .log-site-block {
@@ -421,7 +421,7 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
-  max-width: 58ch;
+  max-width: 72ch;
 }
 
 .setting-title {

@@ -1029,7 +1029,21 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
       await mainPage.screenshot({ path: path.join(SCREENSHOT_DIR, `settings-${tag}.png`) })
     }
 
-    // 5. Dark mode visual audit at 1200x780
+    // 5. Wide window expansion check (no 1440px hard cap)
+    await setMainWindowSize(electronApp, 1680, 960)
+    await mainPage.getByRole('tab', { name: '站点工作台' }).click()
+    await mainPage.waitForTimeout(150)
+    await assertDesignSpecOnPage(mainPage, 'workspace-wide')
+    const wideMetrics = await mainPage.evaluate(() => {
+      const shell = document.querySelector('.table-shell')
+      return {
+        innerWidth: window.innerWidth,
+        tableWidth: shell ? shell.getBoundingClientRect().width : 0
+      }
+    })
+    expect(wideMetrics.tableWidth).toBeGreaterThanOrEqual(wideMetrics.innerWidth - 96)
+
+    // 6. Dark mode visual audit at 1200x780
     await setMainWindowSize(electronApp, 1200, 780)
     await mainPage.getByRole('tab', { name: '站点工作台' }).click()
     await mainPage.getByTestId('btn-theme-toggle').click()
