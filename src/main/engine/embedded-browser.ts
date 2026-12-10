@@ -44,12 +44,100 @@ const PICKER_INJECT_SCRIPT = `(() => {
     : String(v).replace(/([ !"#$%&'()*+,./:;<=>?@[\\\\\\]^\`{|}~])/g, '\\\\$1');
   const attrEsc = (v) => String(v).replace(/\\\\/g, '\\\\\\\\').replace(/"/g, '\\\\"');
   const isUnique = (sel) => {
-    try { return document.querySelectorAll(sel).length === 1; } catch { return false; }
+    try { return querySelectorAllDeep(sel).length === 1; } catch { return false; }
+  };
+  const collectShadowRoots = (root) => {
+    const roots = [root];
+    const stack = [root];
+    while (stack.length > 0) {
+      const cur = stack.pop();
+      let all = [];
+      try { all = cur.querySelectorAll('*'); } catch {}
+      for (const node of all) {
+        if (node && node.shadowRoot) {
+          roots.push(node.shadowRoot);
+          stack.push(node.shadowRoot);
+        }
+      }
+    }
+    return roots;
+  };
+  const querySelectorAllDeep = (sel, startRoot = document) => {
+    if (!sel || !sel.trim()) return [];
+    if (sel.includes('>>>')) {
+      const segs = sel.split('>>>').map((s) => s.trim()).filter(Boolean);
+      if (segs.length === 0) return [];
+      let currentRoots = [startRoot];
+      for (let i = 0; i < segs.length; i += 1) {
+        const seg = segs[i];
+        const matched = [];
+        for (const r of currentRoots) {
+          try {
+            for (const item of r.querySelectorAll(seg)) matched.push(item);
+          } catch {}
+        }
+        if (i === segs.length - 1) return matched;
+        const nextRoots = [];
+        for (const host of matched) {
+          if (host && host.shadowRoot) nextRoots.push(host.shadowRoot);
+        }
+        currentRoots = nextRoots;
+        if (currentRoots.length === 0) return [];
+      }
+      return [];
+    }
+    const results = [];
+    const seen = new Set();
+    for (const r of collectShadowRoots(startRoot)) {
+      try {
+        for (const item of r.querySelectorAll(sel)) {
+          if (!seen.has(item)) {
+            seen.add(item);
+            results.push(item);
+          }
+        }
+      } catch {}
+    }
+    return results;
+  };
+  const deepElementFromPoint = (x, y) => {
+    let curRoot = document;
+    let hit = null;
+    for (let depth = 0; depth < 8; depth += 1) {
+      const next = curRoot && typeof curRoot.elementFromPoint === 'function'
+        ? curRoot.elementFromPoint(x, y)
+        : null;
+      if (!next || next === hit) break;
+      hit = next;
+      if (hit.shadowRoot) {
+        curRoot = hit.shadowRoot;
+      } else {
+        break;
+      }
+    }
+    return hit;
+  };
+  const getDeepEventTarget = (e) => {
+    const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+    for (const node of path) {
+      if (node && node.nodeType === 1) {
+        if (node.id === '__sitesign_picker_overlay' || node.id === '__sitesign_picker_badge') continue;
+        return node;
+      }
+    }
+    if (typeof e.clientX === 'number' && typeof e.clientY === 'number') {
+      const hit = deepElementFromPoint(e.clientX, e.clientY);
+      if (hit) return hit;
+    }
+    return e.target;
   };
   const resolveTarget = (raw) => {
-    if (!raw || raw === document.documentElement || raw === document.body) return raw;
+    if (!raw || raw.nodeType !== 1 || raw === document.documentElement || raw === document.body) return raw;
     if (raw.id === '__sitesign_picker_overlay' || raw.id === '__sitesign_picker_badge') return null;
-    const interactive = raw.closest('button, a, [role="button"], [role="checkbox"], input, textarea, select');
+    if (raw.shadowRoot) return null;
+    const interactive = typeof raw.closest === 'function'
+      ? raw.closest('button, a, [role="button"], [role="checkbox"], input, textarea, select')
+      : null;
     if (interactive && interactive !== raw) {
       const rect = interactive.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0 && rect.width <= 520 && rect.height <= 120) {
@@ -58,22 +146,25 @@ const PICKER_INJECT_SCRIPT = `(() => {
     }
     return raw;
   };
-  const buildPath = (el) => {
+  const buildPathInRoot = (el, rootNode) => {
     const parts = [];
     let cur = el;
+    const isUniqueInRoot = (sel) => {
+      try { return rootNode.querySelectorAll(sel).length === 1; } catch { return false; }
+    };
     for (let depth = 0; cur && cur.nodeType === 1 && cur !== document.body && depth < 6; depth += 1) {
       const tag = cur.tagName.toLowerCase();
       const testid = cur.getAttribute('data-testid');
       if (testid) {
         const s = '[data-testid="' + attrEsc(testid) + '"]';
         parts.unshift(s);
-        if (isUnique(parts.join(' > '))) return parts.join(' > ');
+        if (isUniqueInRoot(parts.join(' > '))) return parts.join(' > ');
         break;
       }
       if (cur.id && !isDynamicId(cur.id)) {
         const s = '#' + cssEsc(cur.id);
         parts.unshift(s);
-        if (isUnique(parts.join(' > '))) return parts.join(' > ');
+        if (isUniqueInRoot(parts.join(' > '))) return parts.join(' > ');
         break;
       }
       let idx = 1;
@@ -83,24 +174,53 @@ const PICKER_INJECT_SCRIPT = `(() => {
         sib = sib.previousElementSibling;
       }
       let sameCount = 0;
-      if (cur.parentElement) {
-        for (const ch of cur.parentElement.children) {
+      const container = cur.parentElement || (cur.parentNode && cur.parentNode.nodeType === 11 ? cur.parentNode : null);
+      if (container && container.children) {
+        for (const ch of container.children) {
           if (ch.tagName === cur.tagName) sameCount += 1;
         }
       }
       parts.unshift(sameCount > 1 ? tag + ':nth-of-type(' + idx + ')' : tag);
-      if (isUnique(parts.join(' > '))) return parts.join(' > ');
+      if (isUniqueInRoot(parts.join(' > '))) return parts.join(' > ');
       cur = cur.parentElement;
     }
     return parts.join(' > ') || el.tagName.toLowerCase();
   };
+  const getBestSingleSelectorInRoot = (el, rootNode) => {
+    for (const attr of ['data-testid', 'data-test', 'data-cy', 'data-act']) {
+      const val = el.getAttribute && el.getAttribute(attr);
+      if (val && val.trim()) {
+        const s = '[' + attr + '="' + attrEsc(val.trim()) + '"]';
+        try { if (rootNode.querySelectorAll(s).length === 1) return s; } catch {}
+      }
+    }
+    if (el.id && !isDynamicId(el.id)) {
+      const s = '#' + cssEsc(el.id);
+      try { if (rootNode.querySelectorAll(s).length === 1) return s; } catch {}
+    }
+    return buildPathInRoot(el, rootNode);
+  };
+  const buildShadowHostPrefix = (el) => {
+    const hostSelectors = [];
+    let root = el.getRootNode ? el.getRootNode() : document;
+    for (let depth = 0; root && root instanceof ShadowRoot && root.host && depth < 6; depth += 1) {
+      const host = root.host;
+      const parentRoot = host.getRootNode ? host.getRootNode() : document;
+      hostSelectors.unshift(getBestSingleSelectorInRoot(host, parentRoot));
+      root = parentRoot;
+    }
+    return hostSelectors.length > 0 ? hostSelectors.join(' >>> ') + ' >>> ' : '';
+  };
   const collectPayload = (el) => {
     const tag = el.tagName.toLowerCase();
+    const rootNode = el.getRootNode ? el.getRootNode() : document;
+    const shadowPrefix = buildShadowHostPrefix(el);
     const candidates = [];
-    const pushCand = (selector, kind) => {
-      if (!selector) return;
-      if (candidates.some((c) => c.selector === selector)) return;
-      candidates.push({ selector, kind, unique: isUnique(selector) });
+    const pushCand = (localSelector, kind) => {
+      if (!localSelector) return;
+      const fullSelector = shadowPrefix + localSelector;
+      if (candidates.some((c) => c.selector === fullSelector)) return;
+      candidates.push({ selector: fullSelector, kind, unique: isUnique(fullSelector) });
     };
     for (const attr of ['data-testid', 'data-test', 'data-cy', 'data-act']) {
       const val = el.getAttribute(attr);
@@ -111,7 +231,7 @@ const PICKER_INJECT_SCRIPT = `(() => {
     if (el.id) {
       pushCand('#' + cssEsc(el.id), 'id');
     }
-    for (const attr of ['name', 'aria-controls', 'aria-label', 'autocomplete', 'placeholder']) {
+    for (const attr of ['name', 'aria-controls', 'aria-label', 'title', 'autocomplete', 'placeholder']) {
       const val = el.getAttribute(attr);
       if (val && val.trim() && val.trim().length <= 48) {
         pushCand(tag + '[' + attr + '="' + attrEsc(val.trim()) + '"]', 'attr');
@@ -138,14 +258,15 @@ const PICKER_INJECT_SCRIPT = `(() => {
       }
       anc = anc.parentElement;
     }
-    const fallbackPath = buildPath(el);
-    pushCand(fallbackPath, 'path');
+    const localFallback = buildPathInRoot(el, rootNode);
+    const fallbackPath = shadowPrefix + localFallback;
+    pushCand(localFallback, 'path');
     return {
       tagName: tag,
       id: el.id || undefined,
       role: el.getAttribute('role') || undefined,
       inputType: tag === 'input' ? (el.getAttribute('type') || 'text') : undefined,
-      text: (el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().slice(0, 80),
+      text: (el.innerText || el.textContent || el.value || el.getAttribute('aria-label') || el.getAttribute('title') || '').replace(/\\s+/g, ' ').trim().slice(0, 80),
       candidates,
       fallbackPath
     };
@@ -153,7 +274,7 @@ const PICKER_INJECT_SCRIPT = `(() => {
 
   let lastHovered = null;
   const onMove = (e) => {
-    const el = resolveTarget(e.target);
+    const el = resolveTarget(getDeepEventTarget(e));
     if (!el || el === lastHovered) return;
     lastHovered = el;
     const rect = el.getBoundingClientRect();
@@ -163,19 +284,25 @@ const PICKER_INJECT_SCRIPT = `(() => {
     overlay.style.top = rect.top + 'px';
     overlay.style.width = rect.width + 'px';
     overlay.style.height = rect.height + 'px';
-    const preview = el.getAttribute('data-testid')
+    const prefix = buildShadowHostPrefix(el);
+    const localPreview = el.getAttribute('data-testid')
       ? '[data-testid="' + el.getAttribute('data-testid') + '"]'
       : (el.id && !isDynamicId(el.id) ? '#' + el.id : el.tagName.toLowerCase());
-    badge.textContent = preview;
+    badge.textContent = prefix + localPreview;
     badge.style.display = 'block';
     badge.style.left = Math.max(6, Math.min(rect.left, window.innerWidth - 260)) + 'px';
     badge.style.top = (rect.top > 28 ? rect.top - 26 : rect.bottom + 6) + 'px';
+  };
+  const swallowDown = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
   };
   const onClick = (e) => {
     e.preventDefault();
     e.stopPropagation();
     e.stopImmediatePropagation();
-    const el = resolveTarget(e.target);
+    const el = resolveTarget(getDeepEventTarget(e));
     cleanup();
     if (!el) {
       console.debug('${PICKER_CANCELLED_SENTINEL}');
@@ -193,16 +320,20 @@ const PICKER_INJECT_SCRIPT = `(() => {
     }
   };
   const cleanup = () => {
-    document.removeEventListener('mousemove', onMove, true);
-    document.removeEventListener('click', onClick, true);
-    document.removeEventListener('keydown', onKeyDown, true);
+    window.removeEventListener('mousemove', onMove, true);
+    window.removeEventListener('pointerdown', swallowDown, true);
+    window.removeEventListener('mousedown', swallowDown, true);
+    window.removeEventListener('click', onClick, true);
+    window.removeEventListener('keydown', onKeyDown, true);
     overlay.remove();
     badge.remove();
     window.__sitesignCleanupPicker = null;
   };
-  document.addEventListener('mousemove', onMove, true);
-  document.addEventListener('click', onClick, true);
-  document.addEventListener('keydown', onKeyDown, true);
+  window.addEventListener('mousemove', onMove, true);
+  window.addEventListener('pointerdown', swallowDown, true);
+  window.addEventListener('mousedown', swallowDown, true);
+  window.addEventListener('click', onClick, true);
+  window.addEventListener('keydown', onKeyDown, true);
   window.__sitesignCleanupPicker = cleanup;
 })();`
 

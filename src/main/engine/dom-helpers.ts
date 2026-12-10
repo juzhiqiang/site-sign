@@ -1,5 +1,83 @@
 import type { BrowserWindow } from 'electron'
 
+/**
+ * Shared in-page helper snippet enabling open Shadow DOM traversal and `>>>`
+ * shadow-piercing selectors (e.g. `#ck-widget-host >>> #fab`).
+ */
+const SHADOW_DOM_QUERY_HELPER_JS = `
+const collectShadowRoots = (root) => {
+  const roots = [root];
+  const stack = [root];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    let all = [];
+    try { all = cur.querySelectorAll('*'); } catch {}
+    for (const node of all) {
+      if (node && node.shadowRoot) {
+        roots.push(node.shadowRoot);
+        stack.push(node.shadowRoot);
+      }
+    }
+  }
+  return roots;
+};
+const querySelectorAllDeep = (sel, startRoot = document) => {
+  if (!sel || !sel.trim()) return [];
+  if (sel.includes('>>>')) {
+    const segs = sel.split('>>>').map((s) => s.trim()).filter(Boolean);
+    if (segs.length === 0) return [];
+    let currentRoots = [startRoot];
+    for (let i = 0; i < segs.length; i += 1) {
+      const seg = segs[i];
+      const matched = [];
+      for (const r of currentRoots) {
+        try {
+          for (const el of r.querySelectorAll(seg)) matched.push(el);
+        } catch {}
+      }
+      if (i === segs.length - 1) return matched;
+      const nextRoots = [];
+      for (const host of matched) {
+        if (host && host.shadowRoot) nextRoots.push(host.shadowRoot);
+      }
+      currentRoots = nextRoots;
+      if (currentRoots.length === 0) return [];
+    }
+    return [];
+  }
+  const results = [];
+  const seen = new Set();
+  for (const r of collectShadowRoots(startRoot)) {
+    try {
+      for (const el of r.querySelectorAll(sel)) {
+        if (!seen.has(el)) {
+          seen.add(el);
+          results.push(el);
+        }
+      }
+    } catch {}
+  }
+  return results;
+};
+const deepElementFromPoint = (x, y) => {
+  let curRoot = document;
+  let hit = null;
+  for (let depth = 0; depth < 8; depth += 1) {
+    const next = curRoot && typeof curRoot.elementFromPoint === 'function'
+      ? curRoot.elementFromPoint(x, y)
+      : null;
+    if (!next || next === hit) break;
+    hit = next;
+    if (hit.shadowRoot) {
+      curRoot = hit.shadowRoot;
+    } else {
+      break;
+    }
+  }
+  return hit;
+};
+`
+
 export interface PageInspectionResult {
   url: string
   title: string
@@ -40,13 +118,25 @@ export async function startTransientTextObserver(win: BrowserWindow): Promise<vo
                 record(node.textContent);
               } else if (node.nodeType === 1) {
                 record(node.innerText || node.textContent);
+                if (node.shadowRoot) {
+                  try { observer.observe(node.shadowRoot, { childList: true, subtree: true, characterData: true }); } catch {}
+                }
               }
             }
           }
         });
-        if (document.body) {
+        if (document.documentElement) {
+          observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+        } else if (document.body) {
           observer.observe(document.body, { childList: true, subtree: true, characterData: true });
         }
+        try {
+          for (const el of document.querySelectorAll('*')) {
+            if (el && el.shadowRoot) {
+              observer.observe(el.shadowRoot, { childList: true, subtree: true, characterData: true });
+            }
+          }
+        } catch {}
         window.__sitesignTextObserver = observer;
       })()`,
       true
@@ -68,8 +158,32 @@ export async function inspectPage(
   const payload = JSON.stringify(params)
   return await win.webContents.executeJavaScript(
     `(() => {
+      ${SHADOW_DOM_QUERY_HELPER_JS}
       const cfg = ${payload};
-      const bodyText = (document.body?.innerText || '').trim();
+      const collectVisibleShadowText = () => {
+        const chunks = [];
+        for (const root of collectShadowRoots(document)) {
+          if (root === document) continue;
+          const host = root.host;
+          if (host) {
+            const hostStyle = window.getComputedStyle(host);
+            if (hostStyle.display === 'none' || hostStyle.visibility === 'hidden') continue;
+          }
+          for (const child of root.children || []) {
+            if (!child || child.tagName === 'STYLE' || child.tagName === 'SCRIPT') continue;
+            const st = window.getComputedStyle(child);
+            const rect = child.getBoundingClientRect();
+            if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) continue;
+            if (rect.width <= 0 || rect.height <= 0) continue;
+            const t = (child.innerText || child.textContent || '').replace(/\\s+/g, ' ').trim();
+            if (t) chunks.push(t);
+          }
+        }
+        return chunks.join('\\n');
+      };
+      const lightBodyText = (document.body?.innerText || '').trim();
+      const shadowText = collectVisibleShadowText();
+      const bodyText = shadowText ? (lightBodyText ? lightBodyText + '\\n' + shadowText : shadowText) : lightBodyText;
       const observedList = Array.isArray(window.__sitesignObservedTexts)
         ? window.__sitesignObservedTexts.slice(-20)
         : [];
@@ -83,7 +197,7 @@ export async function inspectPage(
         return undefined;
       };
       const hasLoggedInSelector = cfg.loggedInSelector
-        ? Boolean(document.querySelector(cfg.loggedInSelector))
+        ? querySelectorAllDeep(cfg.loggedInSelector).length > 0
         : false;
       const pwdEl = document.querySelector('input[type="password"]');
       const hasPasswordInput = Boolean(
@@ -118,6 +232,7 @@ export async function clickBySelectorOrText(
   })
   const prepared = (await win.webContents.executeJavaScript(
     `(() => {
+      ${SHADOW_DOM_QUERY_HELPER_JS}
       const { selector, text, excludeTexts } = ${payload};
       const isExcluded = (label) => {
         if (!excludeTexts || excludeTexts.length === 0) return false;
@@ -161,9 +276,9 @@ export async function clickBySelectorOrText(
 
       if (selector) {
         try {
-          const direct = Array.from(document.querySelectorAll(selector)).find((el) => {
+          const direct = querySelectorAllDeep(selector).find((el) => {
             if (!isVisible(el)) return false;
-            const label = (el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
+            const label = (el.innerText || el.textContent || el.value || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
             return !isExcluded(label);
           });
           if (direct) return registerTarget(direct);
@@ -172,23 +287,32 @@ export async function clickBySelectorOrText(
 
       if (text) {
         const needle = text.toLowerCase();
-        // Prefer real buttons over links so sidebar navigation links never outrank primary action buttons
-        const buttonFirst = Array.from(
+        // Prefer light-DOM real buttons first, then open Shadow DOM buttons (e.g. floating check-in widgets),
+        // then links — so injected Shadow DOM widgets never hijack a page's own primary button.
+        const lightButtons = Array.from(
           document.querySelectorAll('button, [role="button"], input[type="submit"], input[type="button"]')
         ).filter(isVisible);
-        const linkFallback = Array.from(document.querySelectorAll('a')).filter(isVisible);
-        const pools = [buttonFirst, linkFallback];
+        const lightButtonSet = new Set(lightButtons);
+        const shadowButtons = querySelectorAllDeep(
+          'button, [role="button"], input[type="submit"], input[type="button"]'
+        ).filter((el) => !lightButtonSet.has(el) && isVisible(el));
+        const lightLinks = Array.from(document.querySelectorAll('a')).filter(isVisible);
+        const lightLinkSet = new Set(lightLinks);
+        const shadowLinks = querySelectorAllDeep('a').filter(
+          (el) => !lightLinkSet.has(el) && isVisible(el)
+        );
+        const pools = [lightButtons, shadowButtons, lightLinks, shadowLinks];
         const maxPartialLen = Math.max(28, needle.length + 20);
         for (const candidates of pools) {
           const exact = candidates.find((el) => {
-            const label = (el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+            const label = (el.innerText || el.textContent || el.value || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().toLowerCase();
             return label === needle && !isExcluded(label);
           });
           if (exact) return registerTarget(exact);
           const partials = candidates
             .map((el) => ({
               el,
-              label: (el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().toLowerCase()
+              label: (el.innerText || el.textContent || el.value || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().toLowerCase()
             }))
             .filter((item) => item.label.includes(needle) && item.label.length <= maxPartialLen && !isExcluded(item.label))
             .sort((a, b) => a.label.length - b.label.length);
@@ -211,6 +335,7 @@ export async function clickBySelectorOrText(
 
   const geometry = (await win.webContents.executeJavaScript(
     `(() => {
+      ${SHADOW_DOM_QUERY_HELPER_JS}
       const el = window.__sitesignClickTarget;
       if (!el || !el.isConnected) return { valid: false };
       const rect = el.getBoundingClientRect();
@@ -219,7 +344,7 @@ export async function clickBySelectorOrText(
       const inViewport = cx >= 0 && cy >= 0 && cx < window.innerWidth && cy < window.innerHeight;
       let hitMatchesTarget = false;
       if (inViewport) {
-        const hitEl = document.elementFromPoint(cx, cy);
+        const hitEl = deepElementFromPoint(cx, cy);
         hitMatchesTarget = Boolean(hitEl && (hitEl === el || el.contains(hitEl) || hitEl.contains(el)));
       }
       return { valid: true, x: cx, y: cy, inViewport, hitMatchesTarget };
@@ -386,6 +511,7 @@ export async function fillSingleInput(
   const payload = JSON.stringify({ selector: selector.trim(), value })
   return await win.webContents.executeJavaScript(
     `(() => {
+      ${SHADOW_DOM_QUERY_HELPER_JS}
       const cfg = ${payload};
       const isVisible = (el) => {
         if (!el) return false;
@@ -393,7 +519,7 @@ export async function fillSingleInput(
         const style = window.getComputedStyle(el);
         return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none' && !el.disabled;
       };
-      const all = Array.from(document.querySelectorAll(cfg.selector));
+      const all = querySelectorAllDeep(cfg.selector);
       const el = all.find(isVisible) || all[0];
       if (!el) return { filled: false, error: '未找到输入框元素' };
       const proto = Object.getPrototypeOf(el);
@@ -422,6 +548,7 @@ export async function extractTextFromSelector(
   const payload = JSON.stringify({ selector: selector.trim(), regex: regex?.trim() || '' })
   return await win.webContents.executeJavaScript(
     `(() => {
+      ${SHADOW_DOM_QUERY_HELPER_JS}
       const cfg = ${payload};
       const isVisible = (el) => {
         if (!el) return false;
@@ -431,7 +558,7 @@ export async function extractTextFromSelector(
       };
       let all = [];
       try {
-        all = Array.from(document.querySelectorAll(cfg.selector));
+        all = querySelectorAllDeep(cfg.selector);
       } catch (e) {
         return { found: false, error: '选择器语法无效: ' + String(e) };
       }

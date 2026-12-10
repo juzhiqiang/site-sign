@@ -894,6 +894,58 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
       }
     ])
 
+    // 7d-2. Open Shadow DOM floating check-in button picker (#ck-widget-host >>> #fab) & execution
+    await mainPage.getByTestId('btn-browser-picker').click()
+    await expect(mainPage.getByTestId('picker-active-banner')).toBeVisible()
+    await electronApp.evaluate(async ({ BrowserWindow }) => {
+      const mainWin = BrowserWindow.getAllWindows().find(
+        (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
+      )
+      const child = mainWin?.contentView.children[0] as
+        | { webContents?: Electron.WebContents }
+        | undefined
+      if (child?.webContents && !child.webContents.isDestroyed()) {
+        await child.webContents.executeJavaScript(
+          `document.getElementById('ck-widget-host')?.shadowRoot?.getElementById('fab')?.click()`,
+          true
+        )
+      }
+    })
+    await expect(mainPage.getByTestId('picker-result-bar')).toBeVisible({ timeout: 5_000 })
+    await expect(mainPage.getByTestId('picked-selector-value')).toHaveText(
+      '#ck-widget-host >>> #fab'
+    )
+
+    // Verify dry-run automation clicks through open Shadow DOM (#fab -> #go) and asserts Shadow DOM text
+    const shadowDryRes = await mainPage.evaluate(
+      async (input: SiteUpsertInput) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        return await api.dryRunSite(input)
+      },
+      {
+        name: 'ShadowDOM 悬浮签到站',
+        siteUrl: `${mock.sitesBaseUrl}/modal-terms-site`,
+        checkinUrl: `${mock.sitesBaseUrl}/modal-terms-site`,
+        authType: 'linuxdo' as const,
+        enabled: true,
+        loginRule: { oauthButtonText: 'Linux', autoApproveOAuth: true },
+        checkinRule: {
+          mode: 'steps' as const,
+          successKeywords: ['Shadow 已到账'],
+          alreadySignedKeywords: ['今日已签到'],
+          settleDelayMs: 100
+        },
+        steps: [
+          { type: 'click' as const, selector: '#ck-widget-host >>> #fab' },
+          { type: 'wait' as const, ms: 120 },
+          { type: 'click' as const, selector: '#ck-widget-host >>> #go' },
+          { type: 'wait' as const, ms: 120 },
+          { type: 'assert_text' as const, keywords: ['Shadow 已到账'] }
+        ]
+      }
+    )
+    expect(shadowDryRes.status).toBe('success')
+
     await mainPage.getByTestId('btn-browser-close').click()
 
     // 7e. Preset template selection + visible-window dry-run inside SiteDrawer BEFORE saving (zero persistence)

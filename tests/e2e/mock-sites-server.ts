@@ -780,6 +780,21 @@ export async function startMockSitesServer(): Promise<MockSitesHarness> {
       toast.textContent = '签到成功，已发放每日奖励';
       document.getElementById('modal-checkin-toast').appendChild(toast);
     });
+    // Mount an open Shadow DOM floating check-in widget (mirrors a.12300.top /checkin/widget.js)
+    const ckHost = document.createElement('div');
+    ckHost.id = 'ck-widget-host';
+    document.documentElement.appendChild(ckHost);
+    const ckRoot = ckHost.attachShadow({ mode: 'open' });
+    ckRoot.innerHTML =
+      '<style>.fab{position:fixed;right:24px;bottom:24px;width:56px;height:56px;z-index:2147483000}.mask{position:fixed;inset:0;display:none;z-index:2147483001}.mask.on{display:flex}</style>' +
+      '<button class="fab" id="fab" title="每日签到">签到</button>' +
+      '<div class="mask" id="mask"><button class="btn" id="go">立即签到</button><div id="tip"></div></div>';
+    ckRoot.getElementById('fab').addEventListener('click', () => {
+      ckRoot.getElementById('mask').classList.add('on');
+    });
+    ckRoot.getElementById('go').addEventListener('click', () => {
+      ckRoot.getElementById('tip').textContent = '签到成功，+¥1.00 Shadow 已到账';
+    });
   </script>`
   }
 </body>

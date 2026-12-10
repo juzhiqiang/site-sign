@@ -97,4 +97,28 @@ describe('selector-utils visual picker generator', () => {
       saveAs: 'copied'
     })
   })
+
+  it('ranks shadow-piercing >>> selectors cleanly and creates click steps for Shadow DOM floating buttons', () => {
+    const res = buildPickedElementResult({
+      tagName: 'button',
+      id: 'fab',
+      text: '签到',
+      candidates: [
+        { selector: '#ck-widget-host >>> #fab', unique: true, kind: 'id' },
+        { selector: '#ck-widget-host >>> button[title="每日签到"]', unique: true, kind: 'attr' },
+        { selector: '#ck-widget-host >>> button.fab', unique: true, kind: 'semantic' },
+        { selector: '#ck-widget-host >>> button', unique: false, kind: 'path' }
+      ],
+      fallbackPath: '#ck-widget-host >>> button'
+    })
+
+    expect(res.selector).toBe('#ck-widget-host >>> #fab')
+    expect(res.isStable).toBe(true)
+    expect(res.alternatives).toContain('#ck-widget-host >>> button[title="每日签到"]')
+    expect(res.suggestedStep).toEqual({
+      type: 'click',
+      selector: '#ck-widget-host >>> #fab',
+      text: '签到'
+    })
+  })
 })
