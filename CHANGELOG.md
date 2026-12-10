@@ -2,6 +2,13 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.0.16] - 2026-12-10
+
+### Fixed
+- 修复无法拾取与自动点击开放 Shadow DOM 内悬浮签到组件（如 `a.12300.top` 注入的 `#ck-widget-host` 悬浮签到按钮与弹窗）的问题：
+  - 内置浏览器「拾取元素」通过 `composedPath()` 与递归 `elementFromPoint` 穿透开放 Shadow DOM，自动生成 `host >>> inner` 穿透选择器（如 `#ck-widget-host >>> #fab`、`#ck-widget-host >>> #go`），并在 `window` 捕获阶段拦截 `pointerdown`/`mousedown` 防止悬浮窗抖动或提前关闭；
+  - 自动化引擎（`clickBySelectorOrText`、`inspectPage`、`startTransientTextObserver`、`fillSingleInput`、`extractTextFromSelector`）全面支持 `>>>` 穿透选择器与开放 Shadow DOM 文本监测、可见性命中及兜底点击（文本匹配优先主 DOM 按钮再兜底 Shadow DOM）。
+
 ## [1.0.15] - 2026-12-09
 
 ### Fixed
