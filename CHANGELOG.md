@@ -2,6 +2,23 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.0.18] - 2026-12-10
+
+### Changed
+- **执行窗内存回收与渲染体积优化**：
+  - 将后台执行窗管理器重构为租约制（`acquireWindow` / `releaseWindow`），按宿主窗口隔离追踪 OAuth 弹窗；任务结束后立即回退至 `about:blank`、重新启用后台节流（`setBackgroundThrottling(true)`），并在闲置 2 分钟后自动销毁释放 Chromium 渲染进程内存；
+  - 为 `electron-vite` 主进程、预加载与渲染进程构建开启生产压缩（`minify: true`），并将 `SiteDrawer`、`LogsView`、`SettingsView`、`EmbeddedBrowserView` 拆分为 `React.lazy` 按需懒加载块，首屏 JS 体积由 `831.52 kB` 降至 `279.59 kB`（减少 66%）；
+  - 移除滚动列表容器上的冗余嵌套 `backdrop-filter`，降低 GPU 合成开销。
+- **批量并发与 DOM/IPC 探测提速**：
+  - 放开共享 OAuth 分区下不同站点域名间的并发锁（仍严格按 `host` 串行防止同站抢占），同时并行化阶段 0 身份预检与 `checkAll`；
+  - 在 `dom-helpers.ts` 中新增 Shadow DOM 宿主按 URL 缓存、主 DOM 优先快路径以及合并单次 IPC 的 `inspectPageWithCf`，并为签到页增加智能提前结束等待（`smartSettleWait`），减少等待与轮询开销。
+- **实时 UI 渲染与磁盘 I/O 防抖优化**：
+  - `LiveProgressEvent` 改为下发增量 `dailyStatusPatch`（仅含本次变更的 1-2 条状态键），搭配 `React.memo(SiteTableRow)` 自定义行级比较器与稳定回调，避免批量执行期间全表重渲染；
+  - `daily-status.json` 与 `runs.json` 改用紧凑 JSON 落盘并对瞬态状态写入做 1200ms 合并防抖（结束时立即刷盘）。
+- **L3 HTTP 直连快路径升级与隐藏执行窗媒体拦截**：
+  - 自动提取并持久化缓存 New-API 系站点的 `New-Api-User` ID（清除浏览器缓存时同步清空），使 L3 HTTP 直连快路径同时支持 `New-Api-User` 请求头与 `fetch_json` 类型的 `balance-delta` 验账，失败或遇到校验时自动回退至浏览器执行；
+  - 为隐藏态执行窗挂载资源过滤（`shouldBlockHiddenRunnerResource`），仅在窗口不可见时拦截音视频媒体与已知第三方统计埋点，完全放行 Cloudflare 挑战、脚本、样式、图片与业务接口。
+
 ## [1.0.17] - 2026-12-10
 
 ### Added
