@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { AlertTriangle, Check, ExternalLink, Pencil, Play, Trash2 } from 'lucide-react'
 import { formatLocalTimeWithSeconds } from '../../../shared/date'
 import type { SiteHealthSummary } from '../../../shared/health-utils'
@@ -34,7 +35,45 @@ function getCheckinModeSummary(site: SiteConfig): string {
   }
 }
 
-export function SiteTableRow({
+function isRowRunning(siteId: string, activeRun: ActiveRunState): boolean {
+  if (!activeRun.running) return false
+  return activeRun.activeSiteIds
+    ? activeRun.activeSiteIds.includes(siteId)
+    : activeRun.currentSiteId === siteId
+}
+
+function areSiteRowPropsEqual(prev: SiteTableRowProps, next: SiteTableRowProps): boolean {
+  if (prev.site !== next.site) return false
+  if (prev.health !== next.health) return false
+  if (prev.activeRun.running !== next.activeRun.running) return false
+
+  const prevRunning = isRowRunning(prev.site.id, prev.activeRun)
+  const nextRunning = isRowRunning(next.site.id, next.activeRun)
+  if (prevRunning !== nextRunning) return false
+  if (nextRunning && prev.activeRun.currentStatus !== next.activeRun.currentStatus) return false
+
+  if (prev.dailyStatus[prev.site.id] !== next.dailyStatus[next.site.id]) return false
+  const accounts = next.site.accounts
+  if (accounts && accounts.length > 0) {
+    for (const acct of accounts) {
+      if (!acct.enabled) continue
+      const key = `${next.site.id}::${acct.id}`
+      if (prev.dailyStatus[key] !== next.dailyStatus[key]) return false
+    }
+  }
+
+  return (
+    prev.onToggleSite === next.onToggleSite &&
+    prev.onRunSingle === next.onRunSingle &&
+    prev.onOpenSite === next.onOpenSite &&
+    prev.onOpenManualSite === next.onOpenManualSite &&
+    prev.onMarkManualSigned === next.onMarkManualSigned &&
+    prev.onEditSite === next.onEditSite &&
+    prev.onDeleteSite === next.onDeleteSite
+  )
+}
+
+function SiteTableRowInner({
   site,
   dailyStatus,
   activeRun,
@@ -254,3 +293,5 @@ export function SiteTableRow({
     </tr>
   )
 }
+
+export const SiteTableRow = memo(SiteTableRowInner, areSiteRowPropsEqual)

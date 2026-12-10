@@ -289,7 +289,7 @@ export class AppRepository {
     }
     const flushNow = (): void => {
       this.dailyDirty = false
-      void writeJsonAtomicAsync(this.dailyPath, this.dailyStore)
+      void writeJsonAtomicAsync(this.dailyPath, this.dailyStore, true)
     }
     if (immediate) {
       flushNow()
@@ -297,7 +297,13 @@ export class AppRepository {
       this.dailyFlushTimer = setTimeout(() => {
         this.dailyFlushTimer = null
         flushNow()
-      }, 280)
+      }, 1200)
+    }
+  }
+
+  flushDailyAsync(): void {
+    if (this.dailyDirty) {
+      this.scheduleDailyFlush(true)
     }
   }
 
@@ -308,26 +314,35 @@ export class AppRepository {
     }
     if (this.dailyDirty) {
       this.dailyDirty = false
-      writeJsonAtomic(this.dailyPath, this.dailyStore)
+      writeJsonAtomic(this.dailyPath, this.dailyStore, true)
     }
     if (this.runsDirty) {
       this.runsDirty = false
-      writeJsonAtomic(this.runsPath, this.runs)
+      writeJsonAtomic(this.runsPath, this.runs, true)
     }
   }
 
-  setSiteDailyStatus(status: SiteDailyStatus, ledgerKey?: string): Record<string, SiteDailyStatus> {
+  /**
+   * Update daily ledger and return ONLY the 1-2 mutated entries for lightweight incremental IPC.
+   */
+  setSiteDailyStatusPatch(
+    status: SiteDailyStatus,
+    ledgerKey?: string,
+    options?: { deferFlush?: boolean }
+  ): Record<string, SiteDailyStatus> {
     if (!this.dailyStore.byDate[status.date]) {
       this.dailyStore.byDate[status.date] = {}
     }
     const dayBucket = this.dailyStore.byDate[status.date]
     const key = ledgerKey || (status.accountId ? `${status.siteId}::${status.accountId}` : status.siteId)
     dayBucket[key] = status
+    const patch: Record<string, SiteDailyStatus> = { [key]: status }
     // Compute an honest aggregate status onto siteId when using multi-account keys so failures are never masked
     if (key !== status.siteId) {
       const site = this.sites.find((s) => s.id === status.siteId)
       const aggregated = site ? aggregateSiteDailyStatus(site, dayBucket) : undefined
       dayBucket[status.siteId] = aggregated ?? status
+      patch[status.siteId] = dayBucket[status.siteId]
     }
     const isTransient =
       status.status === 'checking_auth' ||
@@ -336,7 +351,12 @@ export class AppRepository {
       status.status === 'checking_in' ||
       status.status === 'cf_waiting' ||
       status.status === 'cf_manual_required'
-    this.scheduleDailyFlush(!isTransient)
+    this.scheduleDailyFlush(!isTransient && !options?.deferFlush)
+    return patch
+  }
+
+  setSiteDailyStatus(status: SiteDailyStatus, ledgerKey?: string): Record<string, SiteDailyStatus> {
+    this.setSiteDailyStatusPatch(status, ledgerKey)
     return this.getDailyStatus(status.date)
   }
 
@@ -362,7 +382,7 @@ export class AppRepository {
     this.runs.unshift(run)
     this.pruneOldRecords()
     this.runsDirty = true
-    void writeJsonAtomicAsync(this.runsPath, this.runs).then(() => {
+    void writeJsonAtomicAsync(this.runsPath, this.runs, true).then(() => {
       this.runsDirty = false
     })
   }
@@ -386,7 +406,7 @@ export class AppRepository {
 
   clearLogs(): void {
     this.runs = []
-    writeJsonAtomic(this.runsPath, this.runs)
+    writeJsonAtomic(this.runsPath, this.runs, true)
     this.pruneOrphanedEvidence()
   }
 

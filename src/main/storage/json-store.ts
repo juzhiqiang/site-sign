@@ -22,10 +22,10 @@ export function readJsonFile<T>(filePath: string, fallback: T): T {
   }
 }
 
-export function writeJsonAtomic<T>(filePath: string, data: T): void {
+export function writeJsonAtomic<T>(filePath: string, data: T, compact: boolean = false): void {
   ensureDir(path.dirname(filePath))
   const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${++asyncWriteSeq}.tmp`
-  const serialized = JSON.stringify(data, null, 2)
+  const serialized = compact ? JSON.stringify(data) : JSON.stringify(data, null, 2)
   fs.writeFileSync(tmpPath, serialized, 'utf-8')
   try {
     fs.renameSync(tmpPath, filePath)
@@ -41,8 +41,12 @@ export function writeJsonAtomic<T>(filePath: string, data: T): void {
 }
 
 /** Non-blocking serialized atomic JSON write to keep Electron main event loop responsive */
-export function writeJsonAtomicAsync<T>(filePath: string, data: T): Promise<void> {
-  const serialized = JSON.stringify(data, null, 2)
+export function writeJsonAtomicAsync<T>(
+  filePath: string,
+  data: T,
+  compact: boolean = false
+): Promise<void> {
+  const serialized = compact ? JSON.stringify(data) : JSON.stringify(data, null, 2)
   const prev = pendingAsyncWrites.get(filePath) ?? Promise.resolve()
   const next = prev
     .catch(() => {})

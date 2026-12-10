@@ -397,6 +397,8 @@ export interface LiveProgressEvent {
   log?: StepLogEntry
   identities?: Record<IdentityProvider, IdentityState>
   dailyStatus?: Record<string, SiteDailyStatus>
+  /** Incremental patch containing only the mutated site/account ledger keys */
+  dailyStatusPatch?: Record<string, SiteDailyStatus>
   runRecord?: RunRecord
   embeddedBrowser?: EmbeddedBrowserState
 }

@@ -670,7 +670,7 @@ export class CheckinOrchestrator {
               ]
             }
 
-            const dailyStatus = this.repo.setSiteDailyStatus(
+            const dailyStatusPatch = this.repo.setSiteDailyStatusPatch(
               {
                 siteId: site.id,
                 accountId: account?.id,
@@ -681,7 +681,8 @@ export class CheckinOrchestrator {
                 updatedAt: nowIso,
                 durationMs: 0
               },
-              ledgerKey
+              ledgerKey,
+              { deferFlush: isBatchTrigger }
             )
 
             this.emit({
@@ -689,7 +690,7 @@ export class CheckinOrchestrator {
               siteId: site.id,
               status: 'auth_required',
               message: reason,
-              dailyStatus,
+              dailyStatusPatch,
               activeRun: this.getActiveRun()
             })
             return skippedRes
@@ -732,7 +733,7 @@ export class CheckinOrchestrator {
                   this.activeRun.cfManualSiteName = undefined
                   this.activeRun.cfManualMessage = undefined
                 }
-                const dailyStatus = this.repo.setSiteDailyStatus(
+                const dailyStatusPatch = this.repo.setSiteDailyStatusPatch(
                   {
                     siteId: site.id,
                     accountId: account?.id,
@@ -742,14 +743,15 @@ export class CheckinOrchestrator {
                     message,
                     updatedAt: new Date().toISOString()
                   },
-                  ledgerKey
+                  ledgerKey,
+                  { deferFlush: true }
                 )
                 this.emit({
                   type: 'site_status',
                   siteId: site.id,
                   status,
                   message,
-                  dailyStatus,
+                  dailyStatusPatch,
                   activeRun: this.getActiveRun()
                 })
               },
@@ -814,7 +816,7 @@ export class CheckinOrchestrator {
             )
           }
 
-          const dailyStatus = this.repo.setSiteDailyStatus(
+          const dailyStatusPatch = this.repo.setSiteDailyStatusPatch(
             {
               siteId: site.id,
               accountId: account?.id,
@@ -828,7 +830,8 @@ export class CheckinOrchestrator {
               siteFault: result.siteFault,
               verification: result.verification
             },
-            ledgerKey
+            ledgerKey,
+            { deferFlush: isBatchTrigger }
           )
 
           this.emit({
@@ -836,7 +839,7 @@ export class CheckinOrchestrator {
             siteId: site.id,
             status: result.status,
             message: result.message,
-            dailyStatus,
+            dailyStatusPatch,
             activeRun: this.getActiveRun()
           })
 
@@ -903,6 +906,7 @@ export class CheckinOrchestrator {
       this.activeRun.cfManualSiteName = undefined
       this.activeRun.cfManualMessage = undefined
       this.abortController = null
+      this.repo.flushDailyAsync()
 
       const latestRun = this.repo.getRuns()[0]
       this.emit({

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { hasAutoCheckinTarget } from '../shared/site-utils'
 import type { PickedElementResult, SiteConfig, SitePreset, SiteUpsertInput } from '../shared/types'
 import { ActionBanner } from './components/ActionBanner'
@@ -77,7 +77,76 @@ export function App() {
     })
   }
 
-  const { setEmbeddedBrowserVisible } = store
+  const {
+    setEmbeddedBrowserVisible,
+    toggleSite,
+    runSingle,
+    deleteSite,
+    openSiteInBrowser,
+    openManualSite,
+    markManualSigned
+  } = store
+
+  const handleOpenAddSite = useCallback((preset?: SitePreset): void => {
+    setEditingSite(null)
+    setDrawerPreset(preset ?? null)
+    setDrawerSession((n) => n + 1)
+    setDrawerOpen(true)
+  }, [])
+
+  const handleOpenEditSite = useCallback((site: SiteConfig): void => {
+    setDrawerPreset(null)
+    setEditingSite(site)
+    setDrawerSession((n) => n + 1)
+    setDrawerOpen(true)
+  }, [])
+
+  const handleDeleteSite = useCallback(
+    (site: SiteConfig): void => {
+      if (window.confirm(`确定要删除签到站点「${site.name}」吗？此操作无法撤销。`)) {
+        void deleteSite(site.id)
+      }
+    },
+    [deleteSite]
+  )
+
+  const handleToggleSite = useCallback(
+    (id: string, enabled: boolean): void => {
+      void toggleSite(id, enabled)
+    },
+    [toggleSite]
+  )
+
+  const handleRunSingle = useCallback(
+    (id: string): void => {
+      void runSingle(id)
+    },
+    [runSingle]
+  )
+
+  const handleMarkManualSigned = useCallback(
+    (id: string): void => {
+      void markManualSigned(id)
+    },
+    [markManualSigned]
+  )
+
+  const handleOpenSiteEmbedded = useCallback(
+    async (siteId: string): Promise<void> => {
+      await openSiteInBrowser(siteId)
+      setActiveView('browser')
+    },
+    [openSiteInBrowser]
+  )
+
+  const handleOpenManualEmbedded = useCallback(
+    async (siteId: string): Promise<void> => {
+      await openManualSite(siteId)
+      setActiveView('browser')
+    },
+    [openManualSite]
+  )
+
   const embeddedOpen = Boolean(store.snapshot?.embeddedBrowser?.open)
   const embeddedSiteId = store.snapshot?.embeddedBrowser?.siteId
   const prevEmbeddedOpenRef = useRef(false)
@@ -119,36 +188,6 @@ export function App() {
 
   const { snapshot } = store
   const hasEnabledAutoSites = snapshot.sites.some((s) => hasAutoCheckinTarget(s))
-
-  const handleOpenAddSite = (preset?: SitePreset): void => {
-    setEditingSite(null)
-    setDrawerPreset(preset ?? null)
-    setDrawerSession((n) => n + 1)
-    setDrawerOpen(true)
-  }
-
-  const handleOpenEditSite = (site: SiteConfig): void => {
-    setDrawerPreset(null)
-    setEditingSite(site)
-    setDrawerSession((n) => n + 1)
-    setDrawerOpen(true)
-  }
-
-  const handleDeleteSite = (site: SiteConfig): void => {
-    if (window.confirm(`确定要删除签到站点「${site.name}」吗？此操作无法撤销。`)) {
-      void store.deleteSite(site.id)
-    }
-  }
-
-  const handleOpenSiteEmbedded = async (siteId: string): Promise<void> => {
-    await store.openSiteInBrowser(siteId)
-    setActiveView('browser')
-  }
-
-  const handleOpenManualEmbedded = async (siteId: string): Promise<void> => {
-    await store.openManualSite(siteId)
-    setActiveView('browser')
-  }
 
   const handleOpenManualQueueEmbedded = async (
     siteId: string,
@@ -284,11 +323,11 @@ export function App() {
           onAddSite={handleOpenAddSite}
           onEditSite={handleOpenEditSite}
           onDeleteSite={handleDeleteSite}
-          onToggleSite={(id, enabled) => void store.toggleSite(id, enabled)}
-          onRunSingle={(id) => void store.runSingle(id)}
-          onOpenSite={(id) => void handleOpenSiteEmbedded(id)}
-          onOpenManualSite={(id) => void handleOpenManualEmbedded(id)}
-          onMarkManualSigned={(id) => void store.markManualSigned(id)}
+          onToggleSite={handleToggleSite}
+          onRunSingle={handleRunSingle}
+          onOpenSite={handleOpenSiteEmbedded}
+          onOpenManualSite={handleOpenManualEmbedded}
+          onMarkManualSigned={handleMarkManualSigned}
         />
       )}
 

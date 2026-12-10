@@ -117,6 +117,9 @@ export function useAppStore() {
         if (event.dailyStatus) {
           nextDailyStatus = event.dailyStatus
           changed = true
+        } else if (event.dailyStatusPatch) {
+          nextDailyStatus = { ...prev.dailyStatus, ...event.dailyStatusPatch }
+          changed = true
         }
         if (event.runRecord) {
           const exists = prev.runs.some((r) => r.id === event.runRecord!.id)
