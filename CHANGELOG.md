@@ -7,7 +7,7 @@ All notable changes to SiteSign are documented in this file.
 ### Added
 - **GitHub Actions 自动打包与 Releases 发布工作流**（`.github/workflows/release.yml`）：
   - **新版本门禁检查**：推送至 `main` 或手动触发时，自动比对 `package.json` 版本号与仓库已有 Git Tag（`scripts/check-release-version.mjs`），仅当版本号为合法 SemVer、对应 `v<version>` 标签尚未存在且严格高于历史最新版本标签时才触发构建打包，避免重复打包；
-  - **跨平台并行打包**：先执行 `pnpm run verify` 校验代码与单测，再并行构建 Windows（NSIS 安装包 + Portable 便携版）、macOS（arm64 & x64 DMG）与 Linux（x64 AppImage）安装包，并生成 `SHA256SUMS.txt` 校验文件；
+  - **跨平台免签名并行打包**：先执行 `pnpm run verify` 校验代码与单测，再在免签名配置（`forceCodeSigning: false`、Windows `signExecutable: false`、macOS `identity: null` / `notarize: false` / `dmg.sign: false`）下并行构建 Windows（NSIS 安装包 + Portable 便携版）、macOS（arm64 & x64 DMG）与 Linux（x64 AppImage + deb）安装包，并生成 `SHA256SUMS.txt` 校验文件；
   - **成功后再打 Tag 与发布 Release**：采用先建 Draft Release 上传全部产物、全部成功后再推送附注标签 `v<version>` 并正式发布 Release 的原子流程，同时自动提取 `CHANGELOG.md` 对应版本说明（任一平台失败均不会生成 Tag 或 Release）。
 
 ## [1.0.18] - 2026-12-10

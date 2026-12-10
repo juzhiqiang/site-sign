@@ -2,6 +2,7 @@
   "name": "site-sign",
   "version": "1.0.19",
   "description": "SiteSign Electron automated daily check-in desktop console",
+  "homepage": "https://github.com/juzhiqiang/site-sign",
   "author": "SiteSign Contributors",
   "main": "./out/main/index.js",
   "scripts": {
@@ -19,9 +20,9 @@
     "verify": "pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run build",
     "icons:generate": "node scripts/generate-icons.mjs",
     "package:dir": "pnpm run build && electron-builder --dir",
-    "package:win": "pnpm run build && electron-builder --win",
-    "package:mac": "pnpm run build && electron-builder --mac",
-    "package:linux": "pnpm run build && electron-builder --linux"
+    "package:win": "pnpm run build && electron-builder --win --publish never",
+    "package:mac": "pnpm run build && electron-builder --mac --publish never",
+    "package:linux": "pnpm run build && electron-builder --linux --publish never"
   },
   "dependencies": {
     "lucide-react": "^1.88.0"
