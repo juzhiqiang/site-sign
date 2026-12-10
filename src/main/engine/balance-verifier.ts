@@ -1,4 +1,4 @@
-import type { BrowserWindow } from 'electron'
+import type { BrowserWindow, Session } from 'electron'
 import type { BalanceSnapshot, BalanceVerifyRule } from '../../shared/types'
 import { executePageContextFetch } from './dom-helpers'
 
@@ -127,4 +127,46 @@ export async function readBalanceFromWindow(
   }
 
   return undefined
+}
+
+/**
+ * Direct HTTP balance lookup via Electron session.fetch (used by L3 direct HTTP fast-path).
+ * Returns undefined on any auth/CF/network error so callers can seamlessly fall back to BrowserWindow.
+ */
+export async function readBalanceDirectHttp(
+  ses: Session,
+  baseUrl: string,
+  rule: BalanceVerifyRule,
+  cachedNewApiUserId?: string
+): Promise<number | undefined> {
+  if (!rule.enabled || rule.mode !== 'fetch_json' || !rule.url) return undefined
+  if (rule.extractNewApiUserHeader && !cachedNewApiUserId) return undefined
+
+  let resolvedUrl: string
+  try {
+    resolvedUrl = new URL(rule.url, baseUrl).toString()
+  } catch {
+    return undefined
+  }
+
+  try {
+    const headers: Record<string, string> = {
+      Accept: 'application/json, text/plain, */*'
+    }
+    if (rule.extractNewApiUserHeader && cachedNewApiUserId) {
+      headers['New-Api-User'] = cachedNewApiUserId
+    }
+    const res = await ses.fetch(resolvedUrl, {
+      method: rule.method ?? 'GET',
+      headers
+    })
+    if (!res.ok) return undefined
+    const text = await res.text()
+    const json = JSON.parse(text) as unknown
+    const raw = extractJsonPathNumber(json, rule.jsonPath)
+    if (raw === undefined) return undefined
+    return normalizeBalanceValue(raw, rule.unitDivisor)
+  } catch {
+    return undefined
+  }
 }

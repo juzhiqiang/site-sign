@@ -15,7 +15,11 @@ import type {
   StepLogEntry,
   VerificationLevel
 } from '../../shared/types'
-import { computeBalanceDelta, readBalanceFromWindow } from './balance-verifier'
+import {
+  computeBalanceDelta,
+  readBalanceDirectHttp,
+  readBalanceFromWindow
+} from './balance-verifier'
 import { waitForPageReadyAndClearCF } from './cloudflare'
 import {
   checkTermsAgreementsIfPresent,
@@ -23,6 +27,7 @@ import {
   clickLoginModalTrigger,
   detectOAuthProviderError,
   executePageContextFetch,
+  extractNewApiUserIdFromWindow,
   extractTextFromSelector,
   fillPasswordLoginForm,
   fillSingleInput,
@@ -238,6 +243,10 @@ export interface SiteExecutionContext {
   deferToManualQueue?: boolean
   /** Sibling partitions to replicate cf_clearance into after clearing CF */
   otherAccountPartitions?: string[]
+  /** Cached New-Api-User ID from previous browser run for L3 direct HTTP fast-path */
+  cachedNewApiUserId?: string
+  /** Callback invoked when a New-Api-User ID is discovered from localStorage */
+  onNewApiUserIdDiscovered?: (userId: string) => void
   onStatus: (status: SiteRunStatus, message: string) => void
   onLog: (entry: StepLogEntry) => void
   onCfManualRequired: (site: SiteConfig, reason: string) => void
@@ -346,24 +355,35 @@ export class SiteExecutor {
     const deferManual =
       ctx.deferToManualQueue ?? effectiveSite.challenge?.deferToManualQueue ?? false
 
-    // L3 Fast-Path: HTTP direct fetch without opening BrowserWindow (for non-CF API sites that don't require page localStorage headers)
+    // L3 Fast-Path: HTTP direct fetch without opening BrowserWindow
+    // Supports cached New-Api-User headers and fetch_json balance-delta verification;
+    // falls back transparently to BrowserWindow on HTTP 401/403/CF or missing header cache.
+    const needsNewApiHeaderForDirect = Boolean(
+      effectiveSite.checkinRule.extractNewApiUserHeader ||
+        (effectiveSite.verify?.enabled && effectiveSite.verify.extractNewApiUserHeader)
+    )
+    const directVerifyCompatible =
+      !effectiveSite.verify?.enabled ||
+      (effectiveSite.verify.mode === 'fetch_json' && Boolean(effectiveSite.verify.url))
     if (
       effectiveSite.rules?.directHttpEnabled &&
       effectiveSite.checkinRule.mode === 'fetch' &&
       effectiveSite.checkinRule.fetchUrl &&
-      !effectiveSite.checkinRule.extractNewApiUserHeader &&
       !effectiveSite.rules.requireFreshLogin &&
-      !effectiveSite.verify?.enabled
+      directVerifyCompatible &&
+      (!needsNewApiHeaderForDirect || Boolean(ctx.cachedNewApiUserId))
     ) {
       const directResult = await this.tryDirectHttpCheckin(
         effectiveSite,
         partition,
+        ctx.cachedNewApiUserId,
         updateStatus,
         pushLog
       )
       if (directResult) {
         return finish(directResult.status, directResult.message, {
-          verification: 'action_verified'
+          balance: directResult.balance,
+          verification: directResult.verification
         })
       }
     }
@@ -1068,6 +1088,17 @@ export class SiteExecutor {
     }
 
     try {
+      if (
+        (outcome.status === 'success' || outcome.status === 'already_signed') &&
+        ctx.onNewApiUserIdDiscovered &&
+        (effectiveSite.checkinRule.extractNewApiUserHeader ||
+          effectiveSite.verify?.extractNewApiUserHeader)
+      ) {
+        const discoveredUid = await extractNewApiUserIdFromWindow(win)
+        if (discoveredUid) {
+          ctx.onNewApiUserIdDiscovered(discoveredUid)
+        }
+      }
       if (outcome.status === 'failed' && !outcome.evidence) {
         const targetWin = this.runner.getActivePopupFor(win) ?? win
         const evidence = await captureFailureEvidence(targetWin, ctx.evidenceDir, ctx.site.id)
@@ -1085,19 +1116,43 @@ export class SiteExecutor {
   private async tryDirectHttpCheckin(
     site: SiteConfig,
     partition: string,
+    cachedNewApiUserId: string | undefined,
     updateStatus: (status: SiteRunStatus, message: string) => void,
     pushLog: (level: StepLogEntry['level'], phase: SiteRunStatus, message: string) => void
-  ): Promise<{ status: 'success' | 'already_signed'; message: string } | null> {
+  ): Promise<{
+    status: 'success' | 'already_signed' | 'failed'
+    message: string
+    balance?: BalanceSnapshot
+    verification?: VerificationLevel
+  } | null> {
     const fetchUrl = site.checkinRule.fetchUrl
     if (!fetchUrl) return null
-    const resolvedUrl = resolveTargetUrl(site.checkinUrl || site.siteUrl, fetchUrl)
+    const baseUrl = site.checkinUrl || site.siteUrl
+    const resolvedUrl = resolveTargetUrl(baseUrl, fetchUrl)
 
     try {
       updateStatus('checking_in', `尝试 HTTP 直连签到 ${sanitizeUrlForLog(resolvedUrl)}`)
       const ses = getConfiguredBrowserSession(partition)
+      const verifyRule = site.verify?.enabled ? site.verify : undefined
+
+      let balanceBefore: number | undefined
+      if (verifyRule) {
+        balanceBefore = await readBalanceDirectHttp(ses, baseUrl, verifyRule, cachedNewApiUserId)
+        if (balanceBefore !== undefined) {
+          pushLog(
+            'info',
+            'checking_in',
+            `HTTP 直连签到前余额: ${balanceBefore}${verifyRule.unitLabel ? ` ${verifyRule.unitLabel}` : ''}`
+          )
+        }
+      }
+
       const headers: Record<string, string> = {
         Accept: 'application/json, text/plain, */*',
         ...(site.checkinRule.fetchHeaders ?? {})
+      }
+      if (site.checkinRule.extractNewApiUserHeader && cachedNewApiUserId) {
+        headers['New-Api-User'] = cachedNewApiUserId
       }
       const method = site.checkinRule.fetchMethod ?? 'POST'
       if (method === 'POST' && site.checkinRule.fetchBody && !headers['Content-Type']) {
@@ -1123,14 +1178,40 @@ export class SiteExecutor {
         return null
       }
 
+      const finalizeDirect = async (
+        rawStatus: 'success' | 'already_signed',
+        rawMsg: string
+      ): Promise<{
+        status: 'success' | 'already_signed' | 'failed'
+        message: string
+        balance?: BalanceSnapshot
+        verification?: VerificationLevel
+      }> => {
+        if (!verifyRule) {
+          updateStatus(rawStatus, rawMsg)
+          return { status: rawStatus, message: rawMsg, verification: 'action_verified' }
+        }
+        const balanceAfter = await readBalanceDirectHttp(ses, baseUrl, verifyRule, cachedNewApiUserId)
+        const evalRes = computeBalanceDelta(balanceBefore, balanceAfter, verifyRule)
+        pushLog('info', 'checking_in', `HTTP 余额验账: ${evalRes.summary}`)
+        if (rawStatus === 'success' && !evalRes.verified) {
+          const failMsg = `HTTP 直连签到已执行，但余额未增加 (${evalRes.summary})`
+          updateStatus('failed', failMsg)
+          return { status: 'failed', message: failMsg, balance: evalRes.snapshot }
+        }
+        const merged = `${rawMsg} · ${evalRes.summary}`
+        const verification: VerificationLevel =
+          evalRes.snapshot.delta !== undefined ? 'balance_verified' : 'action_verified'
+        updateStatus(rawStatus, merged)
+        return { status: rawStatus, message: merged, balance: evalRes.snapshot, verification }
+      }
+
       const lowerBody = bodyText.toLowerCase()
       const alreadyKw = site.checkinRule.alreadySignedKeywords.find((k) =>
         lowerBody.includes(k.toLowerCase())
       )
       if (alreadyKw) {
-        const msg = `HTTP 直连确认今日已签到 (命中: ${alreadyKw})`
-        updateStatus('already_signed', msg)
-        return { status: 'already_signed', message: msg }
+        return await finalizeDirect('already_signed', `HTTP 直连确认今日已签到 (命中: ${alreadyKw})`)
       }
 
       const successKw = site.checkinRule.successKeywords.find((k) =>
@@ -1140,8 +1221,7 @@ export class SiteExecutor {
         const msg = successKw
           ? `HTTP 直连签到成功 (命中: ${successKw})`
           : `HTTP 直连签到成功 (HTTP ${res.status})`
-        updateStatus('success', msg)
-        return { status: 'success', message: msg }
+        return await finalizeDirect('success', msg)
       }
 
       pushLog('info', 'navigating', `HTTP 直连未命中成功关键词 (HTTP ${res.status})，降级至隐藏窗口`)

@@ -770,6 +770,31 @@ export async function fillPasswordLoginForm(
   )
 }
 
+export async function extractNewApiUserIdFromWindow(
+  win: BrowserWindow
+): Promise<string | undefined> {
+  if (win.isDestroyed()) return undefined
+  try {
+    const userId = (await win.webContents.executeJavaScript(
+      `(() => {
+        try {
+          const raw = window.localStorage.getItem('user');
+          if (!raw) return '';
+          const parsed = JSON.parse(raw);
+          const id = parsed?.id ?? parsed?.user?.id ?? parsed?.data?.id;
+          return id !== undefined && id !== null ? String(id).trim() : '';
+        } catch {
+          return '';
+        }
+      })()`,
+      true
+    )) as string
+    return userId ? userId : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export async function fillSingleInput(
   win: BrowserWindow,
   selector: string,

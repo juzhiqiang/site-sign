@@ -22,6 +22,7 @@ import { createElectronSecretCipher, type SecretCipher } from './secrets'
 interface DailyStatusStore {
   byDate: Record<string, Record<string, SiteDailyStatus>>
   lastScheduledKeys: string[]
+  newApiUserIds?: Record<string, string>
 }
 
 const MAX_RUNS = 300
@@ -62,7 +63,8 @@ export class AppRepository {
     const savedDaily = readJsonFile<Partial<DailyStatusStore>>(this.dailyPath, {})
     this.dailyStore = {
       byDate: savedDaily.byDate ?? {},
-      lastScheduledKeys: savedDaily.lastScheduledKeys ?? []
+      lastScheduledKeys: savedDaily.lastScheduledKeys ?? [],
+      newApiUserIds: savedDaily.newApiUserIds ?? {}
     }
     this.runs = readJsonFile<RunRecord[]>(this.runsPath, [])
     this.pruneOldRecords()
@@ -372,6 +374,29 @@ export class AppRepository {
       }
       this.scheduleDailyFlush(true)
     }
+  }
+
+  getCachedNewApiUserId(ledgerKey: string): string | undefined {
+    return this.dailyStore.newApiUserIds?.[ledgerKey]
+  }
+
+  setCachedNewApiUserId(ledgerKey: string, userId: string): void {
+    const clean = userId.trim()
+    if (!clean) return
+    if (!this.dailyStore.newApiUserIds) {
+      this.dailyStore.newApiUserIds = {}
+    }
+    if (this.dailyStore.newApiUserIds[ledgerKey] === clean) return
+    this.dailyStore.newApiUserIds[ledgerKey] = clean
+    this.scheduleDailyFlush(false)
+  }
+
+  clearNewApiUserIdCache(): void {
+    if (!this.dailyStore.newApiUserIds || Object.keys(this.dailyStore.newApiUserIds).length === 0) {
+      return
+    }
+    this.dailyStore.newApiUserIds = {}
+    this.scheduleDailyFlush(true)
   }
 
   getRuns(): RunRecord[] {

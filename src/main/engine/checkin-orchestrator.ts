@@ -725,6 +725,10 @@ export class CheckinOrchestrator {
               evidenceDir: this.repo.getEvidenceDir(),
               deferToManualQueue: shouldDeferManual,
               otherAccountPartitions: task.otherAccountPartitions,
+              cachedNewApiUserId: this.repo.getCachedNewApiUserId(ledgerKey),
+              onNewApiUserIdDiscovered: (userId) => {
+                this.repo.setCachedNewApiUserId(ledgerKey, userId)
+              },
               onStatus: (status: SiteRunStatus, message: string) => {
                 activeTasks.set(ledgerKey, { siteId: site.id, displayName, status })
                 syncActiveSummary()

@@ -11,6 +11,7 @@ import {
   isSiteAutoCompletedToday,
   isSiteCompletedToday,
   matchesSiteSearch,
+  shouldBlockHiddenRunnerResource,
   siteUsesProvider
 } from '../../src/shared/site-utils'
 import type { RunRecord, SiteConfig, SiteDailyStatus } from '../../src/shared/types'
@@ -229,5 +230,23 @@ describe('site-utils multi-account & validation helpers', () => {
     expect(matchesSiteSearch(notedSite, '每日签到 多账号')).toBe(true)
     expect(matchesSiteSearch(notedSite, 'linux.do')).toBe(true)
     expect(matchesSiteSearch(notedSite, '不存在的关键词')).toBe(false)
+  })
+
+  it('blocks media and analytics beacons in hidden runner windows without ever blocking Cloudflare or site scripts', () => {
+    expect(shouldBlockHiddenRunnerResource('media', 'https://cdn.example.com/promo.mp4')).toBe(true)
+    expect(
+      shouldBlockHiddenRunnerResource('script', 'https://static.cloudflareinsights.com/beacon.min.js')
+    ).toBe(true)
+    expect(
+      shouldBlockHiddenRunnerResource('xhr', 'https://www.google-analytics.com/g/collect')
+    ).toBe(true)
+    expect(
+      shouldBlockHiddenRunnerResource('script', 'https://challenges.cloudflare.com/turnstile/v0/api.js')
+    ).toBe(false)
+    expect(
+      shouldBlockHiddenRunnerResource('media', 'https://challenges.cloudflare.com/audio.mp3')
+    ).toBe(false)
+    expect(shouldBlockHiddenRunnerResource('mainFrame', 'https://example.com/checkin')).toBe(false)
+    expect(shouldBlockHiddenRunnerResource('image', 'https://example.com/captcha.png')).toBe(false)
   })
 })

@@ -204,4 +204,73 @@ describe('AppRepository', () => {
     repo.clearLogs()
     expect(fs.existsSync(path.join(evidenceDir, 'fail-123.png'))).toBe(false)
   })
+
+  it('returns incremental patches, persists cached New-Api-User IDs in compact JSON, and clears cache', () => {
+    const dir = makeTempDir()
+    const repo = new AppRepository(dir, mockCipher)
+    const site = repo.upsertSite({
+      name: 'Patch Multi',
+      siteUrl: 'https://patch.example.com/checkin',
+      enabled: true,
+      authType: 'linuxdo',
+      loginRule: {},
+      checkinRule: { mode: 'click', successKeywords: ['签到成功'], alreadySignedKeywords: ['已签到'] },
+      accounts: [
+        { id: 'a1', label: '一号', enabled: true, authType: 'linuxdo', partition: 'persist:p-a1' },
+        { id: 'a2', label: '二号', enabled: true, authType: 'github', partition: 'persist:p-a2' }
+      ]
+    })
+    const other = repo.upsertSite({
+      name: 'Other Site',
+      siteUrl: 'https://other.example.com/checkin',
+      enabled: true,
+      authType: 'manual',
+      loginRule: {},
+      checkinRule: { mode: 'click', successKeywords: ['签到成功'], alreadySignedKeywords: ['已签到'] }
+    })
+
+    const pOther = repo.setSiteDailyStatusPatch(
+      {
+        siteId: other.id,
+        date: '2026-12-10',
+        status: 'success',
+        message: '签到成功',
+        updatedAt: '2026-12-10T09:00:00.000Z'
+      },
+      other.id,
+      { deferFlush: true }
+    )
+    expect(Object.keys(pOther)).toEqual([other.id])
+
+    const pSub = repo.setSiteDailyStatusPatch(
+      {
+        siteId: site.id,
+        accountId: 'a1',
+        accountLabel: '一号',
+        date: '2026-12-10',
+        status: 'success',
+        message: '签到成功',
+        updatedAt: '2026-12-10T09:01:00.000Z'
+      },
+      `${site.id}::a1`,
+      { deferFlush: true }
+    )
+    // Patch contains only the sub-account key and the parent aggregate key, not unrelated sites
+    expect(Object.keys(pSub).sort()).toEqual([site.id, `${site.id}::a1`].sort())
+
+    repo.setCachedNewApiUserId(other.id, ' 42819 ')
+    expect(repo.getCachedNewApiUserId(other.id)).toBe('42819')
+    repo.flushSync()
+
+    const rawDaily = fs.readFileSync(path.join(dir, 'daily-status.json'), 'utf8')
+    expect(rawDaily.includes('\n  ')).toBe(false)
+
+    const reloaded = new AppRepository(dir, mockCipher)
+    expect(reloaded.getCachedNewApiUserId(other.id)).toBe('42819')
+    expect(reloaded.getDailyStatus('2026-12-10')[other.id].status).toBe('success')
+
+    reloaded.clearNewApiUserIdCache()
+    reloaded.flushSync()
+    expect(reloaded.getCachedNewApiUserId(other.id)).toBeUndefined()
+  })
 })

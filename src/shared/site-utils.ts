@@ -362,3 +362,33 @@ export function matchesSiteSearch(site: SiteConfig, rawQuery: string): boolean {
   const haystack = haystackParts.join(' ').toLowerCase()
   return tokens.every((tok) => haystack.includes(tok))
 }
+
+const TRACKER_ANALYTICS_HOSTS = new Set([
+  'static.cloudflareinsights.com',
+  'www.google-analytics.com',
+  'analytics.google.com',
+  'www.googletagmanager.com',
+  'hm.baidu.com',
+  's4.cnzz.com',
+  's9.cnzz.com'
+])
+
+/**
+ * Decide whether a network request inside a HIDDEN background runner window can be
+ * safely aborted to save bandwidth, CPU, and RAM without ever impacting Cloudflare
+ * Turnstile, OAuth, or site scripts/layout.
+ */
+export function shouldBlockHiddenRunnerResource(resourceType: string, url: string): boolean {
+  if (!url) return false
+  const lowerUrl = url.toLowerCase()
+  if (lowerUrl.includes('challenges.cloudflare.com')) return false
+  if (resourceType === 'media') return true
+  if (resourceType === 'mainFrame' || resourceType === 'subFrame') return false
+  try {
+    const host = new URL(url).hostname.toLowerCase()
+    if (TRACKER_ANALYTICS_HOSTS.has(host)) return true
+  } catch {
+    return false
+  }
+  return false
+}

@@ -1,5 +1,6 @@
 import crypto from 'crypto'
-import { BrowserWindow } from 'electron'
+import { BrowserWindow, type Session } from 'electron'
+import { shouldBlockHiddenRunnerResource } from '../../shared/site-utils'
 import { attachCfHeaderTracker, clearHeaderSignal } from './cloudflare'
 import { getConfiguredBrowserSession, SHARED_BROWSER_PARTITION } from '../session/browser-session'
 import { applyWindowIcon, createAppWindowIcon } from '../utils/app-icon'
@@ -26,8 +27,29 @@ export class RunnerWindowManager {
   private readonly pool: PooledWindowEntry[] = []
   private readonly popupsByOwner = new WeakMap<BrowserWindow, Set<BrowserWindow>>()
   private readonly allPopups = new Set<BrowserWindow>()
+  private readonly filteredSessions = new WeakSet<Session>()
   private activeWin: BrowserWindow | null = null
   private idleSweepTimer: NodeJS.Timeout | null = null
+
+  private attachHiddenResourceFilter(ses: Session): void {
+    if (this.filteredSessions.has(ses)) return
+    this.filteredSessions.add(ses)
+
+    ses.webRequest.onBeforeRequest((details, callback) => {
+      if (typeof details.webContentsId === 'number') {
+        const entry = this.pool.find(
+          (p) => !p.win.isDestroyed() && p.win.webContents.id === details.webContentsId
+        )
+        if (entry && !entry.win.isVisible()) {
+          if (shouldBlockHiddenRunnerResource(details.resourceType, details.url)) {
+            callback({ cancel: true })
+            return
+          }
+        }
+      }
+      callback({ cancel: false })
+    })
+  }
 
   private getOwnerPopups(owner: BrowserWindow): Set<BrowserWindow> {
     let set = this.popupsByOwner.get(owner)
@@ -134,6 +156,7 @@ export class RunnerWindowManager {
 
     const ses = getConfiguredBrowserSession(partition)
     attachCfHeaderTracker(ses)
+    this.attachHiddenResourceFilter(ses)
 
     const appIcon = createAppWindowIcon()
     const win = new BrowserWindow({
