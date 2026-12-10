@@ -77,6 +77,16 @@ pnpm run package:linux
 
 > 注：`electron-builder.yml` 默认将 `win.signExecutable` 设为 `false`，保留 `.exe` 图标与元数据嵌入的同时跳过代码签名，方便在无签名证书环境下本地构建。如发布正式签名版本，可配置代码签名证书环境变量并将该项改为 `true`。
 
+## GitHub Actions 自动打包与发布 Releases
+
+仓库已配置自动化发布工作流 [`.github/workflows/release.yml`](.github/workflows/release.yml)，在推送至 `main` 分支（或手动触发 `workflow_dispatch`）时自动执行：
+
+1. **新版本号门禁检查**：自动读取 `package.json` 的 `version` 并与仓库已有 Git Tag 对比，仅当版本号为合法 SemVer、对应标签 `v<version>` 尚未存在且严格高于仓库最新历史版本标签时，才触发后续构建与打包；若未升级版本号，将直接跳过打包。
+2. **代码校验与跨平台构建**：通过 `pnpm run verify`（类型检查、Lint、单元测试、生产构建）后，并行打包 Windows（NSIS 安装包 + 绿色便携版）、macOS（arm64 / x64 DMG）与 Linux（x64 AppImage）安装包，并生成 `SHA256SUMS.txt`。
+3. **成功后再打 Tag 并发布 Release**：仅在全部平台打包及产物上传均成功后，自动推送附注标签 `v<version>`，提取 `CHANGELOG.md` 对应版本变更日志并发布 GitHub Release（若任一平台构建失败，不会创建 Tag 或 Release）。
+
+> 提示：如需启用自动打 Tag 与发布 Release，请确保 GitHub 仓库的 `Settings -> Actions -> General -> Workflow permissions` 允许工作流读写权限（工作流内已显式声明 `contents: write`）。
+
 ## 目录结构
 
 ```text
