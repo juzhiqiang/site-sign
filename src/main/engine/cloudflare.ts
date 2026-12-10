@@ -164,7 +164,11 @@ export function clearHeaderSignal(webContentsId: number): void {
   headerSignalsByWebContents.delete(webContentsId)
 }
 
-function hasTurnstileChallengeSubframe(win: BrowserWindow): boolean {
+export function getHeaderSignal(webContentsId: number): CfHeaderSignal | undefined {
+  return headerSignalsByWebContents.get(webContentsId)
+}
+
+export function hasTurnstileChallengeSubframe(win: BrowserWindow): boolean {
   try {
     const mainFrame = win.webContents.mainFrame
     if (!mainFrame) return false

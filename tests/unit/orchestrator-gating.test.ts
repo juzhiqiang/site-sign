@@ -397,9 +397,9 @@ describe('CheckinOrchestrator pre-flight auth gating', () => {
     })
 
     const ghSite = repo.upsertSite({
-      name: 'Beta GitHub',
+      name: 'Beta Linux.do',
       siteUrl: 'https://beta.example.com/checkin',
-      authType: 'github',
+      authType: 'linuxdo',
       enabled: true,
       loginRule: {},
       checkinRule: { mode: 'click', successKeywords: ['成功'], alreadySignedKeywords: [] }

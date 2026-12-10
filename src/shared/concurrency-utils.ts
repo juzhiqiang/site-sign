@@ -1,4 +1,3 @@
-import { getPartitionForSite } from './session-utils'
 import type { SiteAccount, SiteConfig } from './types'
 
 /**
@@ -19,13 +18,15 @@ export function getSiteHostKey(site: SiteConfig): string {
 
 /**
  * Compute all conflict keys for a site x account execution task.
- * Two tasks may run concurrently only when their conflict key sets are disjoint
- * (different hostname AND different Electron session partition).
+ * Since RunnerWindowManager allocates an independent BrowserWindow lease and
+ * owner-scoped OAuth popups per concurrent task, distinct websites sharing the
+ * same OAuth partition (e.g. multiple Linux.do sites) can safely execute in parallel,
+ * while tasks targeting the same hostname always serialize to protect rate limits
+ * and multi-account cf_clearance replication.
  */
-export function getTaskConflictKeys(site: SiteConfig, account?: SiteAccount): string[] {
+export function getTaskConflictKeys(site: SiteConfig, _account?: SiteAccount): string[] {
   const host = getSiteHostKey(site)
-  const partition = getPartitionForSite(site, account)
-  return [`host:${host}`, `partition:${partition}`]
+  return [`host:${host}`]
 }
 
 /**

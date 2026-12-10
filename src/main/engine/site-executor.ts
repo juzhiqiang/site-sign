@@ -16,7 +16,7 @@ import type {
   VerificationLevel
 } from '../../shared/types'
 import { computeBalanceDelta, readBalanceFromWindow } from './balance-verifier'
-import { detectCfInWindow, waitForPageReadyAndClearCF } from './cloudflare'
+import { waitForPageReadyAndClearCF } from './cloudflare'
 import {
   checkTermsAgreementsIfPresent,
   clickBySelectorOrText,
@@ -29,6 +29,8 @@ import {
   hasVisibleLoginTrigger,
   inspectOAuthDiagnostics,
   inspectPage,
+  inspectPageWithCf,
+  isActionTargetMounted,
   startTransientTextObserver,
   submitLoginForm,
   tryAutoApproveOAuthConsent
@@ -522,14 +524,40 @@ export class SiteExecutor {
       return finish(rawStatus, mergedMsg, { balance: evalRes.snapshot, verification })
     }
 
+    const smartSettleWait = async (rawDelayMs?: number): Promise<void> => {
+      if (!rawDelayMs || rawDelayMs <= 0) return
+      const maxMs = Math.min(rawDelayMs, 5000)
+      const canEarlyExit =
+        effectiveSite.checkinRule.mode === 'click' &&
+        Boolean(
+          effectiveSite.checkinRule.buttonSelector ||
+            effectiveSite.checkinRule.buttonText ||
+            effectiveSite.loginRule.loggedInSelector
+        )
+      if (!canEarlyExit || maxMs <= 220) {
+        await sleep(maxMs, signal)
+        return
+      }
+      // Give SPA hydration a tiny minimum floor, then exit early as soon as target button is ready
+      await sleep(140, signal)
+      const deadline = Date.now() + (maxMs - 140)
+      while (Date.now() < deadline) {
+        const ready = await isActionTargetMounted(win, {
+          buttonSelector: effectiveSite.checkinRule.buttonSelector,
+          buttonText: effectiveSite.checkinRule.buttonText || '签到',
+          loggedInSelector: effectiveSite.loginRule.loggedInSelector
+        })
+        if (ready) return
+        await sleep(Math.min(160, Math.max(40, deadline - Date.now())), signal)
+      }
+    }
+
     const executeInWindow = async (): Promise<SiteRunResult> => {
       updateStatus('navigating', `正在访问 ${targetUrl}`)
       await this.runner.navigate(win, targetUrl)
       await waitCf(win, '加载目标页')
 
-      if (effectiveSite.checkinRule.settleDelayMs && effectiveSite.checkinRule.settleDelayMs > 0) {
-        await sleep(Math.min(effectiveSite.checkinRule.settleDelayMs, 5000), signal)
-      }
+      await smartSettleWait(effectiveSite.checkinRule.settleDelayMs)
 
       let page = await inspectPage(win, {
         loggedInSelector: effectiveSite.loginRule.loggedInSelector,
@@ -592,9 +620,7 @@ export class SiteExecutor {
             await this.runner.navigate(win, postLoginTarget)
             await waitCf(win, '加载签到页')
           }
-          if (effectiveSite.checkinRule.settleDelayMs && effectiveSite.checkinRule.settleDelayMs > 0) {
-            await sleep(Math.min(effectiveSite.checkinRule.settleDelayMs, 5000), signal)
-          }
+          await smartSettleWait(effectiveSite.checkinRule.settleDelayMs)
         }
 
         await startTransientTextObserver(win)
@@ -678,9 +704,7 @@ export class SiteExecutor {
           updateStatus('navigating', `登录完成，前往签到页 ${postLoginTarget}`)
           await this.runner.navigate(win, postLoginTarget)
           await waitCf(win, '加载签到页')
-          if (effectiveSite.checkinRule.settleDelayMs && effectiveSite.checkinRule.settleDelayMs > 0) {
-            await sleep(Math.min(effectiveSite.checkinRule.settleDelayMs, 5000), signal)
-          }
+          await smartSettleWait(effectiveSite.checkinRule.settleDelayMs)
         }
 
         page = await inspectPage(win, {
@@ -930,7 +954,7 @@ export class SiteExecutor {
         let lastObservedUrl = ''
         let pollEnd = Date.now() + 10_000
         while (Date.now() < pollEnd) {
-          const after = await inspectPage(win, {
+          const { page: after, cf: postClickCf } = await inspectPageWithCf(win, {
             loggedInSelector: effectiveSite.loginRule.loggedInSelector,
             successKeywords: effectiveSite.checkinRule.successKeywords,
             alreadySignedKeywords: effectiveSite.checkinRule.alreadySignedKeywords,
@@ -964,7 +988,6 @@ export class SiteExecutor {
           }
 
           // Detect Turnstile / Cloudflare dialogs that mount asynchronously after clicking check-in
-          const postClickCf = await detectCfInWindow(win)
           if (postClickCf.kind !== 'none') {
             pushLog('info', 'cf_waiting', `点击签到后出现安全验证 (${postClickCf.reason})，等待验证完成`)
             await waitCf(win, '签到人机验证')

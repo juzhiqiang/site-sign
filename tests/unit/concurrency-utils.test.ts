@@ -19,9 +19,9 @@ function makeSite(id: string, url: string, authType: SiteConfig['authType'] = 'p
 }
 
 describe('concurrency-utils', () => {
-  it('extracts normalized host keys and builds disjoint conflict keys for distinct hosts and partitions', () => {
+  it('allows distinct-host sites sharing Linux.do partition to run in parallel while serializing same-host sites', () => {
     const s1 = makeSite('s1', 'https://www.Alpha.example.com/checkin', 'linuxdo')
-    const s2 = makeSite('s2', 'https://beta.example.com/checkin', 'github')
+    const s2 = makeSite('s2', 'https://beta.example.com/checkin', 'linuxdo')
     const s3 = makeSite('s3', 'https://alpha.example.com/profile', 'password')
 
     expect(getSiteHostKey(s1)).toBe('alpha.example.com')
@@ -31,9 +31,9 @@ describe('concurrency-utils', () => {
     const k2 = getTaskConflictKeys(s2)
     const k3 = getTaskConflictKeys(s3)
 
-    // s1 & s2 have neither same host nor same partition
+    // s1 & s2 are distinct hosts (even though both use Linux.do) -> disjoint keys!
     expect(k1.some((k) => k2.includes(k))).toBe(false)
-    // s1 & s3 share the same host
+    // s1 & s3 share the same host -> must serialize!
     expect(k1.some((k) => k3.includes(k))).toBe(true)
   })
 

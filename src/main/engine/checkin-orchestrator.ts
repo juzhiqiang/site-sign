@@ -561,33 +561,38 @@ export class CheckinOrchestrator {
         github: true
       }
 
-      for (const provider of neededProviders) {
-        if (signal.aborted) break
-        const label = provider === 'linuxdo' ? 'Linux.do' : 'GitHub'
+      if (neededProviders.size > 0 && !signal.aborted) {
+        const providerList = [...neededProviders]
+        const labels = providerList.map((p) => (p === 'linuxdo' ? 'Linux.do' : 'GitHub')).join(' & ')
         this.activeRun.currentStatus = 'checking_auth'
-        this.activeRun.currentSiteName = `预检 ${label} 登录状态`
+        this.activeRun.currentSiteName = `预检 ${labels} 登录状态`
         this.emit({ type: 'state', activeRun: this.getActiveRun() })
 
         const isScheduled = trigger === 'scheduled' || trigger === 'catchup'
-        const state = await this.identity.checkProvider(provider, {
-          force: isScheduled,
-          cacheMs: trigger === 'manual_single' ? 5 * 60_000 : 90_000,
-          cfAutoWaitSeconds: settings.cfAutoWaitSeconds,
-          cfManualTimeoutSeconds: settings.cfManualTimeoutSeconds,
-          autoHideAfterCf: settings.autoHideAfterCf,
-          alwaysShowWindow: settings.showRunnerWindowAlways,
-          signal
-        })
+        await Promise.all(
+          providerList.map(async (provider) => {
+            if (signal.aborted) return
+            const state = await this.identity.checkProvider(provider, {
+              force: isScheduled,
+              cacheMs: trigger === 'manual_single' ? 5 * 60_000 : 90_000,
+              cfAutoWaitSeconds: settings.cfAutoWaitSeconds,
+              cfManualTimeoutSeconds: settings.cfManualTimeoutSeconds,
+              autoHideAfterCf: settings.autoHideAfterCf,
+              alwaysShowWindow: settings.showRunnerWindowAlways,
+              signal
+            })
 
-        const isAuthed = state.status === 'authenticated'
-        providerValidity[provider] = isAuthed
-        if (!isAuthed) {
-          failedProviders.add(provider)
-        } else {
-          this.activeRun.readyToResumeProviders = this.activeRun.readyToResumeProviders.filter(
-            (p) => p !== provider
-          )
-        }
+            const isAuthed = state.status === 'authenticated'
+            providerValidity[provider] = isAuthed
+            if (!isAuthed) {
+              failedProviders.add(provider)
+            } else {
+              this.activeRun.readyToResumeProviders = this.activeRun.readyToResumeProviders.filter(
+                (p) => p !== provider
+              )
+            }
+          })
+        )
       }
 
       // 2. Process sites x accounts with conflict-aware concurrency

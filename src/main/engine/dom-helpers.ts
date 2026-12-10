@@ -1,12 +1,62 @@
 import type { BrowserWindow } from 'electron'
+import {
+  classifyCloudflareSignals,
+  getHeaderSignal,
+  hasTurnstileChallengeSubframe,
+  isFullPageCfTitle,
+  type CfDecision,
+  type CfDomProbe
+} from './cloudflare'
 
 /**
  * Shared in-page helper snippet enabling open Shadow DOM traversal and `>>>`
  * shadow-piercing selectors (e.g. `#ck-widget-host >>> #fab`).
+ * Uses a fast-path for standard light-DOM selectors and caches discovered shadow
+ * hosts per URL to avoid scanning thousands of light-DOM nodes on every poll tick.
  */
 const SHADOW_DOM_QUERY_HELPER_JS = `
 const collectShadowRoots = (root) => {
   const roots = [root];
+  if (root === document) {
+    const href = window.location.href || '';
+    const cached = window.__sitesignShadowHostCache;
+    if (cached && cached.href === href && Date.now() - cached.scannedAt < 2500) {
+      const seen = new Set();
+      // Always include direct children of documentElement/body in O(k) to catch late-mounted widgets
+      for (const container of [document.documentElement, document.body]) {
+        if (!container) continue;
+        for (const ch of container.children || []) {
+          if (ch && ch.shadowRoot && !seen.has(ch.shadowRoot)) {
+            seen.add(ch.shadowRoot);
+            roots.push(ch.shadowRoot);
+          }
+        }
+      }
+      for (const host of cached.hosts) {
+        if (host && host.isConnected && host.shadowRoot && !seen.has(host.shadowRoot)) {
+          seen.add(host.shadowRoot);
+          roots.push(host.shadowRoot);
+        }
+      }
+      return roots;
+    }
+    const foundHosts = [];
+    const stack = [document];
+    while (stack.length > 0) {
+      const cur = stack.pop();
+      let all = [];
+      try { all = cur.querySelectorAll('*'); } catch {}
+      for (const node of all) {
+        if (node && node.shadowRoot) {
+          foundHosts.push(node);
+          roots.push(node.shadowRoot);
+          stack.push(node.shadowRoot);
+        }
+      }
+    }
+    window.__sitesignShadowHostCache = { href, scannedAt: Date.now(), hosts: foundHosts };
+    return roots;
+  }
   const stack = [root];
   while (stack.length > 0) {
     const cur = stack.pop();
@@ -21,7 +71,7 @@ const collectShadowRoots = (root) => {
   }
   return roots;
 };
-const querySelectorAllDeep = (sel, startRoot = document) => {
+const querySelectorAllDeep = (sel, startRoot = document, includeShadowWhenLightMatched = true) => {
   if (!sel || !sel.trim()) return [];
   if (sel.includes('>>>')) {
     const segs = sel.split('>>>').map((s) => s.trim()).filter(Boolean);
@@ -44,6 +94,12 @@ const querySelectorAllDeep = (sel, startRoot = document) => {
       if (currentRoots.length === 0) return [];
     }
     return [];
+  }
+  if (!includeShadowWhenLightMatched) {
+    try {
+      const light = Array.from(startRoot.querySelectorAll(sel));
+      if (light.length > 0) return light;
+    } catch {}
   }
   const results = [];
   const seen = new Set();
@@ -219,6 +275,205 @@ export async function inspectPage(
   )
 }
 
+/**
+ * Combined single-IPC inspection of page content + Cloudflare / Turnstile status.
+ * Halves main<->renderer IPC round-trips during post-click polling loops.
+ */
+export async function inspectPageWithCf(
+  win: BrowserWindow,
+  params: {
+    loggedInSelector?: string
+    successKeywords: string[]
+    alreadySignedKeywords: string[]
+    failureKeywords?: string[]
+  }
+): Promise<{ page: PageInspectionResult; cf: CfDecision }> {
+  const nativeTitle = win.webContents.getTitle() || ''
+  const hasTurnstileSubframe = hasTurnstileChallengeSubframe(win)
+  const payload = JSON.stringify(params)
+  const raw = (await win.webContents.executeJavaScript(
+    `(() => {
+      ${SHADOW_DOM_QUERY_HELPER_JS}
+      const cfg = ${payload};
+      const collectVisibleShadowText = () => {
+        const chunks = [];
+        for (const root of collectShadowRoots(document)) {
+          if (root === document) continue;
+          const host = root.host;
+          if (host) {
+            const hostStyle = window.getComputedStyle(host);
+            if (hostStyle.display === 'none' || hostStyle.visibility === 'hidden') continue;
+          }
+          for (const child of root.children || []) {
+            if (!child || child.tagName === 'STYLE' || child.tagName === 'SCRIPT') continue;
+            const st = window.getComputedStyle(child);
+            const rect = child.getBoundingClientRect();
+            if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) continue;
+            if (rect.width <= 0 || rect.height <= 0) continue;
+            const t = (child.innerText || child.textContent || '').replace(/\\s+/g, ' ').trim();
+            if (t) chunks.push(t);
+          }
+        }
+        return chunks.join('\\n');
+      };
+      const lightBodyText = (document.body?.innerText || '').trim();
+      const shadowText = collectVisibleShadowText();
+      const bodyText = shadowText ? (lightBodyText ? lightBodyText + '\\n' + shadowText : shadowText) : lightBodyText;
+      const observedList = Array.isArray(window.__sitesignObservedTexts)
+        ? window.__sitesignObservedTexts.slice(-20)
+        : [];
+      const observed = observedList.join(' | ');
+      const combined = observed ? bodyText + '\\n' + observed : bodyText;
+      const lower = combined.toLowerCase();
+      const findMatch = (list) => {
+        for (const kw of list || []) {
+          if (kw && lower.includes(kw.toLowerCase())) return kw;
+        }
+        return undefined;
+      };
+      const hasLoggedInSelector = cfg.loggedInSelector
+        ? querySelectorAllDeep(cfg.loggedInSelector, document, false).length > 0
+        : false;
+      const pwdEl = document.querySelector('input[type="password"]');
+      const hasPasswordInput = Boolean(
+        pwdEl && pwdEl.getBoundingClientRect().height > 0 && window.getComputedStyle(pwdEl).display !== 'none'
+      );
+
+      // Inline CF DOM probe (same logic as probeWindowForCf)
+      const challengeSelectors = [
+        '#challenge-running',
+        '#challenge-stage',
+        '#cf-challenge-running',
+        '.cf-browser-verification',
+        'form#challenge-form',
+        '#turnstile-wrapper'
+      ];
+      const hasChallengeDom = challengeSelectors.some((sel) => Boolean(document.querySelector(sel)));
+      const isCfVisible = (el) => {
+        if (!el) return false;
+        const rect = el.getBoundingClientRect();
+        const style = window.getComputedStyle(el);
+        return rect.width > 10 && rect.height > 10 && style.visibility !== 'hidden' && style.display !== 'none';
+      };
+      const turnstileEls = Array.from(document.querySelectorAll(
+        'iframe[src*="challenges.cloudflare.com"], .cf-turnstile, [data-cf-turnstile], [data-sitesign-turnstile]'
+      ));
+      let hasTurnstileWidget = turnstileEls.length > 0;
+      let turnstileVisible = turnstileEls.some(isCfVisible);
+      const tokenInputs = Array.from(
+        document.querySelectorAll('input[name="cf-turnstile-response"], input[data-cf-turnstile-response]')
+      );
+      const turnstileSolved = tokenInputs.some(
+        (inp) => typeof inp.value === 'string' && inp.value.trim().length > 0
+      );
+      if (!turnstileVisible && tokenInputs.length > 0) {
+        hasTurnstileWidget = true;
+        for (const inp of tokenInputs) {
+          let parent = inp.parentElement;
+          for (let depth = 0; depth < 3 && parent; depth += 1) {
+            if (isCfVisible(parent)) {
+              turnstileVisible = true;
+              break;
+            }
+            parent = parent.parentElement;
+          }
+          if (turnstileVisible) break;
+        }
+      }
+
+      return {
+        page: {
+          url: window.location.href || '',
+          title: document.title || '',
+          bodyText: combined.slice(0, 6000),
+          observedTexts: observedList,
+          hasLoggedInSelector,
+          hasPasswordInput,
+          matchedAlready: findMatch(cfg.alreadySignedKeywords),
+          matchedSuccess: findMatch(cfg.successKeywords),
+          matchedFailure: findMatch(cfg.failureKeywords)
+        },
+        cfProbe: {
+          title: document.title || '',
+          url: window.location.href || '',
+          readyState: document.readyState || 'loading',
+          hasChallengeDom,
+          hasTurnstileWidget,
+          turnstileVisible,
+          turnstileSolved,
+          bodySnippet: lightBodyText.slice(0, 2000)
+        }
+      };
+    })()`,
+    true
+  )) as { page: PageInspectionResult; cfProbe: CfDomProbe }
+
+  let cf: CfDecision
+  if (isFullPageCfTitle(nativeTitle)) {
+    cf = { kind: 'js_challenge', reason: `检测到 Cloudflare 安全检查页 (${nativeTitle})` }
+  } else {
+    const headerSignal = getHeaderSignal(win.webContents.id)
+    cf = classifyCloudflareSignals(
+      { ...raw.cfProbe, hasTurnstileSubframe },
+      headerSignal
+    )
+  }
+  return { page: raw.page, cf }
+}
+
+/**
+ * Lightweight check used by smart early-exit settle wait to skip redundant fixed delays
+ * once a target action button, logged-in marker, or login form is already mounted.
+ */
+export async function isActionTargetMounted(
+  win: BrowserWindow,
+  params: {
+    buttonSelector?: string
+    buttonText?: string
+    loggedInSelector?: string
+  }
+): Promise<boolean> {
+  if (win.isDestroyed()) return false
+  const payload = JSON.stringify({
+    buttonSelector: params.buttonSelector?.trim() || '',
+    buttonText: params.buttonText?.trim() || '',
+    loggedInSelector: params.loggedInSelector?.trim() || ''
+  })
+  try {
+    return (await win.webContents.executeJavaScript(
+      `(() => {
+        ${SHADOW_DOM_QUERY_HELPER_JS}
+        const cfg = ${payload};
+        const isVis = (el) => {
+          if (!el) return false;
+          const r = el.getBoundingClientRect();
+          const s = window.getComputedStyle(el);
+          return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && !el.disabled;
+        };
+        if (cfg.loggedInSelector && querySelectorAllDeep(cfg.loggedInSelector, document, false).some(isVis)) {
+          return true;
+        }
+        if (cfg.buttonSelector && querySelectorAllDeep(cfg.buttonSelector, document, false).some(isVis)) {
+          return true;
+        }
+        if (cfg.buttonText) {
+          const needle = cfg.buttonText.toLowerCase();
+          const maxLen = Math.max(28, needle.length + 20);
+          const btns = Array.from(document.querySelectorAll('button, [role="button"], input[type="submit"], input[type="button"]')).filter(isVis);
+          for (const el of btns) {
+            const label = (el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+            if (label && label.length <= maxLen && label.includes(needle)) return true;
+          }
+        }
+        return false;
+      })()`,
+      true
+    )) as boolean
+  } catch {
+    return false
+  }
+}
+
 export async function clickBySelectorOrText(
   win: BrowserWindow,
   selector?: string,
@@ -287,28 +542,13 @@ export async function clickBySelectorOrText(
 
       if (text) {
         const needle = text.toLowerCase();
-        // Prefer light-DOM real buttons first, then open Shadow DOM buttons (e.g. floating check-in widgets),
-        // then links — so injected Shadow DOM widgets never hijack a page's own primary button.
-        const lightButtons = Array.from(
-          document.querySelectorAll('button, [role="button"], input[type="submit"], input[type="button"]')
-        ).filter(isVisible);
-        const lightButtonSet = new Set(lightButtons);
-        const shadowButtons = querySelectorAllDeep(
-          'button, [role="button"], input[type="submit"], input[type="button"]'
-        ).filter((el) => !lightButtonSet.has(el) && isVisible(el));
-        const lightLinks = Array.from(document.querySelectorAll('a')).filter(isVisible);
-        const lightLinkSet = new Set(lightLinks);
-        const shadowLinks = querySelectorAllDeep('a').filter(
-          (el) => !lightLinkSet.has(el) && isVisible(el)
-        );
-        const pools = [lightButtons, shadowButtons, lightLinks, shadowLinks];
         const maxPartialLen = Math.max(28, needle.length + 20);
-        for (const candidates of pools) {
+        const matchInPool = (candidates) => {
           const exact = candidates.find((el) => {
             const label = (el.innerText || el.textContent || el.value || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().toLowerCase();
             return label === needle && !isExcluded(label);
           });
-          if (exact) return registerTarget(exact);
+          if (exact) return exact;
           const partials = candidates
             .map((el) => ({
               el,
@@ -316,8 +556,35 @@ export async function clickBySelectorOrText(
             }))
             .filter((item) => item.label.includes(needle) && item.label.length <= maxPartialLen && !isExcluded(item.label))
             .sort((a, b) => a.label.length - b.label.length);
-          if (partials.length > 0) return registerTarget(partials[0].el);
-        }
+          return partials.length > 0 ? partials[0].el : null;
+        };
+
+        // Fast-path: check light-DOM buttons first before ever scanning Shadow DOM roots
+        const lightButtons = Array.from(
+          document.querySelectorAll('button, [role="button"], input[type="submit"], input[type="button"]')
+        ).filter(isVisible);
+        const hitLightBtn = matchInPool(lightButtons);
+        if (hitLightBtn) return registerTarget(hitLightBtn);
+
+        // Next check open Shadow DOM buttons (e.g. floating check-in widgets like #ck-widget-host)
+        const lightButtonSet = new Set(lightButtons);
+        const shadowButtons = querySelectorAllDeep(
+          'button, [role="button"], input[type="submit"], input[type="button"]'
+        ).filter((el) => !lightButtonSet.has(el) && isVisible(el));
+        const hitShadowBtn = matchInPool(shadowButtons);
+        if (hitShadowBtn) return registerTarget(hitShadowBtn);
+
+        // Fallback to light-DOM links, then Shadow DOM links
+        const lightLinks = Array.from(document.querySelectorAll('a')).filter(isVisible);
+        const hitLightLink = matchInPool(lightLinks);
+        if (hitLightLink) return registerTarget(hitLightLink);
+
+        const lightLinkSet = new Set(lightLinks);
+        const shadowLinks = querySelectorAllDeep('a').filter(
+          (el) => !lightLinkSet.has(el) && isVisible(el)
+        );
+        const hitShadowLink = matchInPool(shadowLinks);
+        if (hitShadowLink) return registerTarget(hitShadowLink);
       }
 
       return { found: false };

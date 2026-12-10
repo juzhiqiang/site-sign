@@ -111,8 +111,10 @@ export class IdentityManager {
   }
 
   async checkAll(force: boolean = true): Promise<Record<IdentityProvider, IdentityState>> {
-    await this.checkProvider('linuxdo', { force })
-    await this.checkProvider('github', { force })
+    await Promise.all([
+      this.checkProvider('linuxdo', { force }),
+      this.checkProvider('github', { force })
+    ])
     return this.getStates()
   }
 

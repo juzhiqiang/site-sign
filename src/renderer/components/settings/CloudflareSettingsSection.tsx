@@ -40,8 +40,8 @@ export function CloudflareSettingsSection({
       />
 
       <SettingNumberRow
-        title="批量执行最大并发路数（跨域名/跨分区）"
-        description="仅对不同域名且不同会话分区的站点启用并行（推荐 2，范围 1 到 3）；同域多账号或同会话分区始终严格串行。"
+        title="批量执行最大并发路数（跨域名并行）"
+        description="不同域名站点可同时并行执行（支持多个 Linux.do / GitHub 站点各自独立窗口并行，推荐 2，范围 1 到 3）；同域名与同站多账号始终严格串行。"
         value={settings.batchConcurrency ?? 2}
         min={1}
         max={3}
