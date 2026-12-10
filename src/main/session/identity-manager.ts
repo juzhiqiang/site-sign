@@ -191,60 +191,65 @@ export class IdentityManager {
     }
 
     // Stage 2: BrowserWindow + CF state machine fallback
-    const win = this.runner.ensureWindow(
+    const lease = this.runner.acquireWindow(
       linuxdoPartition,
       Boolean(options?.alwaysShowWindow)
     )
-    await this.runner.navigate(win, `${linuxdoBaseUrl}/`)
-    await waitForPageReadyAndClearCF(win, {
-      siteName: 'Linux.do 身份检查',
-      autoWaitSeconds: options?.cfAutoWaitSeconds ?? 12,
-      manualTimeoutSeconds: options?.cfManualTimeoutSeconds ?? 180,
-      autoHideAfterCf: options?.autoHideAfterCf ?? true,
-      alwaysShowWindow: Boolean(options?.alwaysShowWindow),
-      signal: options?.signal,
-      onManualRequired: (reason) => this.onAttention?.('linuxdo', reason)
-    })
+    const { win } = lease
+    try {
+      await this.runner.navigate(win, `${linuxdoBaseUrl}/`)
+      await waitForPageReadyAndClearCF(win, {
+        siteName: 'Linux.do 身份检查',
+        autoWaitSeconds: options?.cfAutoWaitSeconds ?? 12,
+        manualTimeoutSeconds: options?.cfManualTimeoutSeconds ?? 180,
+        autoHideAfterCf: options?.autoHideAfterCf ?? true,
+        alwaysShowWindow: Boolean(options?.alwaysShowWindow),
+        signal: options?.signal,
+        onManualRequired: (reason) => this.onAttention?.('linuxdo', reason)
+      })
 
-    const result = (await win.webContents.executeJavaScript(
-      `(async () => {
-        try {
-          const r = await fetch('/session/current.json', {
-            credentials: 'include',
-            headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
-          });
-          if (r.ok) {
-            const j = await r.json();
-            if (j?.current_user?.username) {
-              return { authenticated: true, username: j.current_user.username };
+      const result = (await win.webContents.executeJavaScript(
+        `(async () => {
+          try {
+            const r = await fetch('/session/current.json', {
+              credentials: 'include',
+              headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+            });
+            if (r.ok) {
+              const j = await r.json();
+              if (j?.current_user?.username) {
+                return { authenticated: true, username: j.current_user.username };
+              }
             }
+          } catch {}
+          const userEl = document.querySelector('#current-user, [data-current-user]');
+          if (userEl || document.documentElement.classList.contains('logged-in')) {
+            const name = userEl?.getAttribute('data-current-user') || userEl?.getAttribute('aria-label') || '已登录用户';
+            return { authenticated: true, username: name };
           }
-        } catch {}
-        const userEl = document.querySelector('#current-user, [data-current-user]');
-        if (userEl || document.documentElement.classList.contains('logged-in')) {
-          const name = userEl?.getAttribute('data-current-user') || userEl?.getAttribute('aria-label') || '已登录用户';
-          return { authenticated: true, username: name };
-        }
-        return { authenticated: false };
-      })()`,
-      true
-    )) as { authenticated: boolean; username?: string }
+          return { authenticated: false };
+        })()`,
+        true
+      )) as { authenticated: boolean; username?: string }
 
-    if (result.authenticated) {
+      if (result.authenticated) {
+        return this.setState('linuxdo', {
+          provider: 'linuxdo',
+          status: 'authenticated',
+          username: result.username,
+          checkedAt: new Date().toISOString()
+        })
+      }
+
       return this.setState('linuxdo', {
         provider: 'linuxdo',
-        status: 'authenticated',
-        username: result.username,
-        checkedAt: new Date().toISOString()
+        status: 'unauthenticated',
+        checkedAt: new Date().toISOString(),
+        error: 'Linux.do 未登录或会话已过期'
       })
+    } finally {
+      this.runner.releaseWindow(lease, Boolean(options?.alwaysShowWindow))
     }
-
-    return this.setState('linuxdo', {
-      provider: 'linuxdo',
-      status: 'unauthenticated',
-      checkedAt: new Date().toISOString(),
-      error: 'Linux.do 未登录或会话已过期'
-    })
   }
 
   private async checkGitHub(options?: {
@@ -300,49 +305,54 @@ export class IdentityManager {
       // fall through to window check
     }
 
-    const win = this.runner.ensureWindow(
+    const lease = this.runner.acquireWindow(
       githubPartition,
       Boolean(options?.alwaysShowWindow)
     )
-    await this.runner.navigate(win, `${githubBaseUrl}/settings/profile`)
-    await waitForPageReadyAndClearCF(win, {
-      siteName: 'GitHub 身份检查',
-      autoWaitSeconds: options?.cfAutoWaitSeconds ?? 10,
-      manualTimeoutSeconds: options?.cfManualTimeoutSeconds ?? 180,
-      autoHideAfterCf: options?.autoHideAfterCf ?? true,
-      alwaysShowWindow: Boolean(options?.alwaysShowWindow),
-      signal: options?.signal,
-      onManualRequired: (reason) => this.onAttention?.('github', reason)
-    })
+    const { win } = lease
+    try {
+      await this.runner.navigate(win, `${githubBaseUrl}/settings/profile`)
+      await waitForPageReadyAndClearCF(win, {
+        siteName: 'GitHub 身份检查',
+        autoWaitSeconds: options?.cfAutoWaitSeconds ?? 10,
+        manualTimeoutSeconds: options?.cfManualTimeoutSeconds ?? 180,
+        autoHideAfterCf: options?.autoHideAfterCf ?? true,
+        alwaysShowWindow: Boolean(options?.alwaysShowWindow),
+        signal: options?.signal,
+        onManualRequired: (reason) => this.onAttention?.('github', reason)
+      })
 
-    const result = (await win.webContents.executeJavaScript(
-      `(() => {
-        const url = window.location.href;
-        if (url.includes('/login') || url.includes('/sessions')) {
-          return { authenticated: false };
-        }
-        const meta = document.querySelector('meta[name="user-login"]');
-        const username = meta?.getAttribute('content')?.trim() || '';
-        return { authenticated: Boolean(username), username };
-      })()`,
-      true
-    )) as { authenticated: boolean; username?: string }
+      const result = (await win.webContents.executeJavaScript(
+        `(() => {
+          const url = window.location.href;
+          if (url.includes('/login') || url.includes('/sessions')) {
+            return { authenticated: false };
+          }
+          const meta = document.querySelector('meta[name="user-login"]');
+          const username = meta?.getAttribute('content')?.trim() || '';
+          return { authenticated: Boolean(username), username };
+        })()`,
+        true
+      )) as { authenticated: boolean; username?: string }
 
-    if (result.authenticated) {
+      if (result.authenticated) {
+        return this.setState('github', {
+          provider: 'github',
+          status: 'authenticated',
+          username: result.username,
+          checkedAt: new Date().toISOString()
+        })
+      }
+
       return this.setState('github', {
         provider: 'github',
-        status: 'authenticated',
-        username: result.username,
-        checkedAt: new Date().toISOString()
+        status: 'unauthenticated',
+        checkedAt: new Date().toISOString(),
+        error: 'GitHub 未登录或会话已过期'
       })
+    } finally {
+      this.runner.releaseWindow(lease, Boolean(options?.alwaysShowWindow))
     }
-
-    return this.setState('github', {
-      provider: 'github',
-      status: 'unauthenticated',
-      checkedAt: new Date().toISOString(),
-      error: 'GitHub 未登录或会话已过期'
-    })
   }
 
   async openLoginWindow(provider: IdentityProvider): Promise<IdentityState> {

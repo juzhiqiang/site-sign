@@ -367,7 +367,8 @@ export class SiteExecutor {
     }
 
     const showVisible = Boolean(settings.showRunnerWindowAlways || ctx.forceVisible)
-    const win = this.runner.ensureWindow(partition, showVisible)
+    const lease = this.runner.acquireWindow(partition, showVisible)
+    const { win } = lease
 
     const waitCf = async (targetWin: BrowserWindow, stageLabel: string): Promise<void> => {
       const res = await waitForPageReadyAndClearCF(targetWin, {
@@ -465,7 +466,6 @@ export class SiteExecutor {
       if (effectiveSite.authType === 'linuxdo' || effectiveSite.authType === 'github') {
         return await this.performOAuthLogin(
           win,
-          partition,
           effectiveSite,
           effectiveSite.authType,
           waitCf,
@@ -1046,14 +1046,14 @@ export class SiteExecutor {
 
     try {
       if (outcome.status === 'failed' && !outcome.evidence) {
-        const targetWin = this.runner.getActivePopup(partition) ?? win
+        const targetWin = this.runner.getActivePopupFor(win) ?? win
         const evidence = await captureFailureEvidence(targetWin, ctx.evidenceDir, ctx.site.id)
         if (evidence) {
           outcome = { ...outcome, evidence }
         }
       }
     } finally {
-      this.runner.releasePartition(partition, settings.showRunnerWindowAlways)
+      this.runner.releaseWindow(lease, settings.showRunnerWindowAlways)
     }
 
     return outcome
@@ -1150,7 +1150,6 @@ export class SiteExecutor {
 
   private async performOAuthLogin(
     win: BrowserWindow,
-    partition: string,
     site: SiteConfig,
     provider: IdentityProvider,
     waitCf: (targetWin: BrowserWindow, stage: string) => Promise<void>,
@@ -1269,7 +1268,7 @@ export class SiteExecutor {
           pushLog('info', 'logging_in', `已点击「${modalTrigger.matchedLabel ?? '登录'}」，等待登录弹窗或 OAuth 跳转`)
           await sleep(450, signal)
           const postTriggerUrl = win.webContents.getURL()
-          if (isOAuthProviderAuthorizeUrl(postTriggerUrl) || Boolean(this.runner.getActivePopup(partition))) {
+          if (isOAuthProviderAuthorizeUrl(postTriggerUrl) || Boolean(this.runner.getActivePopupFor(win))) {
             alreadyOnOAuthFlow = true
           } else {
             const modalTerms = await checkTermsAgreementsIfPresent(win)
@@ -1286,7 +1285,7 @@ export class SiteExecutor {
           if (
             isOAuthProviderAuthorizeUrl(curUrl) ||
             isRedirectedToProviderLogin(curUrl, provider) ||
-            Boolean(this.runner.getActivePopup(partition))
+            Boolean(this.runner.getActivePopupFor(win))
           ) {
             alreadyOnOAuthFlow = true
             break
@@ -1334,7 +1333,7 @@ export class SiteExecutor {
 
     while (Date.now() < deadline) {
       await sleep(450, signal)
-      const popup = this.runner.getActivePopup(partition)
+      const popup = this.runner.getActivePopupFor(win)
       const activeWin = popup ?? win
       if (activeWin.isDestroyed()) continue
 
@@ -1396,7 +1395,7 @@ export class SiteExecutor {
             `检测到 OAuth 跳转缺少有效 client_id（站点配置尚未加载完成），等待页面就绪后重试`
           )
           if (popup) {
-            this.runner.closePopups(partition)
+            this.runner.closePopupsFor(win)
           } else {
             const retryLoginUrl = site.loginUrl || site.siteUrl
             await this.runner.navigate(win, retryLoginUrl)
@@ -1450,7 +1449,7 @@ export class SiteExecutor {
 
       if (popup && !popup.isDestroyed() && hasReturnedLoggedIn(currentUrl)) {
         await sleep(500, signal)
-        this.runner.closePopups(partition)
+        this.runner.closePopupsFor(win)
         pushLog('info', 'logging_in', `已通过 ${label} OAuth 弹窗完成目标站登录`)
         return 'ok'
       }
@@ -1459,7 +1458,7 @@ export class SiteExecutor {
         const mainUrl = win.webContents.getURL()
         if (
           hasReturnedLoggedIn(mainUrl) &&
-          !this.runner.getActivePopup(partition) &&
+          !this.runner.getActivePopupFor(win) &&
           (!startedOnNonLoginUrl || sawOAuthNavigation)
         ) {
           if (startedOnNonLoginUrl) {
@@ -1471,7 +1470,7 @@ export class SiteExecutor {
       }
     }
 
-    const activeOnTimeout = this.runner.getActivePopup(partition) ?? win
+    const activeOnTimeout = this.runner.getActivePopupFor(win) ?? win
     const diag = await inspectOAuthDiagnostics(activeOnTimeout)
     const diagParts: string[] = []
     if (lastObservedUrl) diagParts.push(`停留页面: ${sanitizeUrlForLog(lastObservedUrl)}`)

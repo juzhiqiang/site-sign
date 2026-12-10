@@ -1,15 +1,24 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { hasAutoCheckinTarget } from '../shared/site-utils'
 import type { PickedElementResult, SiteConfig, SitePreset, SiteUpsertInput } from '../shared/types'
 import { ActionBanner } from './components/ActionBanner'
-import { EmbeddedBrowserView } from './components/EmbeddedBrowserView'
 import { IdentityHealthStrip } from './components/IdentityHealthStrip'
-import { LogsView } from './components/logs/LogsView'
-import { SettingsView } from './components/settings/SettingsView'
-import { SiteDrawer } from './components/site-drawer/SiteDrawer'
 import { SitesWorkspace } from './components/sites/SitesWorkspace'
 import { TopBar, type AppView, type ThemePreference } from './components/TopBar'
 import { useAppStore } from './hooks/useAppStore'
+
+const EmbeddedBrowserView = lazy(() =>
+  import('./components/EmbeddedBrowserView').then((m) => ({ default: m.EmbeddedBrowserView }))
+)
+const LogsView = lazy(() =>
+  import('./components/logs/LogsView').then((m) => ({ default: m.LogsView }))
+)
+const SettingsView = lazy(() =>
+  import('./components/settings/SettingsView').then((m) => ({ default: m.SettingsView }))
+)
+const SiteDrawer = lazy(() =>
+  import('./components/site-drawer/SiteDrawer').then((m) => ({ default: m.SiteDrawer }))
+)
 
 const THEME_STORAGE_KEY = 'sitesign-theme'
 
@@ -283,55 +292,59 @@ export function App() {
         />
       )}
 
-      {activeView === 'browser' && snapshot.embeddedBrowser.open && (
-        <EmbeddedBrowserView
-          browser={snapshot.embeddedBrowser}
-          sites={snapshot.sites}
-          dailyStatus={snapshot.dailyStatus}
-          onBackToSites={() => setActiveView('sites')}
-          onSelectSite={(id) => void handleOpenSiteEmbedded(id)}
-          onNavigate={(url) => void store.navigateEmbeddedBrowser(url)}
-          onAction={(action) => void store.embeddedBrowserAction(action)}
-          onTogglePicker={(enabled) => void store.setEmbeddedBrowserPicker(enabled)}
-          onApplyPicked={handleApplyPickedElement}
-          onClose={() => void handleCloseEmbeddedBrowser()}
-          onMarkManualSigned={(id) => void store.markManualSigned(id)}
-          onBoundsChange={(bounds) => void store.setEmbeddedBrowserBounds(bounds)}
-        />
-      )}
+      <Suspense fallback={null}>
+        {activeView === 'browser' && snapshot.embeddedBrowser.open && (
+          <EmbeddedBrowserView
+            browser={snapshot.embeddedBrowser}
+            sites={snapshot.sites}
+            dailyStatus={snapshot.dailyStatus}
+            onBackToSites={() => setActiveView('sites')}
+            onSelectSite={(id) => void handleOpenSiteEmbedded(id)}
+            onNavigate={(url) => void store.navigateEmbeddedBrowser(url)}
+            onAction={(action) => void store.embeddedBrowserAction(action)}
+            onTogglePicker={(enabled) => void store.setEmbeddedBrowserPicker(enabled)}
+            onApplyPicked={handleApplyPickedElement}
+            onClose={() => void handleCloseEmbeddedBrowser()}
+            onMarkManualSigned={(id) => void store.markManualSigned(id)}
+            onBoundsChange={(bounds) => void store.setEmbeddedBrowserBounds(bounds)}
+          />
+        )}
 
-      {activeView === 'logs' && (
-        <LogsView
-          sites={snapshot.sites}
-          runs={snapshot.runs}
-          today={snapshot.today}
-          activeRun={snapshot.activeRun}
-          liveLogs={store.liveLogs}
-          onClearLogs={() => void store.clearLogs()}
-          onRunSingle={(id) => void store.runSingle(id)}
-          onEditSite={handleOpenEditSite}
-        />
-      )}
+        {activeView === 'logs' && (
+          <LogsView
+            sites={snapshot.sites}
+            runs={snapshot.runs}
+            today={snapshot.today}
+            activeRun={snapshot.activeRun}
+            liveLogs={store.liveLogs}
+            onClearLogs={() => void store.clearLogs()}
+            onRunSingle={(id) => void store.runSingle(id)}
+            onEditSite={handleOpenEditSite}
+          />
+        )}
 
-      {activeView === 'settings' && (
-        <SettingsView
-          settings={snapshot.settings}
-          onUpdateSettings={store.updateSettings}
-          onClearBrowserCache={store.clearBrowserCache}
-          onRefreshSnapshot={store.refreshSnapshot}
-        />
-      )}
+        {activeView === 'settings' && (
+          <SettingsView
+            settings={snapshot.settings}
+            onUpdateSettings={store.updateSettings}
+            onClearBrowserCache={store.clearBrowserCache}
+            onRefreshSnapshot={store.refreshSnapshot}
+          />
+        )}
 
-      <SiteDrawer
-        open={drawerOpen}
-        sessionKey={drawerSession}
-        editingSite={editingSite}
-        initialPreset={drawerPreset}
-        isAnyRunActive={snapshot.activeRun.running}
-        onClose={() => setDrawerOpen(false)}
-        onSave={store.upsertSite}
-        onDryRun={store.dryRunSite}
-      />
+        {(drawerOpen || drawerSession > 0) && (
+          <SiteDrawer
+            open={drawerOpen}
+            sessionKey={drawerSession}
+            editingSite={editingSite}
+            initialPreset={drawerPreset}
+            isAnyRunActive={snapshot.activeRun.running}
+            onClose={() => setDrawerOpen(false)}
+            onSave={store.upsertSite}
+            onDryRun={store.dryRunSite}
+          />
+        )}
+      </Suspense>
     </div>
   )
 }

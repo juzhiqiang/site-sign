@@ -1,70 +1,135 @@
+import crypto from 'crypto'
 import { BrowserWindow } from 'electron'
 import { attachCfHeaderTracker, clearHeaderSignal } from './cloudflare'
 import { getConfiguredBrowserSession, SHARED_BROWSER_PARTITION } from '../session/browser-session'
 import { applyWindowIcon, createAppWindowIcon } from '../utils/app-icon'
 
-const MAX_POOLED_WINDOWS = 6
+const MAX_POOLED_WINDOWS = 4
+const IDLE_WINDOW_TTL_MS = 120_000
+const IDLE_SWEEP_INTERVAL_MS = 30_000
+
+export interface WindowLease {
+  id: string
+  partition: string
+  win: BrowserWindow
+}
+
+interface PooledWindowEntry {
+  id: string
+  partition: string
+  win: BrowserWindow
+  inUse: boolean
+  lastUsedAt: number
+}
 
 export class RunnerWindowManager {
-  private readonly windowsByPartition = new Map<string, BrowserWindow>()
-  private readonly popupsByPartition = new Map<string, Set<BrowserWindow>>()
-  private readonly activePartitions = new Set<string>()
+  private readonly pool: PooledWindowEntry[] = []
+  private readonly popupsByOwner = new WeakMap<BrowserWindow, Set<BrowserWindow>>()
+  private readonly allPopups = new Set<BrowserWindow>()
   private activeWin: BrowserWindow | null = null
+  private idleSweepTimer: NodeJS.Timeout | null = null
 
-  private getPartitionPopups(partition: string): Set<BrowserWindow> {
-    let set = this.popupsByPartition.get(partition)
+  private getOwnerPopups(owner: BrowserWindow): Set<BrowserWindow> {
+    let set = this.popupsByOwner.get(owner)
     if (!set) {
       set = new Set<BrowserWindow>()
-      this.popupsByPartition.set(partition, set)
+      this.popupsByOwner.set(owner, set)
     }
     return set
   }
 
-  ensureWindow(partition: string = SHARED_BROWSER_PARTITION, visible: boolean = false): BrowserWindow {
-    this.activePartitions.add(partition)
-    const existing = this.windowsByPartition.get(partition)
-    if (existing && !existing.isDestroyed()) {
-      // Touch LRU order
-      this.windowsByPartition.delete(partition)
-      this.windowsByPartition.set(partition, existing)
+  private ensureIdleSweeper(): void {
+    if (this.idleSweepTimer) return
+    this.idleSweepTimer = setInterval(() => {
+      this.evictExpiredIdleWindows()
+    }, IDLE_SWEEP_INTERVAL_MS)
+  }
 
-      // Hide previously active window only if its partition is NOT actively executing concurrently
-      if (this.activeWin && this.activeWin !== existing && !this.activeWin.isDestroyed()) {
-        const prevPart = this.findPartitionForWindow(this.activeWin)
-        if (!prevPart || !this.activePartitions.has(prevPart)) {
-          this.activeWin.hide()
+  private stopIdleSweeperIfEmpty(): void {
+    if (this.pool.length === 0 && this.idleSweepTimer) {
+      clearInterval(this.idleSweepTimer)
+      this.idleSweepTimer = null
+    }
+  }
+
+  private evictExpiredIdleWindows(): void {
+    const now = Date.now()
+    for (let i = this.pool.length - 1; i >= 0; i -= 1) {
+      const entry = this.pool[i]
+      if (entry.win.isDestroyed()) {
+        this.pool.splice(i, 1)
+        continue
+      }
+      if (!entry.inUse && !entry.win.isVisible() && now - entry.lastUsedAt >= IDLE_WINDOW_TTL_MS) {
+        this.pool.splice(i, 1)
+        this.closePopupsFor(entry.win)
+        if (this.activeWin === entry.win) {
+          this.activeWin = null
         }
+        entry.win.destroy()
       }
-      this.activeWin = existing
-      if (visible && !existing.isVisible()) {
-        existing.show()
+    }
+    this.stopIdleSweeperIfEmpty()
+  }
+
+  private pruneDestroyedEntries(): void {
+    for (let i = this.pool.length - 1; i >= 0; i -= 1) {
+      if (this.pool[i].win.isDestroyed()) {
+        this.pool.splice(i, 1)
       }
-      return existing
+    }
+  }
+
+  /**
+   * Acquire an exclusive BrowserWindow lease for the given session partition.
+   * Multiple concurrent leases may share the same partition (e.g. distinct hosts under
+   * `persist:sitesign-linuxdo`) because each lease owns its own BrowserWindow and OAuth popups.
+   */
+  acquireWindow(
+    partition: string = SHARED_BROWSER_PARTITION,
+    visible: boolean = false
+  ): WindowLease {
+    this.pruneDestroyedEntries()
+    this.ensureIdleSweeper()
+
+    // Reuse an idle pooled window for the exact same partition if available
+    const idleIdx = this.pool.findIndex(
+      (entry) => !entry.inUse && entry.partition === partition && !entry.win.isDestroyed()
+    )
+    if (idleIdx >= 0) {
+      const entry = this.pool[idleIdx]
+      entry.inUse = true
+      entry.lastUsedAt = Date.now()
+      this.closePopupsFor(entry.win)
+      try {
+        entry.win.webContents.setBackgroundThrottling(false)
+      } catch {
+        // ignore if unsupported
+      }
+      this.activeWin = entry.win
+      if (visible && !entry.win.isVisible()) {
+        entry.win.show()
+      }
+      return { id: entry.id, partition: entry.partition, win: entry.win }
     }
 
-    // Hide previously active idle window and close stale popups only for this partition
-    if (this.activeWin && !this.activeWin.isDestroyed()) {
-      const prevPart = this.findPartitionForWindow(this.activeWin)
-      if (!prevPart || !this.activePartitions.has(prevPart)) {
-        this.activeWin.hide()
-      }
-    }
-    this.closePopups(partition)
-
-    // Evict oldest idle pooled window if over limit (never evict actively running partitions)
-    while (this.windowsByPartition.size >= MAX_POOLED_WINDOWS) {
-      let evicted = false
-      for (const [key, candidateWin] of this.windowsByPartition.entries()) {
-        if (this.activePartitions.has(key)) continue
-        this.windowsByPartition.delete(key)
-        this.closePopups(key)
-        if (!candidateWin.isDestroyed()) {
-          candidateWin.destroy()
+    // Evict oldest idle pooled window if over pool cap (never evict in-use windows)
+    while (this.pool.length >= MAX_POOLED_WINDOWS) {
+      let oldestIdleIdx = -1
+      let oldestTime = Infinity
+      for (let i = 0; i < this.pool.length; i += 1) {
+        const cand = this.pool[i]
+        if (!cand.inUse && cand.lastUsedAt < oldestTime) {
+          oldestTime = cand.lastUsedAt
+          oldestIdleIdx = i
         }
-        evicted = true
-        break
       }
-      if (!evicted) break
+      if (oldestIdleIdx < 0) break
+      const [evicted] = this.pool.splice(oldestIdleIdx, 1)
+      this.closePopupsFor(evicted.win)
+      if (!evicted.win.isDestroyed()) {
+        evicted.win.destroy()
+      }
     }
 
     const ses = getConfiguredBrowserSession(partition)
@@ -109,104 +174,113 @@ export class RunnerWindowManager {
 
     win.webContents.on('did-create-window', (childWin) => {
       applyWindowIcon(childWin)
-      const popups = this.getPartitionPopups(partition)
-      popups.add(childWin)
+      const ownerPopups = this.getOwnerPopups(win)
+      ownerPopups.add(childWin)
+      this.allPopups.add(childWin)
       attachCfHeaderTracker(childWin.webContents.session)
       childWin.once('closed', () => {
-        popups.delete(childWin)
+        ownerPopups.delete(childWin)
+        this.allPopups.delete(childWin)
       })
     })
 
+    const leaseId = crypto.randomUUID()
+    const entry: PooledWindowEntry = {
+      id: leaseId,
+      partition,
+      win,
+      inUse: true,
+      lastUsedAt: Date.now()
+    }
+
     win.on('closed', () => {
-      if (this.windowsByPartition.get(partition) === win) {
-        this.windowsByPartition.delete(partition)
-      }
-      this.activePartitions.delete(partition)
+      const idx = this.pool.findIndex((p) => p.id === leaseId)
+      if (idx >= 0) this.pool.splice(idx, 1)
       if (this.activeWin === win) {
         this.activeWin = null
       }
+      this.stopIdleSweeperIfEmpty()
     })
 
-    this.windowsByPartition.set(partition, win)
+    this.pool.push(entry)
     this.activeWin = win
-    return win
+    return { id: leaseId, partition, win }
   }
 
-  private findPartitionForWindow(win: BrowserWindow): string | undefined {
-    for (const [part, w] of this.windowsByPartition.entries()) {
-      if (w === win) return part
+  /**
+   * Release a window lease after an execution finishes: closes its popups, hides the window
+   * (unless keepVisible is set), re-enables Chromium background throttling, and navigates
+   * to `about:blank` to immediately reclaim third-party SPA DOM/V8 memory & timers.
+   */
+  releaseWindow(lease: WindowLease, keepVisible: boolean = false): void {
+    const entry = this.pool.find((p) => p.id === lease.id)
+    this.closePopupsFor(lease.win)
+
+    if (entry) {
+      entry.inUse = false
+      entry.lastUsedAt = Date.now()
+    }
+
+    if (!keepVisible && !lease.win.isDestroyed()) {
+      if (lease.win.isVisible()) {
+        lease.win.hide()
+      }
+      try {
+        lease.win.webContents.setBackgroundThrottling(true)
+      } catch {
+        // ignore if unsupported
+      }
+      const currentUrl = lease.win.webContents.getURL()
+      if (currentUrl && currentUrl !== 'about:blank') {
+        void lease.win.loadURL('about:blank').catch(() => {})
+      }
+    }
+  }
+
+  /** Return the active child popup spawned by a specific owner BrowserWindow */
+  getActivePopupFor(owner: BrowserWindow): BrowserWindow | undefined {
+    const popups = this.popupsByOwner.get(owner)
+    if (!popups) return undefined
+    for (const popup of popups) {
+      if (!popup.isDestroyed()) return popup
     }
     return undefined
   }
 
-  getActivePopup(partition?: string): BrowserWindow | undefined {
-    if (partition) {
-      const popups = this.popupsByPartition.get(partition)
-      if (!popups) return undefined
-      for (const popup of popups) {
-        if (!popup.isDestroyed()) return popup
-      }
-      return undefined
-    }
-    for (const popups of this.popupsByPartition.values()) {
-      for (const popup of popups) {
-        if (!popup.isDestroyed()) return popup
-      }
+  getActivePopup(): BrowserWindow | undefined {
+    for (const popup of this.allPopups) {
+      if (!popup.isDestroyed()) return popup
     }
     return undefined
   }
 
-  getWindow(partition?: string): BrowserWindow | null {
-    if (partition) {
-      const w = this.windowsByPartition.get(partition)
-      if (w && !w.isDestroyed()) return w
-      return null
+  getWindow(): BrowserWindow | null {
+    for (const entry of this.pool) {
+      if (!entry.win.isDestroyed() && entry.win.isVisible()) return entry.win
     }
     if (this.activeWin && !this.activeWin.isDestroyed()) return this.activeWin
-    for (const w of this.windowsByPartition.values()) {
-      if (!w.isDestroyed()) return w
+    for (const entry of this.pool) {
+      if (!entry.win.isDestroyed()) return entry.win
     }
     return null
   }
 
-  focus(partition?: string): void {
-    const popup = this.getActivePopup(partition)
-    let target = popup ?? this.getWindow(partition)
-    if (!target || target.isDestroyed()) {
-      // Fallback: prefer any currently visible runner window (e.g. awaiting CF manual confirmation)
-      for (const w of this.windowsByPartition.values()) {
-        if (!w.isDestroyed() && w.isVisible()) {
-          target = w
-          break
-        }
-      }
-    }
+  focus(): void {
+    const popup = this.getActivePopup()
+    const target = popup ?? this.getWindow()
     if (!target || target.isDestroyed()) return
     if (target.isMinimized()) target.restore()
     target.show()
     target.focus()
   }
 
-  releasePartition(partition: string, keepVisible: boolean = false): void {
-    this.activePartitions.delete(partition)
-    this.closePopups(partition)
-    if (!keepVisible) {
-      const win = this.windowsByPartition.get(partition)
-      if (win && !win.isDestroyed() && win.isVisible()) {
-        win.hide()
-      }
-    }
-  }
-
   hide(): void {
-    for (const popups of this.popupsByPartition.values()) {
-      for (const popup of popups) {
-        if (!popup.isDestroyed()) popup.hide()
-      }
+    for (const popup of this.allPopups) {
+      if (!popup.isDestroyed()) popup.hide()
     }
-    for (const win of this.windowsByPartition.values()) {
-      if (!win.isDestroyed() && win.isVisible()) {
-        win.hide()
+    for (const entry of this.pool) {
+      if (!entry.win.isDestroyed() && entry.win.isVisible()) {
+        entry.win.hide()
       }
     }
   }
@@ -231,38 +305,39 @@ export class RunnerWindowManager {
     }
   }
 
-  closePopups(partition?: string): void {
-    if (partition) {
-      const popups = this.popupsByPartition.get(partition)
-      if (!popups) return
-      for (const popup of popups) {
-        if (!popup.isDestroyed()) {
-          popup.destroy()
-        }
+  closePopupsFor(owner: BrowserWindow): void {
+    const popups = this.popupsByOwner.get(owner)
+    if (!popups) return
+    for (const popup of popups) {
+      this.allPopups.delete(popup)
+      if (!popup.isDestroyed()) {
+        popup.destroy()
       }
-      popups.clear()
-      return
     }
-    for (const popups of this.popupsByPartition.values()) {
-      for (const popup of popups) {
-        if (!popup.isDestroyed()) {
-          popup.destroy()
-        }
+    popups.clear()
+  }
+
+  closePopups(): void {
+    for (const popup of this.allPopups) {
+      if (!popup.isDestroyed()) {
+        popup.destroy()
       }
-      popups.clear()
     }
+    this.allPopups.clear()
   }
 
   closeAll(): void {
+    if (this.idleSweepTimer) {
+      clearInterval(this.idleSweepTimer)
+      this.idleSweepTimer = null
+    }
     this.closePopups()
-    for (const win of this.windowsByPartition.values()) {
-      if (!win.isDestroyed()) {
-        win.destroy()
+    for (const entry of this.pool) {
+      if (!entry.win.isDestroyed()) {
+        entry.win.destroy()
       }
     }
-    this.windowsByPartition.clear()
-    this.popupsByPartition.clear()
-    this.activePartitions.clear()
+    this.pool.length = 0
     this.activeWin = null
   }
 }

@@ -3,8 +3,6 @@
   display: grid;
   grid-template-columns: clamp(300px, 24vw, 400px) 1fr;
   background-color: var(--surface-elevated);
-  backdrop-filter: var(--blur-sheet);
-  -webkit-backdrop-filter: var(--blur-sheet);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
@@ -392,8 +390,6 @@
 
 .settings-card {
   background-color: var(--surface-elevated);
-  backdrop-filter: var(--blur-sheet);
-  -webkit-backdrop-filter: var(--blur-sheet);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
