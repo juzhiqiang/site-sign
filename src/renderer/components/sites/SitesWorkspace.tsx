@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react'
-import { Plus } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Plus, Search, X } from 'lucide-react'
 import { computeSiteHealthSummaries } from '../../../shared/health-utils'
+import { matchesSiteSearch } from '../../../shared/site-utils'
 import type {
   ActiveRunState,
   AuthType,
@@ -54,7 +55,29 @@ export function SitesWorkspace({
   onMarkManualSigned
 }: SitesWorkspaceProps) {
   const [filter, setFilter] = useState<FilterKey>('all')
-  const filteredSites = filter === 'all' ? sites : sites.filter((s) => s.authType === filter)
+  const [searchQuery, setSearchQuery] = useState('')
+  const searchInputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        searchInputRef.current?.focus()
+        searchInputRef.current?.select()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
+  const searchMatchedSites = useMemo(
+    () => (searchQuery.trim() ? sites.filter((s) => matchesSiteSearch(s, searchQuery)) : sites),
+    [sites, searchQuery]
+  )
+  const filteredSites =
+    filter === 'all'
+      ? searchMatchedSites
+      : searchMatchedSites.filter((s) => s.authType === filter)
   const healthBySiteId = useMemo(
     () => new Map(computeSiteHealthSummaries(sites, runs, today, 7).map((h) => [h.siteId, h])),
     [sites, runs, today]
@@ -66,12 +89,46 @@ export function SitesWorkspace({
         <h1 className="page-title">站点签到列表</h1>
 
         <div className="workspace-controls">
+          <div className="site-search-box">
+            <Search size={14} strokeWidth={2} className="site-search-icon" aria-hidden="true" />
+            <input
+              ref={searchInputRef}
+              type="text"
+              className="site-search-input"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && searchQuery) {
+                  e.preventDefault()
+                  setSearchQuery('')
+                }
+              }}
+              placeholder="搜索站点 / 域名 / 备注 (Ctrl+K)"
+              aria-label="搜索已添加的站点"
+              data-testid="input-site-search"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className="site-search-clear"
+                onClick={() => {
+                  setSearchQuery('')
+                  searchInputRef.current?.focus()
+                }}
+                aria-label="清空搜索"
+                data-testid="btn-clear-site-search"
+              >
+                <X size={14} strokeWidth={2} />
+              </button>
+            )}
+          </div>
+
           <div className="segmented" role="tablist" aria-label="按认证方式筛选">
             {FILTERS.map((item) => {
               const count =
                 item.key === 'all'
-                  ? sites.length
-                  : sites.filter((s) => s.authType === item.key).length
+                  ? searchMatchedSites.length
+                  : searchMatchedSites.filter((s) => s.authType === item.key).length
               return (
                 <button
                   key={item.key}
@@ -101,7 +158,15 @@ export function SitesWorkspace({
 
       <div className="table-shell" tabIndex={0} role="region" aria-label="站点签到列表">
         {filteredSites.length === 0 ? (
-          <SitesEmptyState hasAnySites={sites.length > 0} onAddSite={onAddSite} />
+          <SitesEmptyState
+            hasAnySites={sites.length > 0}
+            searchQuery={searchQuery}
+            onClearSearch={() => {
+              setSearchQuery('')
+              setFilter('all')
+            }}
+            onAddSite={onAddSite}
+          />
         ) : (
           <table className="sites-table">
             <thead>

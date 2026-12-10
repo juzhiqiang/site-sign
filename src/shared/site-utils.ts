@@ -323,3 +323,42 @@ export function cookieBelongsToSiteHost(cookieDomain: string, siteHostname: stri
   if (c.endsWith(`.${h}`)) return true
   return false
 }
+
+const AUTH_SEARCH_ALIASES: Record<SiteConfig['authType'], string> = {
+  linuxdo: 'linuxdo linux.do',
+  github: 'github',
+  password: 'password 账密 账号密码',
+  manual: 'manual 手动 手动签到'
+}
+
+/**
+ * Multi-token case-insensitive quick search across site name, URLs, notes,
+ * credentials username, sub-accounts, and auth type aliases.
+ */
+export function matchesSiteSearch(site: SiteConfig, rawQuery: string): boolean {
+  const tokens = rawQuery
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+  if (tokens.length === 0) return true
+
+  const haystackParts: string[] = [
+    site.name,
+    site.siteUrl,
+    site.checkinUrl ?? '',
+    site.loginUrl ?? '',
+    site.notes ?? '',
+    site.loginRule.username ?? '',
+    AUTH_SEARCH_ALIASES[site.authType] ?? site.authType
+  ]
+
+  if (site.accounts) {
+    for (const acct of site.accounts) {
+      haystackParts.push(acct.label, acct.username ?? '', AUTH_SEARCH_ALIASES[acct.authType] ?? '')
+    }
+  }
+
+  const haystack = haystackParts.join(' ').toLowerCase()
+  return tokens.every((tok) => haystack.includes(tok))
+}

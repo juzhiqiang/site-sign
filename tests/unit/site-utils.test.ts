@@ -10,6 +10,7 @@ import {
   isHttpOrHttpsUrl,
   isSiteAutoCompletedToday,
   isSiteCompletedToday,
+  matchesSiteSearch,
   siteUsesProvider
 } from '../../src/shared/site-utils'
 import type { RunRecord, SiteConfig, SiteDailyStatus } from '../../src/shared/types'
@@ -215,5 +216,18 @@ describe('site-utils multi-account & validation helpers', () => {
     expect(cookieBelongsToSiteHost('notfreegg.app', 'freegg.app')).toBe(false)
     expect(cookieBelongsToSiteHost('github.com', 'freegg.app')).toBe(false)
     expect(cookieBelongsToSiteHost('linux.do', 'freegg.app')).toBe(false)
+  })
+
+  it('matches sites across name, URL, notes, sub-account labels, and multi-token queries', () => {
+    const notedSite: SiteConfig = {
+      ...multiAccountSite,
+      notes: '每日签到送额度'
+    }
+    expect(matchesSiteSearch(notedSite, '')).toBe(true)
+    expect(matchesSiteSearch(notedSite, 'multi.example')).toBe(true)
+    expect(matchesSiteSearch(notedSite, '账号二 u2')).toBe(true)
+    expect(matchesSiteSearch(notedSite, '每日签到 多账号')).toBe(true)
+    expect(matchesSiteSearch(notedSite, 'linux.do')).toBe(true)
+    expect(matchesSiteSearch(notedSite, '不存在的关键词')).toBe(false)
   })
 })

@@ -1042,6 +1042,18 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     await mainPage.getByTestId('btn-filter-health-attention').click()
     await expect(mainPage.getByTestId(`health-row-${faultyOAuthSite.id}`)).toBeVisible()
     await mainPage.getByTestId('tab-logs-runs').click()
+
+    // 7h. Quick site search in SitesWorkspace (name / URL / empty reset)
+    await mainPage.getByRole('tab', { name: '站点工作台' }).click()
+    const searchInput = mainPage.getByTestId('input-site-search')
+    await searchInput.fill('折叠账密')
+    await expect(mainPage.getByTestId(`site-row-${accordionSite.id}`)).toBeVisible()
+    await expect(mainPage.getByTestId(`site-row-${modalTermsSite.id}`)).toBeHidden()
+    await searchInput.fill('不存在的测试关键字xyz')
+    await expect(mainPage.getByTestId('btn-reset-empty-search')).toBeVisible()
+    await mainPage.getByTestId('btn-reset-empty-search').click()
+    await expect(searchInput).toHaveValue('')
+    await expect(mainPage.getByTestId(`site-row-${modalTermsSite.id}`)).toBeVisible()
   })
 
   test('8. Visual & design specification verification across 1200x780 and 960x640', async () => {

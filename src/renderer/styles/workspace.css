@@ -36,6 +36,65 @@
   flex-wrap: wrap;
 }
 
+.site-search-box {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: clamp(210px, 22vw, 290px);
+}
+
+.site-search-icon {
+  position: absolute;
+  left: 11px;
+  color: var(--text-tertiary);
+  pointer-events: none;
+}
+
+.site-search-input {
+  width: 100%;
+  height: 36px;
+  padding: 0 32px 0 32px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background-color: var(--surface-control);
+  box-shadow: var(--shadow-inset);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.site-search-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.site-search-input:focus {
+  outline: none;
+  border-color: var(--accent-focus);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.site-search-clear {
+  position: absolute;
+  right: 6px;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-tertiary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.site-search-clear:hover {
+  background-color: var(--surface-hover);
+  color: var(--text-primary);
+}
+
 /* Tactile ceramic-glass elevated data table sheet */
 .table-shell {
   background-color: var(--surface-elevated);
