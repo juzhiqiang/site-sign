@@ -6,6 +6,8 @@
 
 ## 实现与提交
 - `101c3a9`：已完成的 1.1.0 实现、说明与验收，共 15 个聚焦提交，已快进进入原目录 main。
+- `fb69daa`：独立升级 1.1.0 与 CHANGELOG 的版本提交，包含在上述实现中。
+- `55fa259`：`test: 修复重复签到回归的完成等待竞态`，已快进进入 main。
 - 任务 14：修复重复签到测试读取前轮余额的竞态。等待该站点两条带 finishedAt 的真实完成记录，两条均精确断言 success/+1；保持两次登录与 UI 断言。
 - 本轮仅改测试与文档，不改产品逻辑，不再次升级版本。
 
@@ -27,9 +29,20 @@
 - 原目录首次完整 E2E 9 通过、1 失败、2 未执行：第二次签到仍在 navigating 时，旧 +1 USD 使测试提前通过，登录次数读取 1 而非 2。单独运行原场景可通过，属于时序竞态。
 - 隔离测试与原目录打包共用 node_modules，pnpm 自动重建共享目录造成一次依赖加载失败。停止跨目录并行运行后，原目录冻结锁文件安装恢复成功；后续验证串行，仓库配置与锁文件未改动。
 
-## 尚待本轮完成
-- 任务 14 测试提交与本地快进合并。
-- main 上重新执行完整 verify/E2E 并核对干净状态。
+## main 最终复验
+代码提交：55fa259。目录：D:/project/site-sign。分支：main。
+| 命令 | 结果 |
+| --- | --- |
+| `git merge --ff-only fix/e2e-rerun-completion` | 快进成功，未覆盖用户修改 |
+| `pnpm run verify` | exit 0，类型/lint/build 通过，28 文件 / 284 单测通过 |
+| `pnpm run test:e2e` | exit 0，12/12 通过，57.8s |
+| `pnpm run package:dir` | exit 0，Windows x64 目录生成 |
+| `node scripts/package-smoke.mjs` | exit 0，资源、真实界面/IPC 启动及正常退出通过 |
+| `node scripts/extract-release-notes.mjs 1.1.0` | exit 0，版本说明提取通过 |
+| `git diff --check` / `git status --short` | 通过 / 无改动 |
+
+任务 14 已完成；此后仅提交本任务与验收文档，产品代码及版本不变。
+原完整实现提交目的与回归矩阵见 2026-12-11-reliability.md。
 
 ## 范围限制
 仅本地 Windows x64 已验证；macOS/Linux、远程 CI 和所有真实网站兼容性未在本机验证。OAuth/Cloudflare 为模拟站点回归。未推送远程、未创建标签，保留工作区与分支。
