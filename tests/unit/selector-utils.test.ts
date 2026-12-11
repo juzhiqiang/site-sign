@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildPickedElementResult,
+  buildPreLoginStepFromPicked,
   isDynamicElementId,
   isUtilityClassName
 } from '../../src/shared/selector-utils'
@@ -119,6 +120,45 @@ describe('selector-utils visual picker generator', () => {
       type: 'click',
       selector: '#ck-widget-host >>> #fab',
       text: '签到'
+    })
+  })
+
+  it('converts picked elements into preLoginSteps: click for tabs/divs/checkboxes and fill for text inputs', () => {
+    const divTab = buildPickedElementResult({
+      tagName: 'div',
+      text: '切换到其他登录方式',
+      candidates: [{ selector: '.login-tab-other', unique: true, kind: 'semantic' }],
+      fallbackPath: 'main > div.login-tab-other'
+    })
+    expect(buildPreLoginStepFromPicked(divTab)).toEqual({
+      type: 'click',
+      selector: '.login-tab-other',
+      text: '切换到其他登录方式'
+    })
+
+    const checkbox = buildPickedElementResult({
+      tagName: 'input',
+      inputType: 'checkbox',
+      text: '',
+      candidates: [{ selector: '#agree-terms', unique: true, kind: 'id' }],
+      fallbackPath: 'form > input#agree-terms'
+    })
+    expect(buildPreLoginStepFromPicked(checkbox)).toEqual({
+      type: 'click',
+      selector: '#agree-terms'
+    })
+
+    const textInput = buildPickedElementResult({
+      tagName: 'input',
+      inputType: 'text',
+      text: '',
+      candidates: [{ selector: 'input[name="tenant"]', unique: true, kind: 'attr' }],
+      fallbackPath: 'form > input'
+    })
+    expect(buildPreLoginStepFromPicked(textInput)).toEqual({
+      type: 'fill',
+      selector: 'input[name="tenant"]',
+      value: ''
     })
   })
 })

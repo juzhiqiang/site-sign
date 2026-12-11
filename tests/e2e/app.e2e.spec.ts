@@ -957,7 +957,23 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     )
     await assertDesignSpecOnPage(mainPage, 'picker-result-bar')
 
-    // Apply directly to site's check-in button and append to recipe steps, then verify persisted snapshot
+    // Apply directly to pre-login steps (must NOT alter checkinRule.mode), check-in button, and recipe steps, then verify persisted snapshot
+    await mainPage.getByTestId('btn-append-pre-login-step').click()
+    await expect(mainPage.getByTestId('picker-feedback')).toContainText('已追加登录前步骤')
+    const afterPreLoginPick = await mainPage.evaluate(async (siteId: string) => {
+      const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+      const snap = await api.getSnapshot()
+      return snap.sites.find((s) => s.id === siteId)
+    }, modalTermsSite.id)
+    expect(afterPreLoginPick?.checkinRule.mode).toBe('click')
+    expect(afterPreLoginPick?.loginRule.preLoginSteps).toEqual([
+      {
+        type: 'click',
+        selector: '[data-testid="picker-demo-btn"]',
+        text: '拾取目标按钮'
+      }
+    ])
+
     await mainPage.getByTestId('btn-apply-checkin-btn').click()
     await expect(mainPage.getByTestId('picker-feedback')).toContainText('已设为签到按钮')
     await mainPage.getByTestId('btn-append-recipe-step').click()
@@ -972,6 +988,13 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     expect(updatedSite?.checkinRule.buttonSelector).toBe('[data-testid="picker-demo-btn"]')
     expect(updatedSite?.checkinRule.buttonText).toBe('拾取目标按钮')
     expect(updatedSite?.checkinRule.mode).toBe('steps')
+    expect(updatedSite?.loginRule.preLoginSteps).toEqual([
+      {
+        type: 'click',
+        selector: '[data-testid="picker-demo-btn"]',
+        text: '拾取目标按钮'
+      }
+    ])
     expect(updatedSite?.steps).toEqual([
       {
         type: 'click',

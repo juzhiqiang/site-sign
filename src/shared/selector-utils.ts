@@ -1,4 +1,4 @@
-import type { PickedElementResult, RecipeStep } from './types'
+import type { PickedElementResult, PreLoginStep, RecipeStep } from './types'
 
 export type SelectorCandidateKind = 'testid' | 'id' | 'attr' | 'semantic' | 'path'
 
@@ -129,4 +129,27 @@ export function buildPickedElementResult(raw: RawPickedElementPayload): PickedEl
     warning,
     suggestedStep: buildSuggestedStep(tagName, raw.role, chosen, cleanText)
   }
+}
+
+const CLICKABLE_INPUT_TYPES = new Set(['button', 'submit', 'reset', 'checkbox', 'radio'])
+
+/**
+ * Convert any visually picked element into a safe PreLoginStep.
+ * Unlike general check-in steps, pre-login interactions almost always click custom tabs/divs/checkboxes
+ * to reveal hidden login methods, reserving `fill` strictly for text-entry inputs.
+ */
+export function buildPreLoginStepFromPicked(picked: PickedElementResult): PreLoginStep {
+  const tag = (picked.tagName || '').toLowerCase()
+  const inputType = (picked.inputType || '').toLowerCase()
+  if ((tag === 'input' && !CLICKABLE_INPUT_TYPES.has(inputType)) || tag === 'textarea') {
+    return {
+      type: 'fill',
+      selector: picked.selector,
+      value: ''
+    }
+  }
+  const cleanText = (picked.text || '').replace(/\s+/g, ' ').trim()
+  return cleanText && cleanText.length <= 24
+    ? { type: 'click', selector: picked.selector, text: cleanText }
+    : { type: 'click', selector: picked.selector }
 }

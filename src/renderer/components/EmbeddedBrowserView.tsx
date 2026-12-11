@@ -22,6 +22,7 @@ export type PickedApplyTarget =
   | 'oauth_button'
   | 'logged_in_selector'
   | 'append_step'
+  | 'append_pre_login_step'
 
 interface EmbeddedBrowserViewProps {
   browser: EmbeddedBrowserState
@@ -325,6 +326,17 @@ export function EmbeddedBrowserView({
                     >
                       <span>设为签到按钮</span>
                     </button>
+                    {currentSite.authType !== 'manual' && (
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        onClick={() => void handleApply('append_pre_login_step', '追加登录前步骤')}
+                        title="追加为登录前动作链 (preLoginSteps) 的一步，不改变当前签到模式"
+                        data-testid="btn-append-pre-login-step"
+                      >
+                        <span>登录前步骤</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn-ghost"

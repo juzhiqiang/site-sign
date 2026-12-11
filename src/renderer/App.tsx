@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { hasAutoCheckinTarget } from '../shared/site-utils'
+import { buildPreLoginStepFromPicked } from '../shared/selector-utils'
 import type { PickedElementResult, SiteConfig, SitePreset, SiteUpsertInput } from '../shared/types'
 import { ActionBanner } from './components/ActionBanner'
 import { IdentityHealthStrip } from './components/IdentityHealthStrip'
@@ -211,7 +212,12 @@ export function App() {
 
   const handleApplyPickedElement = async (
     siteId: string,
-    target: 'checkin_button' | 'oauth_button' | 'logged_in_selector' | 'append_step',
+    target:
+      | 'checkin_button'
+      | 'oauth_button'
+      | 'logged_in_selector'
+      | 'append_step'
+      | 'append_pre_login_step',
     picked: PickedElementResult
   ): Promise<void> => {
     const site = snapshot.sites.find((s) => s.id === siteId)
@@ -239,7 +245,10 @@ export function App() {
         passwordSelector: site.loginRule.passwordSelector,
         submitSelector: site.loginRule.submitSelector,
         loggedInSelector: site.loginRule.loggedInSelector,
-        loginRedirectPatterns: site.loginRule.loginRedirectPatterns
+        loginRedirectPatterns: site.loginRule.loginRedirectPatterns,
+        preLoginSteps: site.loginRule.preLoginSteps
+          ? site.loginRule.preLoginSteps.map((st) => ({ ...st }))
+          : undefined
       },
       checkinRule: { ...site.checkinRule },
       accounts: site.accounts?.map((a) => ({
@@ -274,6 +283,11 @@ export function App() {
     } else if (target === 'append_step') {
       basePayload.checkinRule.mode = 'steps'
       basePayload.steps = [...(basePayload.steps ?? []), picked.suggestedStep]
+    } else if (target === 'append_pre_login_step') {
+      basePayload.loginRule.preLoginSteps = [
+        ...(basePayload.loginRule.preLoginSteps ?? []),
+        buildPreLoginStepFromPicked(picked)
+      ]
     }
 
     await store.upsertSite(basePayload)
