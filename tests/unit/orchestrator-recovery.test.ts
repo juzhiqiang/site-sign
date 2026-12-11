@@ -105,6 +105,90 @@ describe('account-level batch and recovery', () => {
     expect(orchestrator.getActiveRun().manualQueue).toHaveLength(1)
     await repo.flushAsync()
   })
+  it('preserves started phase and baseline when recovery crashes before preflight', async () => {
+    const { repo, site, execute, orchestrator } = setup()
+    repo.setRecoveryState({
+      runId: 'old',
+      trigger: 'scheduled',
+      date: formatLocalDate(),
+      startedAt: new Date().toISOString(),
+      targets: [{ siteId: site.id, phase: 'started', balanceBefore: 2 }],
+      completedKeys: [],
+      manualQueue: []
+    })
+    const write = repo.setRecoveryState.bind(repo)
+    const crash = vi.spyOn(repo, 'setRecoveryState').mockImplementationOnce((state) => {
+      write(state)
+      throw new Error('crash during recovery')
+    })
+    await expect(orchestrator.resumeInterrupted()).rejects.toThrow('crash during recovery')
+    crash.mockRestore()
+    expect(repo.getRecoveryState()?.targets[0]).toMatchObject({
+      phase: 'started',
+      balanceBefore: 2
+    })
+    await orchestrator.resumeInterrupted()
+    expect(execute.mock.calls[0][0].recoveryOnly).toBe(true)
+    await repo.flushAsync()
+  })
+  it('owns the execution lock throughout asynchronous dry-run decryption', async () => {
+    const { repo, site, execute, orchestrator } = setup()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const decrypt = vi.spyOn(repo, 'decryptSitePasswordAsync').mockImplementation(async () => {
+      await gate
+      return 'secret'
+    })
+    const dryRun = orchestrator.dryRunSite({
+      id: site.id,
+      name: site.name,
+      siteUrl: site.siteUrl,
+      authType: 'password',
+      enabled: true,
+      loginRule: {},
+      checkinRule: site.checkinRule
+    })
+    try {
+      expect(orchestrator.isRunning()).toBe(true)
+      expect(await orchestrator.runSingle(site.id)).toBeNull()
+      expect(execute).not.toHaveBeenCalled()
+    } finally {
+      release()
+      await dryRun
+      decrypt.mockRestore()
+    }
+    expect(execute).toHaveBeenCalledTimes(1)
+    expect(orchestrator.isRunning()).toBe(false)
+    await repo.flushAsync()
+  })
+  it('does not dispatch a dry-run after cancellation during decryption', async () => {
+    const { repo, site, execute, orchestrator } = setup()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const decrypt = vi.spyOn(repo, 'decryptSitePasswordAsync').mockImplementation(async () => {
+      await gate
+      return 'secret'
+    })
+    const dryRun = orchestrator.dryRunSite({
+      id: site.id,
+      name: site.name,
+      siteUrl: site.siteUrl,
+      authType: 'password',
+      enabled: true,
+      loginRule: {},
+      checkinRule: site.checkinRule
+    })
+    orchestrator.cancel()
+    release()
+    expect((await dryRun).status).toBe('cancelled')
+    expect(execute).not.toHaveBeenCalled()
+    decrypt.mockRestore()
+    expect(orchestrator.isRunning()).toBe(false)
+  })
   it('runs only a selected failed account and restores only unfinished targets', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sitesign-orchestrator-recover-'))
     dirs.push(dir)

@@ -397,50 +397,51 @@ export class CheckinOrchestrator {
       updatedAt: startedAt
     }
 
-    let resolvedPassword: string | undefined
-    if (effectiveAuthType === 'password') {
-      if (activeAutoAccountInput) {
-        if (activeAutoAccountInput.clearPassword) {
-          resolvedPassword = ''
-        } else if (
-          typeof activeAutoAccountInput.password === 'string' &&
-          activeAutoAccountInput.password.length > 0
-        ) {
-          resolvedPassword = activeAutoAccountInput.password
-        } else if (input.id && activeAutoAccountInput.id) {
-          resolvedPassword = await this.repo.decryptSitePasswordAsync(
-            input.id,
-            activeAutoAccountInput.id
-          )
-        }
-      } else {
-        if (clearPassword) {
-          resolvedPassword = ''
-        } else if (typeof rawInputPassword === 'string' && rawInputPassword.length > 0) {
-          resolvedPassword = rawInputPassword
-        } else if (input.id) {
-          resolvedPassword = await this.repo.decryptSitePasswordAsync(input.id)
-        }
-      }
-    }
-
     const settings = this.repo.getSettings()
     const displayName = activeAutoAccount ? `${siteName} (${activeAutoAccount.label})` : siteName
-
-    this.abortController = new AbortController()
-    const signal = this.abortController.signal
-
+    const controller = new AbortController()
+    const signal = controller.signal
+    const dryRunId = `dry-run-${crypto.randomUUID()}`
+    this.abortController = controller
     this.activeRun.running = true
-    this.activeRun.runId = `dry-run-${crypto.randomUUID()}`
+    this.activeRun.runId = dryRunId
     this.activeRun.currentSiteId = tempSite.id
     this.activeRun.currentSiteName = `试运行 · ${displayName}`
-    this.activeRun.currentStatus = 'navigating'
+    this.activeRun.currentStatus = 'checking_auth'
     this.activeRun.cfManualSiteId = undefined
     this.activeRun.cfManualSiteName = undefined
     this.activeRun.cfManualMessage = undefined
-    this.emit({ type: 'state', activeRun: this.getActiveRun() })
 
     try {
+      this.emit({ type: 'state', activeRun: this.getActiveRun() })
+      let resolvedPassword: string | undefined
+      if (effectiveAuthType === 'password') {
+        if (activeAutoAccountInput) {
+          if (activeAutoAccountInput.clearPassword) {
+            resolvedPassword = ''
+          } else if (
+            typeof activeAutoAccountInput.password === 'string' &&
+            activeAutoAccountInput.password.length > 0
+          ) {
+            resolvedPassword = activeAutoAccountInput.password
+          } else if (input.id && activeAutoAccountInput.id) {
+            resolvedPassword = await this.repo.decryptSitePasswordAsync(
+              input.id,
+              activeAutoAccountInput.id
+            )
+          }
+        } else {
+          if (clearPassword) {
+            resolvedPassword = ''
+          } else if (typeof rawInputPassword === 'string' && rawInputPassword.length > 0) {
+            resolvedPassword = rawInputPassword
+          } else if (input.id) {
+            resolvedPassword = await this.repo.decryptSitePasswordAsync(input.id)
+          }
+        }
+      }
+
+      if (signal.aborted) return makeImmediateResult('cancelled', '已取消试运行')
       if (effectiveAuthType === 'linuxdo' || effectiveAuthType === 'github') {
         const label = effectiveAuthType === 'linuxdo' ? 'Linux.do' : 'GitHub'
         this.activeRun.currentStatus = 'checking_auth'
@@ -503,16 +504,18 @@ export class CheckinOrchestrator {
         }
       })
     } finally {
-      this.activeRun.running = false
-      this.activeRun.runId = undefined
-      this.activeRun.currentSiteId = undefined
-      this.activeRun.currentSiteName = undefined
-      this.activeRun.currentStatus = undefined
-      this.activeRun.cfManualSiteId = undefined
-      this.activeRun.cfManualSiteName = undefined
-      this.activeRun.cfManualMessage = undefined
-      this.abortController = null
-      this.emit({ type: 'state', activeRun: this.getActiveRun() })
+      if (this.activeRun.runId === dryRunId && this.abortController === controller) {
+        this.activeRun.running = false
+        this.activeRun.runId = undefined
+        this.activeRun.currentSiteId = undefined
+        this.activeRun.currentSiteName = undefined
+        this.activeRun.currentStatus = undefined
+        this.activeRun.cfManualSiteId = undefined
+        this.activeRun.cfManualSiteName = undefined
+        this.activeRun.cfManualMessage = undefined
+        this.abortController = null
+        this.emit({ type: 'state', activeRun: this.getActiveRun() })
+      }
     }
   }
 
@@ -615,7 +618,14 @@ export class CheckinOrchestrator {
       targets: tasks.map((task) => ({
         siteId: task.site.id,
         accountId: task.account?.id,
-        phase: 'pending'
+        phase:
+          options.reconcileKeys?.has(task.ledgerKey) ||
+          (trigger !== 'recovery' &&
+            ['unverified', 'interrupted'].includes(ledger[task.ledgerKey]?.status ?? 'idle'))
+            ? 'started'
+            : 'pending',
+        balanceBefore:
+          options.recoveryBaselines?.get(task.ledgerKey) ?? ledger[task.ledgerKey]?.balance?.before
       })),
       completedKeys: [],
       manualQueue: this.activeRun.manualQueue
