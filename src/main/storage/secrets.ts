@@ -5,13 +5,22 @@ import path from 'path'
 export interface SecretCipher {
   encrypt(plain: string): string
   decrypt(encoded: string): string
+  encryptAsync?(plain: string): Promise<string>
+  decryptAsync?(encoded: string): Promise<string>
+}
+
+interface AsyncSafeStorage {
+  isAsyncEncryptionAvailable(): Promise<boolean>
+  encryptStringAsync(plain: string): Promise<Buffer>
+  decryptStringAsync(encoded: Buffer): Promise<{ result: string; shouldReEncrypt?: boolean }>
+  getSelectedStorageBackend?(): string
 }
 
 const LEGACY_FALLBACK_KEY = crypto.createHash('sha256').update('sitesign-local-cipher-v1').digest()
 
 function loadOrCreateLocalKey(dataDir?: string): Buffer {
   if (!dataDir) {
-    return LEGACY_FALLBACK_KEY
+    throw new Error('创建本机加密密钥需要数据目录')
   }
   const keyPath = path.join(dataDir, '.local-key')
   try {
@@ -20,13 +29,14 @@ function loadOrCreateLocalKey(dataDir?: string): Buffer {
       if (existing.length === 32) {
         return existing
       }
+      throw new Error('本机加密密钥损坏')
     }
     fs.mkdirSync(dataDir, { recursive: true })
     const generated = crypto.randomBytes(32)
     fs.writeFileSync(keyPath, generated, { mode: 0o600 })
     return generated
   } catch {
-    return LEGACY_FALLBACK_KEY
+    throw new Error('无法读取或创建本机加密密钥，请检查数据目录权限')
   }
 }
 
@@ -48,7 +58,10 @@ function aesDecryptWithKey(payloadBase64: string, key: Buffer): string {
   return Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf-8')
 }
 
-export function createElectronSecretCipher(dataDir?: string): SecretCipher {
+export function createElectronSecretCipher(
+  dataDir?: string,
+  override?: AsyncSafeStorage
+): SecretCipher {
   let cachedLocalKey: Buffer | null = null
   const getLocalKey = (): Buffer => {
     if (!cachedLocalKey) {
@@ -57,20 +70,19 @@ export function createElectronSecretCipher(dataDir?: string): SecretCipher {
     return cachedLocalKey
   }
 
-  return {
+  const getSafeStorage = (): AsyncSafeStorage | undefined => {
+    if (override) return override
+    try {
+      const electron = require('electron') as typeof import('electron')
+      return electron.safeStorage
+    } catch {
+      return undefined
+    }
+  }
+  const cipher: SecretCipher = {
     encrypt(plain: string): string {
-      try {
-        // Lazy require so unit tests outside Electron do not crash
-        // eslint-disable-next-line @typescript-eslint/no-require-imports
-        const { safeStorage } = require('electron') as typeof import('electron')
-        if (safeStorage && safeStorage.isEncryptionAvailable()) {
-          return `safe:${safeStorage.encryptString(plain).toString('base64')}`
-        }
-      } catch {
-        // fallback below
-      }
       const key = getLocalKey()
-      return aesEncryptWithKey(plain, key, dataDir ? 'aes2:' : 'aes:')
+      return aesEncryptWithKey(plain, key, 'aes2:')
     },
     decrypt(encoded: string): string {
       if (!encoded) return ''
@@ -90,6 +102,31 @@ export function createElectronSecretCipher(dataDir?: string): SecretCipher {
         }
       }
       return ''
+    },
+    async encryptAsync(plain: string): Promise<string> {
+      const storage = getSafeStorage()
+      if (
+        storage &&
+        (await storage.isAsyncEncryptionAvailable()) &&
+        storage.getSelectedStorageBackend?.() !== 'basic_text'
+      ) {
+        return 'safe2:' + (await storage.encryptStringAsync(plain)).toString('base64')
+      }
+      return cipher.encrypt(plain)
+    },
+    async decryptAsync(encoded: string): Promise<string> {
+      if (encoded.startsWith('safe2:') || encoded.startsWith('safe:')) {
+        const storage = getSafeStorage()
+        if (!storage || !(await storage.isAsyncEncryptionAvailable()))
+          throw new Error('系统凭证存储不可用')
+        const prefixLength = encoded.startsWith('safe2:') ? 6 : 5
+        const decrypted = await storage.decryptStringAsync(
+          Buffer.from(encoded.slice(prefixLength), 'base64')
+        )
+        return decrypted.result
+      }
+      return cipher.decrypt(encoded)
     }
   }
+  return cipher
 }

@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { evaluateScheduleTick } from '../../src/main/scheduler/scheduler'
+import { describe, expect, it, vi } from 'vitest'
+import { CheckinScheduler, evaluateScheduleTick } from '../../src/main/scheduler/scheduler'
 import { DEFAULT_SETTINGS, type SiteConfig } from '../../src/shared/types'
 
 const sampleSite: SiteConfig = {
@@ -15,6 +15,43 @@ const sampleSite: SiteConfig = {
 }
 
 describe('evaluateScheduleTick', () => {
+  it('catches up an occupied minute on a later regular tick and retries a rejected launch', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2026, 11, 11, 9, 0, 0))
+    let busy = true
+    const keys = new Set<string>()
+    const trigger = vi.fn(async () => {})
+    const scheduler = new CheckinScheduler({
+      getContext: () => ({
+        settings: DEFAULT_SETTINGS,
+        sites: [sampleSite],
+        dailyStatus: {},
+        isRunning: busy
+      }),
+      hasTriggeredKey: (key) => keys.has(key),
+      markTriggeredKey: (key) => {
+        keys.add(key)
+      },
+      onTrigger: trigger
+    })
+    try {
+      await scheduler.tick(false)
+      vi.setSystemTime(new Date(2026, 11, 11, 9, 1, 0))
+      busy = false
+      trigger.mockRejectedValueOnce(new Error('launch rejected'))
+      await expect(scheduler.tick(false)).rejects.toThrow('launch rejected')
+      expect(keys.size).toBe(0)
+      vi.setSystemTime(new Date(2026, 11, 11, 9, 2, 0))
+      await scheduler.tick(false)
+      expect(trigger).toHaveBeenCalledTimes(2)
+      expect(keys.has('2026-12-11@09:00')).toBe(true)
+      await scheduler.tick(false)
+      expect(trigger).toHaveBeenCalledTimes(2)
+    } finally {
+      scheduler.stop()
+      vi.useRealTimers()
+    }
+  })
   it('triggers on exact scheduled minute and prevents duplicate execution', () => {
     const triggered = new Set<string>()
     const now = new Date(2026, 11, 7, 9, 0, 12)

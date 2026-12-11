@@ -1,12 +1,14 @@
 import { BrowserWindow, type Cookie } from 'electron'
 import type { IdentityProvider, IdentityState } from '../../shared/types'
-import { attachCfHeaderTracker, isFullPageCfTitle, waitForPageReadyAndClearCF } from '../engine/cloudflare'
-import { RunnerWindowManager } from '../engine/runner-window'
 import {
-  getConfiguredBrowserSession,
-  getPartitionForProvider
-} from './browser-session'
+  attachCfHeaderTracker,
+  isFullPageCfTitle,
+  waitForPageReadyAndClearCF
+} from '../engine/cloudflare'
+import { RunnerWindowManager } from '../engine/runner-window'
+import { getConfiguredBrowserSession, getPartitionForProvider } from './browser-session'
 import { applyWindowIcon, createAppWindowIcon } from '../utils/app-icon'
+import { requestWithTimeout } from './network-request'
 
 export interface IdentityEndpoints {
   linuxdoBaseUrl: string
@@ -15,8 +17,14 @@ export interface IdentityEndpoints {
 
 export function resolveIdentityEndpoints(): IdentityEndpoints {
   return {
-    linuxdoBaseUrl: (process.env.SITESIGN_LINUXDO_BASE_URL || 'https://linux.do').replace(/\/+$/, ''),
-    githubBaseUrl: (process.env.SITESIGN_GITHUB_BASE_URL || 'https://github.com').replace(/\/+$/, '')
+    linuxdoBaseUrl: (process.env.SITESIGN_LINUXDO_BASE_URL || 'https://linux.do').replace(
+      /\/+$/,
+      ''
+    ),
+    githubBaseUrl: (process.env.SITESIGN_GITHUB_BASE_URL || 'https://github.com').replace(
+      /\/+$/,
+      ''
+    )
   }
 }
 
@@ -96,10 +104,19 @@ export class IdentityManager {
 
     try {
       if (provider === 'linuxdo') {
-        return await this.checkLinuxDo(options)
+        return await requestWithTimeout(
+          (signal) => this.checkLinuxDo({ ...options, signal }),
+          options?.signal,
+          30_000
+        )
       }
-      return await this.checkGitHub(options)
+      return await requestWithTimeout(
+        (signal) => this.checkGitHub({ ...options, signal }),
+        options?.signal,
+        30_000
+      )
     } catch (err) {
+      if (options?.signal?.aborted) return this.setState(provider, current)
       const msg = err instanceof Error ? err.message : String(err)
       return this.setState(provider, {
         provider,
@@ -151,6 +168,9 @@ export class IdentityManager {
     // Stage 1: fast session.fetch probe
     try {
       const res = await ses.fetch(`${linuxdoBaseUrl}/session/current.json`, {
+        signal: options?.signal
+          ? AbortSignal.any([options.signal, AbortSignal.timeout(15_000)])
+          : AbortSignal.timeout(15_000),
         method: 'GET',
         headers: {
           Accept: 'application/json',
@@ -193,10 +213,8 @@ export class IdentityManager {
     }
 
     // Stage 2: BrowserWindow + CF state machine fallback
-    const lease = this.runner.acquireWindow(
-      linuxdoPartition,
-      Boolean(options?.alwaysShowWindow)
-    )
+    options?.signal?.throwIfAborted()
+    const lease = this.runner.acquireWindow(linuxdoPartition, Boolean(options?.alwaysShowWindow))
     const { win } = lease
     try {
       await this.runner.navigate(win, `${linuxdoBaseUrl}/`)
@@ -267,6 +285,9 @@ export class IdentityManager {
 
     try {
       const res = await ses.fetch(`${githubBaseUrl}/settings/profile`, {
+        signal: options?.signal
+          ? AbortSignal.any([options.signal, AbortSignal.timeout(15_000)])
+          : AbortSignal.timeout(15_000),
         method: 'GET',
         redirect: 'manual'
       })
@@ -307,10 +328,8 @@ export class IdentityManager {
       // fall through to window check
     }
 
-    const lease = this.runner.acquireWindow(
-      githubPartition,
-      Boolean(options?.alwaysShowWindow)
-    )
+    options?.signal?.throwIfAborted()
+    const lease = this.runner.acquireWindow(githubPartition, Boolean(options?.alwaysShowWindow))
     const { win } = lease
     try {
       await this.runner.navigate(win, `${githubBaseUrl}/settings/profile`)
@@ -440,20 +459,27 @@ export class IdentityManager {
             // Check auth cookie first on real linux.do so we never fire XHR while unauthenticated or during CF
             const isRealLinuxDo = providerHost === 'linux.do' || providerHost.endsWith('.linux.do')
             if (isRealLinuxDo) {
-              const authCookies = await ses.cookies.get({ url: endpoints.linuxdoBaseUrl, name: '_t' })
+              const authCookies = await ses.cookies.get({
+                url: endpoints.linuxdoBaseUrl,
+                name: '_t'
+              })
               if (authCookies.length === 0) return
             }
 
             // Prefer main-process session.fetch first (zero JS execution inside page)
             try {
               const res = await ses.fetch(`${endpoints.linuxdoBaseUrl}/session/current.json`, {
+                signal: AbortSignal.timeout(15_000),
                 method: 'GET',
                 headers: {
                   Accept: 'application/json',
                   'X-Requested-With': 'XMLHttpRequest'
                 }
               })
-              if (res.status === 200 && (res.headers.get('content-type') || '').includes('application/json')) {
+              if (
+                res.status === 200 &&
+                (res.headers.get('content-type') || '').includes('application/json')
+              ) {
                 const j = (await res.json()) as { current_user?: { username?: string } }
                 if (j?.current_user?.username) {
                   const state = this.setState('linuxdo', {
@@ -506,7 +532,11 @@ export class IdentityManager {
               }
             }
           } else {
-            if (url.includes('/login') || url.includes('/sessions') || url.includes('/two-factor')) {
+            if (
+              url.includes('/login') ||
+              url.includes('/sessions') ||
+              url.includes('/two-factor')
+            ) {
               return
             }
             const check = (await win.webContents.executeJavaScript(
@@ -633,10 +663,14 @@ export class IdentityManager {
       const hasLdAuth = ldCookies.some((c) => c.name === '_t' || c.name === 'mock_ld_user')
       if (hasLdAuth) {
         const res = await ldSes.fetch(`${linuxdoBaseUrl}/session/current.json`, {
+          signal: AbortSignal.timeout(15_000),
           method: 'GET',
           headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
         })
-        if (res.status === 200 && (res.headers.get('content-type') || '').includes('application/json')) {
+        if (
+          res.status === 200 &&
+          (res.headers.get('content-type') || '').includes('application/json')
+        ) {
           const data = (await res.json()) as { current_user?: { username?: string } }
           if (data.current_user?.username) {
             this.setState('linuxdo', {
@@ -648,7 +682,10 @@ export class IdentityManager {
           } else {
             this.markUnauthenticated('linuxdo', '后台保活检测到 Linux.do 会话已失效')
           }
-        } else if (res.status === 404 && (res.headers.get('content-type') || '').includes('application/json')) {
+        } else if (
+          res.status === 404 &&
+          (res.headers.get('content-type') || '').includes('application/json')
+        ) {
           this.markUnauthenticated('linuxdo', '后台保活检测到 Linux.do 会话已失效')
         }
       }
@@ -664,6 +701,7 @@ export class IdentityManager {
       )
       if (hasGhAuth) {
         const res = await ghSes.fetch(`${githubBaseUrl}/settings/profile`, {
+          signal: AbortSignal.timeout(15_000),
           method: 'GET',
           redirect: 'manual'
         })

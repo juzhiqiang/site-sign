@@ -88,6 +88,7 @@ export class CheckinOrchestrator {
     this.emit = params.emit
     this.notifier = params.notifier
     this.onAutoOpenManualItem = params.onAutoOpenManualItem
+    this.activeRun.manualQueue = this.repo.getRecoveryState()?.manualQueue ?? []
   }
 
   getActiveRun(): ActiveRunState {
@@ -117,12 +118,14 @@ export class CheckinOrchestrator {
     )
     if (this.activeRun.manualQueue.length !== before) {
       this.emit({ type: 'state', activeRun: this.getActiveRun() })
+      this.persistManualQueue()
     }
   }
 
   clearManualQueue(): void {
     if (this.activeRun.manualQueue.length === 0) return
     this.activeRun.manualQueue = []
+    this.persistManualQueue()
     this.emit({ type: 'state', activeRun: this.getActiveRun() })
   }
 
@@ -154,6 +157,66 @@ export class CheckinOrchestrator {
     }
   }
 
+  async waitForIdle(): Promise<void> {
+    const deadline = Date.now() + 30_000
+    while (this.activeRun.running) {
+      if (Date.now() > deadline) throw new Error('任务尚未取消，请稍后重试退出')
+      await new Promise<void>((resolve) => setTimeout(resolve, 20))
+    }
+  }
+
+  private persistManualQueue(): void {
+    const recovery = this.repo.getRecoveryState()
+    if (recovery)
+      this.repo.setRecoveryState({ ...recovery, manualQueue: this.activeRun.manualQueue })
+  }
+
+  async runSelected(siteIds: string[], failedOnly = false): Promise<RunRecord | null> {
+    const selected = new Set(siteIds)
+    const sites = this.repo.getSitesRaw().filter((site) => site.enabled && selected.has(site.id))
+    return await this.runSites(sites, 'selected', {
+      resetSkipped: false,
+      resetManualQueue: false,
+      failedOnly
+    })
+  }
+
+  async runAccount(siteId: string, accountId: string): Promise<RunRecord | null> {
+    const site = this.repo.getSiteByIdRaw(siteId)
+    if (
+      !site?.enabled ||
+      !site.accounts?.some(
+        (account) => account.id === accountId && account.enabled && account.authType !== 'manual'
+      )
+    )
+      throw new Error('账号不存在、已停用或需要手动签到')
+    return await this.runSites([site], 'manual_single', {
+      resetSkipped: false,
+      resetManualQueue: false,
+      ledgerKeys: new Set([siteId + '::' + accountId])
+    })
+  }
+
+  async resumeInterrupted(): Promise<RunRecord | null> {
+    const recovery = this.repo.getRecoveryState()
+    if (!recovery?.targets.length || this.activeRun.running) return null
+    const completed = new Set(recovery.completedKeys)
+    const ledgerKeys = new Set(
+      recovery.targets
+        .map((target) =>
+          target.accountId ? target.siteId + '::' + target.accountId : target.siteId
+        )
+        .filter((key) => !completed.has(key))
+    )
+    const siteIds = new Set(recovery.targets.map((target) => target.siteId))
+    const sites = this.repo.getSitesRaw().filter((site) => site.enabled && siteIds.has(site.id))
+    return await this.runSites(sites, 'recovery', {
+      resetSkipped: false,
+      resetManualQueue: false,
+      ledgerKeys
+    })
+  }
+
   async runAll(trigger: RunRecord['trigger'] = 'manual_all'): Promise<RunRecord | null> {
     const sites = this.repo.getSitesRaw().filter((s) => {
       if (!s.enabled) return false
@@ -162,7 +225,7 @@ export class CheckinOrchestrator {
       }
       return s.authType !== 'manual'
     })
-    return await this.runSites(sites, trigger, { resetSkipped: true, resetManualQueue: true })
+    return await this.runSites(sites, trigger, { resetSkipped: true, resetManualQueue: false })
   }
 
   async runSingle(siteId: string): Promise<RunRecord | null> {
@@ -269,7 +332,7 @@ export class CheckinOrchestrator {
     const sessionScope =
       input.authType === 'linuxdo' || input.authType === 'github'
         ? 'shared'
-        : input.sessionScope ?? 'shared'
+        : (input.sessionScope ?? 'shared')
 
     const tempSite: SiteConfig = {
       id: siteId,
@@ -288,17 +351,23 @@ export class CheckinOrchestrator {
       },
       checkinRule: {
         ...input.checkinRule,
-        successKeywords: (input.checkinRule.successKeywords ?? []).map((k) => k.trim()).filter(Boolean),
+        successKeywords: (input.checkinRule.successKeywords ?? [])
+          .map((k) => k.trim())
+          .filter(Boolean),
         alreadySignedKeywords: (input.checkinRule.alreadySignedKeywords ?? [])
           .map((k) => k.trim())
           .filter(Boolean),
-        failureKeywords: (input.checkinRule.failureKeywords ?? []).map((k) => k.trim()).filter(Boolean)
+        failureKeywords: (input.checkinRule.failureKeywords ?? [])
+          .map((k) => k.trim())
+          .filter(Boolean)
       },
-      accounts: normalizedAccounts && normalizedAccounts.length > 0 ? normalizedAccounts : undefined,
+      accounts:
+        normalizedAccounts && normalizedAccounts.length > 0 ? normalizedAccounts : undefined,
       rules: input.rules ? { ...input.rules } : undefined,
       verify: input.verify ? { ...input.verify } : undefined,
       challenge: input.challenge ? { ...input.challenge } : undefined,
-      steps: input.steps && input.steps.length > 0 ? input.steps.map((st) => ({ ...st })) : undefined,
+      steps:
+        input.steps && input.steps.length > 0 ? input.steps.map((st) => ({ ...st })) : undefined,
       createdAt: startedAt,
       updatedAt: startedAt
     }
@@ -314,7 +383,10 @@ export class CheckinOrchestrator {
         ) {
           resolvedPassword = activeAutoAccountInput.password
         } else if (input.id && activeAutoAccountInput.id) {
-          resolvedPassword = this.repo.decryptSitePassword(input.id, activeAutoAccountInput.id)
+          resolvedPassword = await this.repo.decryptSitePasswordAsync(
+            input.id,
+            activeAutoAccountInput.id
+          )
         }
       } else {
         if (clearPassword) {
@@ -322,7 +394,7 @@ export class CheckinOrchestrator {
         } else if (typeof rawInputPassword === 'string' && rawInputPassword.length > 0) {
           resolvedPassword = rawInputPassword
         } else if (input.id) {
-          resolvedPassword = this.repo.decryptSitePassword(input.id)
+          resolvedPassword = await this.repo.decryptSitePasswordAsync(input.id)
         }
       }
     }
@@ -474,7 +546,12 @@ export class CheckinOrchestrator {
   private async runSites(
     sites: SiteConfig[],
     trigger: RunRecord['trigger'],
-    options: { resetSkipped: boolean; resetManualQueue: boolean }
+    options: {
+      resetSkipped: boolean
+      resetManualQueue: boolean
+      ledgerKeys?: Set<string>
+      failedOnly?: boolean
+    }
   ): Promise<RunRecord | null> {
     if (this.activeRun.running) {
       return null
@@ -485,8 +562,22 @@ export class CheckinOrchestrator {
     const runId = crypto.randomUUID()
     const startedAt = new Date().toISOString()
     const results: SiteRunResult[] = []
-    const isBatchTrigger = trigger === 'manual_all' || trigger === 'scheduled' || trigger === 'catchup'
-    const tasks = this.expandTasks(sites)
+    const isBatchTrigger =
+      trigger === 'manual_all' ||
+      trigger === 'scheduled' ||
+      trigger === 'catchup' ||
+      trigger === 'selected' ||
+      trigger === 'recovery'
+    const ledger = this.repo.getDailyStatus(today)
+    const tasks = this.expandTasks(sites).filter(
+      (task) =>
+        (!options.ledgerKeys || options.ledgerKeys.has(task.ledgerKey)) &&
+        (!options.failedOnly ||
+          ['failed', 'unverified', 'interrupted', 'cancelled'].includes(
+            ledger[task.ledgerKey]?.status ?? 'idle'
+          ))
+    )
+    if (tasks.length === 0) return null
 
     this.abortController = new AbortController()
     const signal = this.abortController.signal
@@ -500,6 +591,15 @@ export class CheckinOrchestrator {
     }
 
     this.activeRun.running = true
+    this.repo.setRecoveryState({
+      runId,
+      trigger,
+      date: today,
+      startedAt,
+      targets: tasks.map((task) => ({ siteId: task.site.id, accountId: task.account?.id })),
+      completedKeys: [],
+      manualQueue: this.activeRun.manualQueue
+    })
     this.activeRun.runId = runId
     this.activeRun.currentSiteId = undefined
     this.activeRun.currentSiteName = undefined
@@ -563,7 +663,9 @@ export class CheckinOrchestrator {
 
       if (neededProviders.size > 0 && !signal.aborted) {
         const providerList = [...neededProviders]
-        const labels = providerList.map((p) => (p === 'linuxdo' ? 'Linux.do' : 'GitHub')).join(' & ')
+        const labels = providerList
+          .map((p) => (p === 'linuxdo' ? 'Linux.do' : 'GitHub'))
+          .join(' & ')
         this.activeRun.currentStatus = 'checking_auth'
         this.activeRun.currentSiteName = `预检 ${labels} 登录状态`
         this.emit({ type: 'state', activeRun: this.getActiveRun() })
@@ -707,12 +809,11 @@ export class CheckinOrchestrator {
 
           const password =
             effectiveAuthType === 'password'
-              ? this.repo.decryptSitePassword(site.id, account?.id)
+              ? await this.repo.decryptSitePasswordAsync(site.id, account?.id)
               : undefined
 
           const shouldDeferManual =
-            isBatchTrigger &&
-            (site.challenge?.deferToManualQueue ?? settings.deferCfToManualQueue)
+            isBatchTrigger && (site.challenge?.deferToManualQueue ?? settings.deferCfToManualQueue)
 
           let result: SiteRunResult
           try {
@@ -847,6 +948,13 @@ export class CheckinOrchestrator {
             activeRun: this.getActiveRun()
           })
 
+          const checkpoint = this.repo.getRecoveryState()
+          if (checkpoint?.runId === runId)
+            this.repo.setRecoveryState({
+              ...checkpoint,
+              completedKeys: [...new Set([...checkpoint.completedKeys, ledgerKey])],
+              manualQueue: this.activeRun.manualQueue
+            })
           return result
         }
       })
@@ -872,6 +980,15 @@ export class CheckinOrchestrator {
         results
       }
       this.repo.addRun(runRecord)
+      this.repo.setRecoveryState({
+        runId,
+        trigger,
+        date: today,
+        startedAt,
+        targets: [],
+        completedKeys: [],
+        manualQueue: this.activeRun.manualQueue
+      })
 
       // Auto-pause sites that suffer a provider-side OAuth client fault (e.g. unauthorized_client) on 3 consecutive days
       const checkedFaultSites = new Set<string>()
@@ -902,6 +1019,16 @@ export class CheckinOrchestrator {
     } finally {
       this.activeRun.running = false
       this.activeRun.activeSiteIds = undefined
+      if (signal.aborted) {
+        const recovery = this.repo.getRecoveryState()
+        if (recovery?.runId === runId)
+          this.repo.setRecoveryState({
+            ...recovery,
+            targets: [],
+            completedKeys: [],
+            manualQueue: this.activeRun.manualQueue
+          })
+      }
       this.activeRun.activeSiteNames = undefined
       this.activeRun.currentSiteId = undefined
       this.activeRun.currentSiteName = undefined

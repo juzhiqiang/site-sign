@@ -41,6 +41,8 @@ export function getConfiguredBrowserSession(partition: string = SHARED_BROWSER_P
   if (!configuredPartitions.has(partition)) {
     const cleanUa = buildCleanUserAgent(ses.getUserAgent(), process.versions.chrome)
     ses.setUserAgent(cleanUa, DEFAULT_ACCEPT_LANGUAGES)
+    ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+    ses.setPermissionCheckHandler(() => false)
     configuredPartitions.add(partition)
   }
   return ses

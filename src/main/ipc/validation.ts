@@ -1,0 +1,100 @@
+import { IPC_CHANNELS } from '../../shared/ipc'
+import { isHttpOrHttpsUrl } from '../../shared/site-utils'
+import { validateSettingsPatch, validateSiteInput } from '../../shared/validation-utils'
+export function isTrustedSender(
+  senderId: number,
+  mainId: number | undefined,
+  topFrame: boolean
+): boolean {
+  return mainId !== undefined && senderId === mainId && topFrame
+}
+export function validateIpcArguments(channel: string, args: unknown[]): void {
+  const [first, second] = args
+  const id = (v: unknown): boolean => typeof v === 'string' && v.length > 0 && v.length <= 256
+  const bool = (v: unknown): boolean => typeof v === 'boolean'
+  const fail = (): never => {
+    throw new Error('IPC 参数无效')
+  }
+  const ids = (v: unknown): boolean => Array.isArray(v) && v.length <= 2000 && v.every(id)
+  switch (channel) {
+    case IPC_CHANNELS.UPSERT_SITE:
+    case IPC_CHANNELS.DRY_RUN_SITE:
+      validateSiteInput(first)
+      break
+    case IPC_CHANNELS.UPDATE_SETTINGS:
+      validateSettingsPatch(first)
+      break
+    case IPC_CHANNELS.RUN_SELECTED:
+      if (!ids(first) || (second !== undefined && !bool(second))) fail()
+      break
+    case IPC_CHANNELS.TOGGLE_SELECTED:
+      if (!ids(first) || !bool(second)) fail()
+      break
+    case IPC_CHANNELS.RUN_ACCOUNT:
+      if (!id(first) || !id(second)) fail()
+      break
+    case IPC_CHANNELS.CHECK_IDENTITY:
+    case IPC_CHANNELS.OPEN_IDENTITY_LOGIN:
+      if (first !== 'linuxdo' && first !== 'github') fail()
+      break
+    case IPC_CHANNELS.RESUME_SKIPPED:
+      if (first !== undefined && first !== 'linuxdo' && first !== 'github') fail()
+      break
+    case IPC_CHANNELS.CLEAR_BROWSER_CACHE:
+      if (first !== 'all' && first !== 'cookies') fail()
+      break
+    case IPC_CHANNELS.EMBEDDED_BROWSER_ACTION:
+      if (!['back', 'forward', 'reload'].includes(String(first))) fail()
+      break
+    case IPC_CHANNELS.EMBEDDED_BROWSER_NAVIGATE:
+      if (typeof first !== 'string' || !isHttpOrHttpsUrl(first)) fail()
+      break
+    case IPC_CHANNELS.EMBEDDED_BROWSER_BOUNDS: {
+      if (!first || typeof first !== 'object') fail()
+      const bounds = first as Record<string, unknown>
+      for (const key of ['x', 'y', 'width', 'height'])
+        if (
+          typeof bounds[key] !== 'number' ||
+          !Number.isFinite(bounds[key]) ||
+          Math.abs(bounds[key] as number) > 100_000
+        )
+          fail()
+      if ((bounds.width as number) < 0 || (bounds.height as number) < 0) fail()
+      break
+    }
+    case IPC_CHANNELS.EMBEDDED_BROWSER_VISIBLE:
+    case IPC_CHANNELS.EMBEDDED_BROWSER_PICKER:
+      if (!bool(first)) fail()
+      break
+    case IPC_CHANNELS.EXPORT_SITES:
+    case IPC_CHANNELS.EXPORT_BACKUP:
+    case IPC_CHANNELS.GET_SNAPSHOT:
+    case IPC_CHANNELS.CANCEL_RUN:
+    case IPC_CHANNELS.RUN_ALL:
+    case IPC_CHANNELS.CHECK_ALL_IDENTITIES:
+    case IPC_CHANNELS.CLEAR_MANUAL_QUEUE:
+    case IPC_CHANNELS.FOCUS_RUNNER_WINDOW:
+    case IPC_CHANNELS.EMBEDDED_BROWSER_CLOSE:
+    case IPC_CHANNELS.CLEAR_LOGS:
+    case IPC_CHANNELS.RESTORE_CHECKPOINT:
+      if (args.length) fail()
+      break
+    case IPC_CHANNELS.IMPORT_SITES:
+    case IPC_CHANNELS.PREVIEW_BACKUP:
+    case IPC_CHANNELS.IMPORT_BACKUP:
+      if (
+        typeof first !== 'string' ||
+        first.length > 10_000_000 ||
+        (channel === IPC_CHANNELS.IMPORT_BACKUP && !['update', 'skip'].includes(String(second)))
+      )
+        fail()
+      break
+    default:
+      if (!id(first)) fail()
+      if (channel === IPC_CHANNELS.TOGGLE_SITE && !bool(second)) fail()
+      if (channel === IPC_CHANNELS.OPEN_MANUAL_QUEUE_ITEM && second !== undefined && !id(second))
+        fail()
+      if (channel === IPC_CHANNELS.MARK_MANUAL_SIGNED && second !== undefined && !bool(second))
+        fail()
+  }
+}

@@ -10,14 +10,26 @@ import {
 } from '../../shared/site-utils'
 import {
   DEFAULT_SETTINGS,
+  type BackupConflictPolicy,
+  type BackupPreview,
+  type RunRecoveryState,
   type AppSettings,
   type RunRecord,
   type SiteConfig,
   type SiteDailyStatus,
   type SiteUpsertInput
 } from '../../shared/types'
-import { ensureDir, readJsonFile, writeJsonAtomic, writeJsonAtomicAsync } from './json-store'
+import {
+  ensureDir,
+  readJsonFile,
+  writeJsonAtomic,
+  writeJsonAtomicAsync,
+  flushPendingJsonWrites,
+  getJsonStoreWarnings
+} from './json-store'
 import { createElectronSecretCipher, type SecretCipher } from './secrets'
+import { parseBackup, redactSecrets } from '../../shared/backup-utils'
+import { validateSettingsPatch, validateSiteInput } from '../../shared/validation-utils'
 
 interface DailyStatusStore {
   byDate: Record<string, Record<string, SiteDailyStatus>>
@@ -43,6 +55,8 @@ export class AppRepository {
   private dailyFlushTimer: NodeJS.Timeout | null = null
   private dailyDirty = false
   private runsDirty = false
+  private recovery?: RunRecoveryState
+  private storageWarnings: string[] = []
 
   constructor(dataDir: string, cipher?: SecretCipher) {
     this.dataDir = dataDir
@@ -67,6 +81,24 @@ export class AppRepository {
       newApiUserIds: savedDaily.newApiUserIds ?? {}
     }
     this.runs = readJsonFile<RunRecord[]>(this.runsPath, [])
+    this.recovery = readJsonFile<RunRecoveryState | undefined>(
+      path.join(this.dataDir, 'recovery.json'),
+      undefined
+    )
+    const checkpoint = readJsonFile<
+      { sites: SiteConfig[]; settings: AppSettings; pending: boolean } | undefined
+    >(path.join(this.dataDir, 'migration-checkpoint.json'), undefined)
+    if (checkpoint?.pending) {
+      this.sites = checkpoint.sites
+      this.settings = checkpoint.settings
+      writeJsonAtomic(this.sitesPath, this.sites)
+      writeJsonAtomic(this.settingsPath, this.settings)
+      writeJsonAtomic(path.join(this.dataDir, 'migration-checkpoint.json'), {
+        ...checkpoint,
+        pending: false
+      })
+      this.storageWarnings.push('上次配置迁移未完成，已恢复迁移前检查点')
+    }
     this.pruneOldRecords()
   }
 
@@ -140,7 +172,11 @@ export class AppRepository {
     }
   }
 
-  upsertSite(input: SiteUpsertInput): SiteConfig {
+  upsertSite(
+    input: SiteUpsertInput,
+    preparedPasswords?: { site?: string; accounts: Array<string | undefined> }
+  ): SiteConfig {
+    validateSiteInput(input)
     const trimmedSiteUrl = input.siteUrl.trim()
     if (!isHttpOrHttpsUrl(trimmedSiteUrl)) {
       throw new Error('站点主地址必须为有效的 http:// 或 https:// URL')
@@ -163,26 +199,26 @@ export class AppRepository {
     if (clearPassword || input.authType !== 'password') {
       encryptedPassword = undefined
     } else if (typeof password === 'string' && password.length > 0) {
-      encryptedPassword = this.cipher.encrypt(password)
+      encryptedPassword = preparedPasswords?.site ?? this.cipher.encrypt(password)
     }
 
     const sessionScope =
       input.authType === 'linuxdo' || input.authType === 'github'
         ? 'shared'
-        : input.sessionScope ?? 'shared'
+        : (input.sessionScope ?? 'shared')
 
     const existingAccounts = existing?.accounts ?? []
     const normalizedAccounts = input.accounts
       ? input.accounts
           .filter((a) => a && typeof a.label === 'string' && a.label.trim().length > 0)
-          .map((a) => {
+          .map((a, index) => {
             const acctId = a.id || crypto.randomUUID()
             const prev = existingAccounts.find((ea) => ea.id === acctId)
             let acctEncrypted = prev?.encryptedPassword
             if (a.clearPassword || a.authType !== 'password') {
               acctEncrypted = undefined
             } else if (typeof a.password === 'string' && a.password.length > 0) {
-              acctEncrypted = this.cipher.encrypt(a.password)
+              acctEncrypted = preparedPasswords?.accounts[index] ?? this.cipher.encrypt(a.password)
             }
             return {
               id: acctId,
@@ -210,35 +246,71 @@ export class AppRepository {
       partition: input.partition?.trim() || undefined,
       cfAutoWaitSeconds: input.cfAutoWaitSeconds,
       notes: input.notes?.trim() || undefined,
+      template: input.template,
       loginRule: {
         ...restLoginRule,
         encryptedPassword
       },
       checkinRule: {
         ...input.checkinRule,
-        successKeywords: (input.checkinRule.successKeywords ?? []).map((k) => k.trim()).filter(Boolean),
+        successKeywords: (input.checkinRule.successKeywords ?? [])
+          .map((k) => k.trim())
+          .filter(Boolean),
         alreadySignedKeywords: (input.checkinRule.alreadySignedKeywords ?? [])
           .map((k) => k.trim())
           .filter(Boolean),
-        failureKeywords: (input.checkinRule.failureKeywords ?? []).map((k) => k.trim()).filter(Boolean)
+        failureKeywords: (input.checkinRule.failureKeywords ?? [])
+          .map((k) => k.trim())
+          .filter(Boolean)
       },
-      accounts: normalizedAccounts && normalizedAccounts.length > 0 ? normalizedAccounts : undefined,
+      accounts:
+        normalizedAccounts && normalizedAccounts.length > 0 ? normalizedAccounts : undefined,
       rules: input.rules ? { ...input.rules } : undefined,
       verify: input.verify ? { ...input.verify } : undefined,
       challenge: input.challenge ? { ...input.challenge } : undefined,
-      steps: input.steps && input.steps.length > 0 ? input.steps.map((st) => ({ ...st })) : undefined,
+      steps:
+        input.steps && input.steps.length > 0 ? input.steps.map((st) => ({ ...st })) : undefined,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now
     }
 
+    const nextSites = [...this.sites]
     if (existingIndex >= 0) {
-      this.sites[existingIndex] = record
+      nextSites[existingIndex] = record
     } else {
-      this.sites.push(record)
+      nextSites.push(record)
     }
 
-    writeJsonAtomic(this.sitesPath, this.sites)
+    writeJsonAtomic(this.sitesPath, nextSites)
+    this.sites = nextSites
     return this.sanitizeSiteForRenderer(record)
+  }
+
+  async upsertSiteAsync(input: SiteUpsertInput): Promise<SiteConfig> {
+    validateSiteInput(input)
+    const encrypt = async (password?: string): Promise<string | undefined> =>
+      password
+        ? await (this.cipher.encryptAsync?.(password) ?? this.cipher.encrypt(password))
+        : undefined
+    const site = await encrypt(input.loginRule.password)
+    const accounts = await Promise.all(
+      (input.accounts ?? []).map((account) => encrypt(account.password))
+    )
+    return this.upsertSite(input, { site, accounts })
+  }
+
+  async decryptSitePasswordAsync(siteId: string, accountId?: string): Promise<string> {
+    const site = this.sites.find((item) => item.id === siteId)
+    const encoded = accountId
+      ? site?.accounts?.find((account) => account.id === accountId)?.encryptedPassword
+      : site?.loginRule.encryptedPassword
+    if (!encoded) return ''
+    try {
+      return await (this.cipher.decryptAsync?.(encoded) ?? this.cipher.decrypt(encoded))
+    } catch {
+      this.storageWarnings.push('凭证解密失败，请重新配置账号密码')
+      return ''
+    }
   }
 
   getAllConfiguredPartitions(): string[] {
@@ -246,19 +318,19 @@ export class AppRepository {
   }
 
   deleteSite(siteId: string): void {
-    this.sites = this.sites.filter((s) => s.id !== siteId)
-    writeJsonAtomic(this.sitesPath, this.sites)
+    const next = this.sites.filter((s) => s.id !== siteId)
+    writeJsonAtomic(this.sitesPath, next)
+    this.sites = next
   }
 
   toggleSite(siteId: string, enabled: boolean): SiteConfig {
     const idx = this.sites.findIndex((s) => s.id === siteId)
     if (idx < 0) throw new Error(`站点不存在: ${siteId}`)
-    this.sites[idx] = {
-      ...this.sites[idx],
-      enabled,
-      updatedAt: new Date().toISOString()
-    }
-    writeJsonAtomic(this.sitesPath, this.sites)
+    const next = this.sites.map((site, index) =>
+      index === idx ? { ...site, enabled, updatedAt: new Date().toISOString() } : site
+    )
+    writeJsonAtomic(this.sitesPath, next)
+    this.sites = next
     return this.sanitizeSiteForRenderer(this.sites[idx])
   }
 
@@ -266,15 +338,28 @@ export class AppRepository {
     return { ...this.settings, scheduleTimes: [...this.settings.scheduleTimes] }
   }
 
+  toggleSelected(siteIds: string[], enabled: boolean): void {
+    const ids = new Set(siteIds)
+    if (siteIds.some((id) => !this.sites.some((site) => site.id === id)))
+      throw new Error('部分站点已不存在，请刷新列表')
+    const next = this.sites.map((site) =>
+      ids.has(site.id) ? { ...site, enabled, updatedAt: new Date().toISOString() } : site
+    )
+    writeJsonAtomic(this.sitesPath, next)
+    this.sites = next
+  }
+
   updateSettings(patch: Partial<AppSettings>): AppSettings {
-    this.settings = {
+    validateSettingsPatch(patch)
+    const next = {
       ...this.settings,
       ...patch,
       scheduleTimes: patch.scheduleTimes
         ? [...new Set(patch.scheduleTimes.map((t) => t.trim()).filter(Boolean))].sort()
         : this.settings.scheduleTimes
     }
-    writeJsonAtomic(this.settingsPath, this.settings)
+    writeJsonAtomic(this.settingsPath, next)
+    this.settings = next
     this.pruneOldRecords()
     return this.getSettings()
   }
@@ -290,8 +375,15 @@ export class AppRepository {
       this.dailyFlushTimer = null
     }
     const flushNow = (): void => {
-      this.dailyDirty = false
+      const snapshot = JSON.stringify(this.dailyStore)
       void writeJsonAtomicAsync(this.dailyPath, this.dailyStore, true)
+        .then(() => {
+          if (JSON.stringify(this.dailyStore) === snapshot) this.dailyDirty = false
+        })
+        .catch(() => {
+          this.dailyDirty = true
+          this.storageWarnings.push('今日状态保存失败，请检查磁盘后重试')
+        })
     }
     if (immediate) {
       flushNow()
@@ -324,6 +416,28 @@ export class AppRepository {
     }
   }
 
+  async flushAsync(): Promise<void> {
+    if (this.dailyFlushTimer) {
+      clearTimeout(this.dailyFlushTimer)
+      this.dailyFlushTimer = null
+    }
+    const writes: Promise<void>[] = []
+    if (this.dailyDirty)
+      writes.push(
+        writeJsonAtomicAsync(this.dailyPath, this.dailyStore, true).then(() => {
+          this.dailyDirty = false
+        })
+      )
+    if (this.runsDirty)
+      writes.push(
+        writeJsonAtomicAsync(this.runsPath, this.runs, true).then(() => {
+          this.runsDirty = false
+        })
+      )
+    await Promise.all(writes)
+    await flushPendingJsonWrites()
+  }
+
   /**
    * Update daily ledger and return ONLY the 1-2 mutated entries for lightweight incremental IPC.
    */
@@ -336,7 +450,8 @@ export class AppRepository {
       this.dailyStore.byDate[status.date] = {}
     }
     const dayBucket = this.dailyStore.byDate[status.date]
-    const key = ledgerKey || (status.accountId ? `${status.siteId}::${status.accountId}` : status.siteId)
+    const key =
+      ledgerKey || (status.accountId ? `${status.siteId}::${status.accountId}` : status.siteId)
     dayBucket[key] = status
     const patch: Record<string, SiteDailyStatus> = { [key]: status }
     // Compute an honest aggregate status onto siteId when using multi-account keys so failures are never masked
@@ -407,9 +522,14 @@ export class AppRepository {
     this.runs.unshift(run)
     this.pruneOldRecords()
     this.runsDirty = true
-    void writeJsonAtomicAsync(this.runsPath, this.runs, true).then(() => {
-      this.runsDirty = false
-    })
+    void writeJsonAtomicAsync(this.runsPath, this.runs, true)
+      .then(() => {
+        this.runsDirty = false
+      })
+      .catch(() => {
+        this.runsDirty = true
+        this.storageWarnings.push('历史日志保存失败，请检查磁盘后重试')
+      })
   }
 
   getEvidenceDir(): string {
@@ -474,15 +594,21 @@ export class AppRepository {
       challenge: s.challenge,
       steps: s.steps
     }))
-    return JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), sites: safeSites }, null, 2)
+    return JSON.stringify(
+      redactSecrets({ version: 1, exportedAt: new Date().toISOString(), sites: safeSites }),
+      null,
+      2
+    )
   }
 
   importSitesWithSummary(jsonText: string): { imported: number; updated: number } {
-    const parsed = JSON.parse(jsonText) as { sites?: SiteUpsertInput[] } | SiteUpsertInput[]
-    const list = Array.isArray(parsed) ? parsed : parsed.sites
-    if (!Array.isArray(list)) {
-      throw new Error('导入文件格式无效，缺少 sites 数组')
-    }
+    return this.importBackup(jsonText, 'update')
+  }
+
+  private importValidatedSites(
+    list: SiteUpsertInput[],
+    policy: BackupConflictPolicy
+  ): { imported: number; updated: number } {
     let imported = 0
     let updated = 0
     for (const item of list) {
@@ -500,6 +626,7 @@ export class AppRepository {
           s.name.trim() === trimmedName &&
           normalizeUrlForDedup(s.siteUrl) === normalizedUrl
       )
+      if (existing && policy === 'skip') continue
 
       this.upsertSite({
         id: existing?.id,
@@ -513,6 +640,7 @@ export class AppRepository {
         partition: item.partition,
         cfAutoWaitSeconds: item.cfAutoWaitSeconds,
         notes: item.notes,
+        template: item.template,
         loginRule: item.loginRule ?? {},
         checkinRule: item.checkinRule ?? {
           mode: 'click',
@@ -532,6 +660,103 @@ export class AppRepository {
       }
     }
     return { imported, updated }
+  }
+
+  getStorageWarnings(): string[] {
+    return [...new Set([...getJsonStoreWarnings(), ...this.storageWarnings])].slice(-20)
+  }
+
+  getRecoveryState(): RunRecoveryState | undefined {
+    return this.recovery ? structuredClone(this.recovery) : undefined
+  }
+
+  setRecoveryState(state?: RunRecoveryState): void {
+    writeJsonAtomic(path.join(this.dataDir, 'recovery.json'), state ?? null, true)
+    this.recovery = state ? structuredClone(state) : undefined
+  }
+
+  exportBackupJson(): string {
+    const { sites } = JSON.parse(this.exportSitesJson()) as { sites: SiteUpsertInput[] }
+    return JSON.stringify(
+      { version: 2, exportedAt: new Date().toISOString(), sites, settings: this.getSettings() },
+      null,
+      2
+    )
+  }
+
+  previewBackup(jsonText: string): BackupPreview {
+    try {
+      const parsed = parseBackup(jsonText)
+      return {
+        version: parsed.version,
+        entries: parsed.sites.map((site) => ({
+          name: site.name,
+          siteUrl: site.siteUrl,
+          action: this.sites.some(
+            (existing) =>
+              existing.name.trim() === site.name.trim() &&
+              existing.authType === site.authType &&
+              normalizeUrlForDedup(existing.siteUrl) === normalizeUrlForDedup(site.siteUrl)
+          )
+            ? 'update'
+            : 'add'
+        })),
+        settingsChanged: Boolean(parsed.settings),
+        errors: []
+      }
+    } catch (error) {
+      return {
+        version: 0,
+        entries: [],
+        settingsChanged: false,
+        errors: [error instanceof Error ? error.message : '备份格式无效']
+      }
+    }
+  }
+
+  importBackup(
+    jsonText: string,
+    policy: BackupConflictPolicy
+  ): { imported: number; updated: number } {
+    const parsed = parseBackup(jsonText)
+    const previous = {
+      sites: structuredClone(this.sites),
+      settings: this.getSettings(),
+      pending: true
+    }
+    const checkpointPath = path.join(this.dataDir, 'migration-checkpoint.json')
+    writeJsonAtomic(checkpointPath, previous)
+    try {
+      const result = this.importValidatedSites(parsed.sites, policy)
+      if (parsed.settings) this.updateSettings(parsed.settings)
+      writeJsonAtomic(checkpointPath, { ...previous, pending: false })
+      return result
+    } catch (error) {
+      this.sites = previous.sites
+      this.settings = previous.settings
+      try {
+        writeJsonAtomic(this.sitesPath, this.sites)
+        writeJsonAtomic(this.settingsPath, this.settings)
+        writeJsonAtomic(checkpointPath, { ...previous, pending: false })
+      } catch {
+        this.storageWarnings.push('迁移回滚尚未落盘，下次启动将从检查点恢复')
+      }
+      throw error
+    }
+  }
+
+  restoreBackupCheckpoint(): void {
+    const checkpointPath = path.join(this.dataDir, 'migration-checkpoint.json')
+    const checkpoint = readJsonFile<{ sites: SiteConfig[]; settings: AppSettings } | undefined>(
+      checkpointPath,
+      undefined
+    )
+    if (!checkpoint) throw new Error('没有可恢复的迁移检查点')
+    writeJsonAtomic(this.sitesPath, checkpoint.sites)
+    writeJsonAtomic(this.settingsPath, checkpoint.settings)
+    this.sites = structuredClone(checkpoint.sites)
+    this.settings = { ...checkpoint.settings }
+    writeJsonAtomic(checkpointPath, { ...checkpoint, pending: false })
   }
 
   importSitesJson(jsonText: string): number {

@@ -9,6 +9,7 @@ import type {
   LiveProgressEvent,
   SiteUpsertInput
 } from '../../shared/types'
+import { isTrustedSender, validateIpcArguments } from './validation'
 import type { CheckinOrchestrator } from '../engine/checkin-orchestrator'
 import type { EmbeddedBrowserManager } from '../engine/embedded-browser'
 import type { RunnerWindowManager } from '../engine/runner-window'
@@ -24,8 +25,33 @@ export function registerIpcHandlers(deps: {
   embeddedBrowser: EmbeddedBrowserManager
   emit: (event: LiveProgressEvent) => void
   onTrayRefresh: () => void
+  getMainWindow: () => Electron.BrowserWindow | null
 }): void {
   const { repo, identity, orchestrator, runner, embeddedBrowser, emit, onTrayRefresh } = deps
+  const reportRunError = (error: unknown): void => {
+    emit({
+      type: 'state',
+      message: error instanceof Error ? error.message : '执行异常，请查看日志',
+      activeRun: orchestrator.getActiveRun()
+    })
+  }
+  const handle: typeof ipcMain.handle = (channel, listener): void => {
+    ipcMain.handle(channel, async (event, ...args) => {
+      const main = deps.getMainWindow()
+      if (
+        !main ||
+        main.isDestroyed() ||
+        !isTrustedSender(
+          event.sender.id,
+          main.webContents.id,
+          event.senderFrame === main.webContents.mainFrame
+        )
+      )
+        throw new Error('拒绝非主界面 IPC 请求')
+      validateIpcArguments(channel, args)
+      return await listener(event, ...args)
+    })
+  }
 
   const buildSnapshot = (): AppSnapshot => {
     const today = formatLocalDate()
@@ -41,30 +67,32 @@ export function registerIpcHandlers(deps: {
       nextScheduledTime: settings.scheduleEnabled
         ? getNextScheduledTime(settings.scheduleTimes)
         : undefined,
-      embeddedBrowser: embeddedBrowser.getState()
+      embeddedBrowser: embeddedBrowser.getState(),
+      recovery: repo.getRecoveryState(),
+      storageWarnings: repo.getStorageWarnings()
     }
   }
 
-  ipcMain.handle(IPC_CHANNELS.GET_SNAPSHOT, () => buildSnapshot())
+  handle(IPC_CHANNELS.GET_SNAPSHOT, () => buildSnapshot())
 
-  ipcMain.handle(IPC_CHANNELS.UPSERT_SITE, (_e, input: SiteUpsertInput) => {
-    const saved = repo.upsertSite(input)
+  handle(IPC_CHANNELS.UPSERT_SITE, async (_e, input: SiteUpsertInput) => {
+    const saved = await repo.upsertSiteAsync(input)
     onTrayRefresh()
     return saved
   })
 
-  ipcMain.handle(IPC_CHANNELS.DELETE_SITE, (_e, siteId: string) => {
+  handle(IPC_CHANNELS.DELETE_SITE, (_e, siteId: string) => {
     repo.deleteSite(siteId)
     onTrayRefresh()
   })
 
-  ipcMain.handle(IPC_CHANNELS.TOGGLE_SITE, (_e, siteId: string, enabled: boolean) => {
+  handle(IPC_CHANNELS.TOGGLE_SITE, (_e, siteId: string, enabled: boolean) => {
     const updated = repo.toggleSite(siteId, enabled)
     onTrayRefresh()
     return updated
   })
 
-  ipcMain.handle(IPC_CHANNELS.UPDATE_SETTINGS, (_e, patch: Partial<AppSettings>) => {
+  handle(IPC_CHANNELS.UPDATE_SETTINGS, (_e, patch: Partial<AppSettings>) => {
     const updated = repo.updateSettings(patch)
     if (typeof patch.openAtLogin === 'boolean' && app.isPackaged) {
       app.setLoginItemSettings({
@@ -75,7 +103,7 @@ export function registerIpcHandlers(deps: {
     return updated
   })
 
-  ipcMain.handle(IPC_CHANNELS.CHECK_IDENTITY, async (_e, provider: IdentityProvider) => {
+  handle(IPC_CHANNELS.CHECK_IDENTITY, async (_e, provider: IdentityProvider) => {
     const settings = repo.getSettings()
     const state = await identity.checkProvider(provider, {
       force: true,
@@ -88,35 +116,59 @@ export function registerIpcHandlers(deps: {
     return state
   })
 
-  ipcMain.handle(IPC_CHANNELS.CHECK_ALL_IDENTITIES, async () => {
+  handle(IPC_CHANNELS.CHECK_ALL_IDENTITIES, async () => {
     const states = await identity.checkAll(true)
     onTrayRefresh()
     return states
   })
 
-  ipcMain.handle(IPC_CHANNELS.OPEN_IDENTITY_LOGIN, async (_e, provider: IdentityProvider) => {
+  handle(IPC_CHANNELS.OPEN_IDENTITY_LOGIN, async (_e, provider: IdentityProvider) => {
     const state = await identity.openLoginWindow(provider)
     onTrayRefresh()
     return state
   })
 
-  ipcMain.handle(IPC_CHANNELS.RUN_ALL, async () => {
-    void orchestrator.runAll('manual_all')
+  handle(IPC_CHANNELS.RUN_ALL, async () => {
+    void orchestrator.runAll('manual_all').catch(reportRunError)
   })
 
-  ipcMain.handle(IPC_CHANNELS.RUN_SINGLE, async (_e, siteId: string) => {
-    void orchestrator.runSingle(siteId)
+  handle(IPC_CHANNELS.RUN_SINGLE, async (_e, siteId: string) => {
+    void orchestrator.runSingle(siteId).catch(reportRunError)
   })
 
-  ipcMain.handle(IPC_CHANNELS.DRY_RUN_SITE, async (_e, input: SiteUpsertInput) => {
+  handle(IPC_CHANNELS.RUN_SELECTED, async (_e, siteIds: string[], failedOnly?: boolean) => {
+    void orchestrator.runSelected(siteIds, failedOnly).catch(reportRunError)
+  })
+  handle(IPC_CHANNELS.RUN_ACCOUNT, async (_e, siteId: string, accountId: string) => {
+    void orchestrator.runAccount(siteId, accountId).catch(reportRunError)
+  })
+  handle(IPC_CHANNELS.TOGGLE_SELECTED, (_e, siteIds: string[], enabled: boolean) => {
+    repo.toggleSelected(siteIds, enabled)
+    onTrayRefresh()
+  })
+  handle(IPC_CHANNELS.EXPORT_BACKUP, () => repo.exportBackupJson())
+  handle(IPC_CHANNELS.PREVIEW_BACKUP, (_e, jsonText: string) => repo.previewBackup(jsonText))
+  handle(IPC_CHANNELS.IMPORT_BACKUP, (_e, jsonText: string, policy: 'update' | 'skip') => {
+    if (orchestrator.isRunning()) throw new Error('执行期间请等待任务结束后迁移配置')
+    const result = repo.importBackup(jsonText, policy)
+    onTrayRefresh()
+    return result
+  })
+  handle(IPC_CHANNELS.RESTORE_CHECKPOINT, () => {
+    if (orchestrator.isRunning()) throw new Error('执行期间不能恢复配置')
+    repo.restoreBackupCheckpoint()
+    onTrayRefresh()
+  })
+
+  handle(IPC_CHANNELS.DRY_RUN_SITE, async (_e, input: SiteUpsertInput) => {
     return await orchestrator.dryRunSite(input)
   })
 
-  ipcMain.handle(IPC_CHANNELS.RESUME_SKIPPED, async (_e, provider?: IdentityProvider) => {
-    void orchestrator.resumeSkipped(provider)
+  handle(IPC_CHANNELS.RESUME_SKIPPED, async (_e, provider?: IdentityProvider) => {
+    void orchestrator.resumeSkipped(provider).catch(reportRunError)
   })
 
-  ipcMain.handle(IPC_CHANNELS.OPEN_MANUAL_QUEUE_ITEM, async (_e, siteId: string, accountId?: string) => {
+  handle(IPC_CHANNELS.OPEN_MANUAL_QUEUE_ITEM, async (_e, siteId: string, accountId?: string) => {
     const site = repo.getSiteByIdRaw(siteId)
     if (!site) return
     const item = orchestrator
@@ -159,20 +211,20 @@ export function registerIpcHandlers(deps: {
     })
   })
 
-  ipcMain.handle(IPC_CHANNELS.CLEAR_MANUAL_QUEUE, async () => {
+  handle(IPC_CHANNELS.CLEAR_MANUAL_QUEUE, async () => {
     orchestrator.clearManualQueue()
     onTrayRefresh()
   })
 
-  ipcMain.handle(IPC_CHANNELS.CANCEL_RUN, async () => {
+  handle(IPC_CHANNELS.CANCEL_RUN, async () => {
     orchestrator.cancel()
   })
 
-  ipcMain.handle(IPC_CHANNELS.FOCUS_RUNNER_WINDOW, async () => {
+  handle(IPC_CHANNELS.FOCUS_RUNNER_WINDOW, async () => {
     runner.focus()
   })
 
-  ipcMain.handle(IPC_CHANNELS.OPEN_MANUAL_SITE, async (_e, siteId: string) => {
+  handle(IPC_CHANNELS.OPEN_MANUAL_SITE, async (_e, siteId: string) => {
     const site = repo.getSiteByIdRaw(siteId)
     if (!site) return
     const today = formatLocalDate()
@@ -235,40 +287,40 @@ export function registerIpcHandlers(deps: {
     })
   })
 
-  ipcMain.handle(IPC_CHANNELS.OPEN_SITE_BROWSER, async (_e, siteId: string) => {
+  handle(IPC_CHANNELS.OPEN_SITE_BROWSER, async (_e, siteId: string) => {
     const site = repo.getSiteByIdRaw(siteId)
     if (!site) return embeddedBrowser.getState()
     return embeddedBrowser.openSite(site)
   })
 
-  ipcMain.handle(IPC_CHANNELS.EMBEDDED_BROWSER_BOUNDS, async (_e, bounds: EmbeddedBrowserBounds) => {
+  handle(IPC_CHANNELS.EMBEDDED_BROWSER_BOUNDS, async (_e, bounds: EmbeddedBrowserBounds) => {
     embeddedBrowser.setBounds(bounds)
   })
 
-  ipcMain.handle(IPC_CHANNELS.EMBEDDED_BROWSER_VISIBLE, async (_e, visible: boolean) => {
+  handle(IPC_CHANNELS.EMBEDDED_BROWSER_VISIBLE, async (_e, visible: boolean) => {
     embeddedBrowser.setVisible(visible)
   })
 
-  ipcMain.handle(IPC_CHANNELS.EMBEDDED_BROWSER_NAVIGATE, async (_e, url: string) => {
+  handle(IPC_CHANNELS.EMBEDDED_BROWSER_NAVIGATE, async (_e, url: string) => {
     embeddedBrowser.navigate(url)
   })
 
-  ipcMain.handle(
+  handle(
     IPC_CHANNELS.EMBEDDED_BROWSER_ACTION,
     async (_e, action: 'back' | 'forward' | 'reload') => {
       embeddedBrowser.performAction(action)
     }
   )
 
-  ipcMain.handle(IPC_CHANNELS.EMBEDDED_BROWSER_PICKER, async (_e, enabled: boolean) => {
+  handle(IPC_CHANNELS.EMBEDDED_BROWSER_PICKER, async (_e, enabled: boolean) => {
     return await embeddedBrowser.setPickerActive(Boolean(enabled))
   })
 
-  ipcMain.handle(IPC_CHANNELS.EMBEDDED_BROWSER_CLOSE, async () => {
+  handle(IPC_CHANNELS.EMBEDDED_BROWSER_CLOSE, async () => {
     await embeddedBrowser.close()
   })
 
-  ipcMain.handle(IPC_CHANNELS.MARK_MANUAL_SIGNED, async (_e, siteId: string, alreadySigned?: boolean) => {
+  handle(IPC_CHANNELS.MARK_MANUAL_SIGNED, async (_e, siteId: string, alreadySigned?: boolean) => {
     const status = alreadySigned ? 'already_signed' : 'success'
     const message = alreadySigned ? '手动确认为今日已签到' : '手动确认已完成今日签到'
     const dailyStatus = repo.setSiteDailyStatus({
@@ -290,7 +342,7 @@ export function registerIpcHandlers(deps: {
     onTrayRefresh()
   })
 
-  ipcMain.handle(IPC_CHANNELS.CLEAR_BROWSER_CACHE, async (_e, scope: 'all' | 'cookies') => {
+  handle(IPC_CHANNELS.CLEAR_BROWSER_CACHE, async (_e, scope: 'all' | 'cookies') => {
     await clearBrowserSessionData(scope, repo.getAllConfiguredPartitions())
     repo.clearNewApiUserIdCache()
     if (scope === 'cookies' || scope === 'all') {
@@ -300,19 +352,19 @@ export function registerIpcHandlers(deps: {
     onTrayRefresh()
   })
 
-  ipcMain.handle(IPC_CHANNELS.CLEAR_LOGS, async () => {
+  handle(IPC_CHANNELS.CLEAR_LOGS, async () => {
     repo.clearLogs()
   })
 
-  ipcMain.handle(IPC_CHANNELS.READ_EVIDENCE_IMAGE, async (_e, fileName: string) => {
+  handle(IPC_CHANNELS.READ_EVIDENCE_IMAGE, async (_e, fileName: string) => {
     return repo.readEvidenceImageDataUrl(fileName)
   })
 
-  ipcMain.handle(IPC_CHANNELS.EXPORT_SITES, async () => {
+  handle(IPC_CHANNELS.EXPORT_SITES, async () => {
     return repo.exportSitesJson()
   })
 
-  ipcMain.handle(IPC_CHANNELS.IMPORT_SITES, async (_e, jsonText: string) => {
+  handle(IPC_CHANNELS.IMPORT_SITES, async (_e, jsonText: string) => {
     const result = repo.importSitesWithSummary(jsonText)
     onTrayRefresh()
     return result

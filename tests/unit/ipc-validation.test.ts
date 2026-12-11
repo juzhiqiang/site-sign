@@ -1,0 +1,21 @@
+import { describe, expect, it } from 'vitest'
+import { validateIpcArguments, isTrustedSender } from '../../src/main/ipc/validation'
+import { IPC_CHANNELS } from '../../src/shared/ipc'
+describe('IPC boundary', () => {
+  it('rejects remote and subframe senders', () => {
+    expect(isTrustedSender(4, 4, true)).toBe(true)
+    expect(isTrustedSender(5, 4, true)).toBe(false)
+    expect(isTrustedSender(4, 4, false)).toBe(false)
+  })
+  it('rejects malformed settings and bulk targets before any mutation', () => {
+    expect(() =>
+      validateIpcArguments(IPC_CHANNELS.UPDATE_SETTINGS, [{ batchConcurrency: 99 }])
+    ).toThrow()
+    expect(() => validateIpcArguments(IPC_CHANNELS.RUN_SELECTED, [['ok', 5]])).toThrow()
+    expect(() => validateIpcArguments(IPC_CHANNELS.CHECK_IDENTITY, ['other'])).toThrow()
+    expect(() =>
+      validateIpcArguments(IPC_CHANNELS.EMBEDDED_BROWSER_NAVIGATE, ['javascript:alert(1)'])
+    ).toThrow()
+    expect(() => validateIpcArguments(IPC_CHANNELS.RUN_SELECTED, [['ok'], true])).not.toThrow()
+  })
+})

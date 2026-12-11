@@ -12,6 +12,7 @@ import { CheckinScheduler } from './scheduler/scheduler'
 import { configureGlobalBrowserIdentity } from './session/browser-session'
 import { IdentityManager } from './session/identity-manager'
 import { AppRepository } from './storage/repository'
+import { setJsonStoreWarningHandler } from './storage/json-store'
 import { TrayManager } from './tray/tray-manager'
 import {
   applyWindowIcon,
@@ -61,6 +62,7 @@ if (!gotSingleInstanceLock) {
         mainWindow.webContents.send(IPC_CHANNELS.PROGRESS_EVENT, event)
       }
     }
+    setJsonStoreWarningHandler((message) => broadcast({ type: 'state', message }))
 
     const embeddedBrowser = new EmbeddedBrowserManager({
       getMainWindow: () => mainWindow,
@@ -212,7 +214,8 @@ if (!gotSingleInstanceLock) {
       runner,
       embeddedBrowser,
       emit: broadcast,
-      onTrayRefresh: refreshTray
+      onTrayRefresh: refreshTray,
+      getMainWindow: () => mainWindow
     })
 
     const startHidden = process.argv.includes('--hidden')
@@ -234,6 +237,8 @@ if (!gotSingleInstanceLock) {
       }
     })
     applyWindowIcon(mainWindow)
+    mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    mainWindow.webContents.on('will-navigate', (event) => event.preventDefault())
 
     mainWindow.once('ready-to-show', () => {
       if (mainWindow) {
@@ -259,7 +264,13 @@ if (!gotSingleInstanceLock) {
       void mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
     }
 
-    app.on('before-quit', () => {
+    let quitReady = false
+    let quitPending = false
+    app.on('before-quit', (event) => {
+      if (quitReady) return
+      event.preventDefault()
+      if (quitPending) return
+      quitPending = true
       isQuitting = true
       if (trayRefreshTimer) {
         clearTimeout(trayRefreshTimer)
@@ -267,12 +278,37 @@ if (!gotSingleInstanceLock) {
       }
       scheduler.stop()
       orchestrator.cancel()
-      repo.flushSync()
-      identity.closeAllLoginWindows()
-      embeddedBrowser.destroy()
-      runner.closeAll()
-      trayManager.destroy()
+      void (async () => {
+        await orchestrator.waitForIdle()
+        await repo.flushAsync()
+        identity.closeAllLoginWindows()
+        embeddedBrowser.destroy()
+        runner.closeAll()
+        trayManager.destroy()
+        quitReady = true
+        app.quit()
+      })().catch((error) => {
+        quitPending = false
+        isQuitting = false
+        showMainWindow()
+        broadcast({
+          type: 'state',
+          message: error instanceof Error ? error.message : '退出前保存失败，请检查磁盘后重试'
+        })
+      })
     })
+    if (process.env.SITESIGN_DISABLE_STARTUP_CATCHUP !== '1') {
+      setTimeout(() => {
+        void orchestrator
+          .resumeInterrupted()
+          .catch((error) =>
+            broadcast({
+              type: 'state',
+              message: error instanceof Error ? error.message : '中断恢复失败'
+            })
+          )
+      }, 500)
+    }
   })
 
   app.on('window-all-closed', () => {

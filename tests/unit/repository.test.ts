@@ -1,6 +1,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import crypto from 'crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AppRepository } from '../../src/main/storage/repository'
 import { createElectronSecretCipher, type SecretCipher } from '../../src/main/storage/secrets'
@@ -132,12 +133,30 @@ describe('AppRepository', () => {
       loginRule: {},
       checkinRule: { mode: 'click', successKeywords: ['成功'], alreadySignedKeywords: ['已签'] },
       accounts: [
-        { id: 'acct-1', label: 'A1', authType: 'password', partition: 'persist:p1', enabled: true, username: 'u1', password: 'p1' },
-        { id: 'acct-2', label: 'A2', authType: 'password', partition: 'persist:p2', enabled: true, username: 'u2', password: 'p2' }
+        {
+          id: 'acct-1',
+          label: 'A1',
+          authType: 'password',
+          partition: 'persist:p1',
+          enabled: true,
+          username: 'u1',
+          password: 'p1'
+        },
+        {
+          id: 'acct-2',
+          label: 'A2',
+          authType: 'password',
+          partition: 'persist:p2',
+          enabled: true,
+          username: 'u2',
+          password: 'p2'
+        }
       ]
     })
 
-    expect(repo.getAllConfiguredPartitions()).toEqual(expect.arrayContaining(['persist:p1', 'persist:p2']))
+    expect(repo.getAllConfiguredPartitions()).toEqual(
+      expect.arrayContaining(['persist:p1', 'persist:p2'])
+    )
 
     repo.setSiteDailyStatus(
       {
@@ -179,8 +198,12 @@ describe('AppRepository', () => {
     expect(cipherReloaded.decrypt(encryptedV2)).toBe('top-secret-value')
 
     // Legacy static-key aes: payload created without dataDir still decrypts cleanly
-    const legacyCipher = createElectronSecretCipher()
-    const legacyEnc = legacyCipher.encrypt('legacy-pass')
+    const legacyKey = crypto.createHash('sha256').update('sitesign-local-cipher-v1').digest()
+    const iv = crypto.randomBytes(12)
+    const legacyCipher = crypto.createCipheriv('aes-256-gcm', legacyKey, iv)
+    const body = Buffer.concat([legacyCipher.update('legacy-pass', 'utf-8'), legacyCipher.final()])
+    const legacyEnc =
+      'aes:' + Buffer.concat([iv, legacyCipher.getAuthTag(), body]).toString('base64')
     expect(legacyEnc.startsWith('aes:')).toBe(true)
     expect(cipherReloaded.decrypt(legacyEnc)).toBe('legacy-pass')
   })
@@ -214,7 +237,11 @@ describe('AppRepository', () => {
       enabled: true,
       authType: 'linuxdo',
       loginRule: {},
-      checkinRule: { mode: 'click', successKeywords: ['签到成功'], alreadySignedKeywords: ['已签到'] },
+      checkinRule: {
+        mode: 'click',
+        successKeywords: ['签到成功'],
+        alreadySignedKeywords: ['已签到']
+      },
       accounts: [
         { id: 'a1', label: '一号', enabled: true, authType: 'linuxdo', partition: 'persist:p-a1' },
         { id: 'a2', label: '二号', enabled: true, authType: 'github', partition: 'persist:p-a2' }
@@ -226,7 +253,11 @@ describe('AppRepository', () => {
       enabled: true,
       authType: 'manual',
       loginRule: {},
-      checkinRule: { mode: 'click', successKeywords: ['签到成功'], alreadySignedKeywords: ['已签到'] }
+      checkinRule: {
+        mode: 'click',
+        successKeywords: ['签到成功'],
+        alreadySignedKeywords: ['已签到']
+      }
     })
 
     const pOther = repo.setSiteDailyStatusPatch(

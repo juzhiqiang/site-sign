@@ -68,6 +68,8 @@ export function evaluateScheduleTick(input: ScheduleEvaluationInput): ScheduleDe
 export class CheckinScheduler {
   private timer: NodeJS.Timeout | null = null
   private startupTimer: NodeJS.Timeout | null = null
+  private ticking = false
+  private failures = new Map<string, { count: number; retryAfter: number }>()
   private readonly getContext: () => {
     settings: AppSettings
     sites: SiteConfig[]
@@ -98,25 +100,31 @@ export class CheckinScheduler {
   start(): void {
     if (this.timer) return
     this.timer = setInterval(() => {
-      void this.tick(false)
+      void this.tick(false).catch((error) =>
+        console.error('定时执行失败', error instanceof Error ? error.message : '未知错误')
+      )
     }, 30_000)
 
     if (process.env.SITESIGN_DISABLE_STARTUP_CATCHUP !== '1') {
       this.startupTimer = setTimeout(() => {
-        void this.tick(true)
+        void this.tick(true).catch((error) =>
+          console.error('启动补跑失败', error instanceof Error ? error.message : '未知错误')
+        )
       }, 5_000)
     }
   }
 
   onSystemResume(): void {
     setTimeout(() => {
-      void this.tick(true)
+      void this.tick(true).catch((error) =>
+        console.error('唤醒补跑失败', error instanceof Error ? error.message : '未知错误')
+      )
     }, 3_000)
   }
 
   async tick(allowCatchUp: boolean): Promise<void> {
     const ctx = this.getContext()
-    if (ctx.isRunning) return
+    if (ctx.isRunning || this.ticking) return
 
     const decision = evaluateScheduleTick({
       now: new Date(),
@@ -124,12 +132,26 @@ export class CheckinScheduler {
       sites: ctx.sites,
       dailyStatus: ctx.dailyStatus,
       hasTriggeredKey: this.hasTriggeredKey,
-      allowCatchUp
+      allowCatchUp: allowCatchUp || ctx.settings.catchUpMissedSchedule
     })
 
     if (decision.shouldTrigger && decision.scheduleKey && decision.triggerType) {
-      this.markTriggeredKey(decision.scheduleKey)
-      await this.onTrigger(decision.triggerType)
+      const failed = this.failures.get(decision.scheduleKey)
+      if (failed && (failed.count >= 3 || failed.retryAfter > Date.now())) return
+      this.ticking = true
+      try {
+        await this.onTrigger(decision.triggerType)
+        this.markTriggeredKey(decision.scheduleKey)
+        this.failures.delete(decision.scheduleKey)
+      } catch (error) {
+        this.failures.set(decision.scheduleKey, {
+          count: (failed?.count ?? 0) + 1,
+          retryAfter: Date.now() + 30_000
+        })
+        throw error
+      } finally {
+        this.ticking = false
+      }
     }
   }
 
