@@ -97,9 +97,9 @@ pnpm run package:linux
 
 ## GitHub Actions 自动打包与发布 Releases
 
-仓库已配置自动化发布工作流 [`.github/workflows/release.yml`](.github/workflows/release.yml)，在推送至 `main` 分支（或手动触发 `workflow_dispatch`）时自动执行：
+仓库已配置自动化发布工作流 [`.github/workflows/release.yml`](.github/workflows/release.yml)，仅在推送至 `main` 分支且变更了 `package.json`（或手动触发 `workflow_dispatch`）时自动执行：
 
-普通提交与 PR 另由 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 独立执行 `verify`，并在 Windows 执行 E2E、未安装目录构建与真实启动冒烟，不受版本发布门禁控制。发布流程在 `verify` 后执行 E2E，每个平台安装包生成后再执行原生启动冒烟；Linux 保持 Chromium 沙箱开启。
+非 `main` 开发分支推送与 PR 由 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 独立执行 `verify`，并在 Windows 执行 E2E、未安装目录构建与真实启动冒烟，避免与 `main` 发布流水线重复运行。发布流程在 `verify` 后执行 E2E，每个平台安装包生成后再执行原生启动冒烟；Linux 保持 Chromium 沙箱开启。若某次新版本打包失败后仅修复了代码而未改动 `package.json`，可在 GitHub Actions 页面手动触发 `Release Desktop Packages`（`workflow_dispatch`）重跑。
 
 1. **新版本号门禁检查**：自动读取 `package.json` 的 `version` 并与仓库已有 Git Tag 对比，仅当版本号为合法 SemVer、对应标签 `v<version>` 尚未存在且严格高于仓库最新历史版本标签时，才触发后续构建与打包；若未升级版本号，将直接跳过打包。
 2. **代码校验与跨平台免签名构建**：通过 `pnpm run verify`（类型检查、Lint、单元测试、生产构建）后，免签名并行打包 Windows（NSIS 安装包 + 绿色便携版）、macOS（arm64 / x64 DMG）与 Linux（x64 AppImage + deb）安装包，并生成 `SHA256SUMS.txt`。
