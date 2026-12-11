@@ -583,20 +583,39 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     // Seed an authenticated session so both fresh-login runs have a real pre-logout baseline.
     // Missing-baseline rejection is covered by maintenance.e2e.spec.ts.
     await electronApp.evaluate(async ({ session }, origin) => {
-      await session
-        .fromPartition('persist:sitesign-browser')
-        .cookies.set({
-          url: origin + '/fresh-reward',
-          name: 'fresh_authed',
-          value: '1',
-          path: '/fresh-reward'
-        })
+      await session.fromPartition('persist:sitesign-browser').cookies.set({
+        url: origin + '/fresh-reward',
+        name: 'fresh_authed',
+        value: '1',
+        path: '/fresh-reward'
+      })
     }, mock.sitesBaseUrl)
     await mainPage.getByTestId(`btn-run-single-${freshSite.id}`).click()
     await expect(mainPage.getByTestId(`site-status-${freshSite.id}`)).toHaveText('已签到', {
       timeout: 20_000
     })
     await mainPage.getByTestId(`btn-run-single-${freshSite.id}`).click()
+    // The previous run's +1 USD can remain visible while the next run is starting.
+    // Wait for both actual completed records, not reused content from the first run.
+    await expect
+      .poll(
+        () =>
+          mainPage.evaluate(async (siteId) => {
+            const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+            return (await api.getSnapshot()).runs
+              .filter((run) => run.finishedAt)
+              .flatMap((run) =>
+                run.results
+                  .filter((result) => result.siteId === siteId)
+                  .map((result) => ({ status: result.status, delta: result.balance?.delta }))
+              )
+          }, freshSite.id),
+        { timeout: 20_000 }
+      )
+      .toEqual([
+        { status: 'success', delta: 1 },
+        { status: 'success', delta: 1 }
+      ])
     await expect(mainPage.getByTestId(`site-row-${freshSite.id}`)).toContainText('+1 USD', {
       timeout: 20_000
     })
