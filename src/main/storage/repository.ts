@@ -768,35 +768,42 @@ export class AppRepository {
       this.dailyFlushTimer = null
     }
     if (this.dailyDirty) {
-      this.dailyDirty = false
       writeJsonAtomic(this.dailyPath, this.dailyStore, true)
+      this.dailyDirty = false
     }
     if (this.runsDirty) {
-      this.runsDirty = false
       writeJsonAtomic(this.runsPath, this.runs, true)
+      this.runsDirty = false
     }
   }
 
   async flushAsync(): Promise<void> {
-    if (this.dailyFlushTimer) {
-      clearTimeout(this.dailyFlushTimer)
-      this.dailyFlushTimer = null
-    }
-    const writes: Promise<void>[] = []
-    if (this.dailyDirty)
-      writes.push(
-        writeJsonAtomicAsync(this.dailyPath, this.dailyStore, true).then(() => {
-          this.dailyDirty = false
-        })
-      )
-    if (this.runsDirty)
-      writes.push(
-        writeJsonAtomicAsync(this.runsPath, this.runs, true).then(() => {
-          this.runsDirty = false
-        })
-      )
-    await Promise.all(writes)
-    await flushPendingJsonWrites()
+    do {
+      if (this.dailyFlushTimer) {
+        clearTimeout(this.dailyFlushTimer)
+        this.dailyFlushTimer = null
+      }
+      const writes: Promise<void>[] = []
+      if (this.dailyDirty) {
+        const snapshot = JSON.stringify(this.dailyStore)
+        writes.push(
+          writeJsonAtomicAsync(this.dailyPath, this.dailyStore, true).then(() => {
+            if (JSON.stringify(this.dailyStore) === snapshot) this.dailyDirty = false
+          })
+        )
+      }
+      if (this.runsDirty) {
+        const snapshot = JSON.stringify(this.runs)
+        writes.push(
+          writeJsonAtomicAsync(this.runsPath, this.runs, true).then(() => {
+            if (JSON.stringify(this.runs) === snapshot) this.runsDirty = false
+          })
+        )
+      }
+      await Promise.all(writes)
+      await flushPendingJsonWrites()
+      // Producers may mutate while an awaited write is in flight. Drain their newest snapshot too.
+    } while (this.dailyDirty || this.runsDirty)
   }
 
   /**
@@ -883,9 +890,10 @@ export class AppRepository {
     this.runs.unshift(run)
     this.pruneOldRecords()
     this.runsDirty = true
+    const snapshot = JSON.stringify(this.runs)
     void writeJsonAtomicAsync(this.runsPath, this.runs, true)
       .then(() => {
-        this.runsDirty = false
+        if (JSON.stringify(this.runs) === snapshot) this.runsDirty = false
       })
       .catch(() => {
         this.runsDirty = true
@@ -911,8 +919,9 @@ export class AppRepository {
   }
 
   clearLogs(): void {
+    writeJsonAtomic(this.runsPath, [], true)
     this.runs = []
-    writeJsonAtomic(this.runsPath, this.runs, true)
+    this.runsDirty = false
     this.pruneOrphanedEvidence()
   }
 
