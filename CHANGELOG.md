@@ -2,6 +2,14 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.3.0] - 2026-12-12
+
+### Added
+- **内置浏览器拾取元素直连登录前动作链**：在内置浏览器「拾取元素」结果栏中新增 **「登录前步骤」** 一键应用按钮（`btn-append-pre-login-step`），拾取页面上的折叠按钮、自定义 `<div>` Tab、复选框或输入框后可直接追加为 `loginRule.preLoginSteps` 步骤，不改变当前站点的签到模式。
+
+### Fixed
+- 修复在内置浏览器拾取并应用其他目标（签到按钮、OAuth 按钮、已登录校验、签到动作链）时未保留站点已有 `loginRule.preLoginSteps` 的问题。
+
 ## [1.2.0] - 2026-12-12
 
 ### Added
