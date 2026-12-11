@@ -241,6 +241,10 @@ if (!gotSingleInstanceLock) {
     mainWindow.webContents.on('will-navigate', (event) => event.preventDefault())
 
     mainWindow.once('ready-to-show', () => {
+      if (process.env.SITESIGN_PACKAGE_SMOKE === '1') {
+        console.log('SITESIGN_PACKAGE_SMOKE_READY')
+        setTimeout(() => app.quit(), 300)
+      }
       if (mainWindow) {
         applyWindowIcon(mainWindow)
       }
@@ -299,14 +303,12 @@ if (!gotSingleInstanceLock) {
     })
     if (process.env.SITESIGN_DISABLE_STARTUP_CATCHUP !== '1') {
       setTimeout(() => {
-        void orchestrator
-          .resumeInterrupted()
-          .catch((error) =>
-            broadcast({
-              type: 'state',
-              message: error instanceof Error ? error.message : '中断恢复失败'
-            })
-          )
+        void orchestrator.resumeInterrupted().catch((error) =>
+          broadcast({
+            type: 'state',
+            message: error instanceof Error ? error.message : '中断恢复失败'
+          })
+        )
       }, 500)
     }
   })

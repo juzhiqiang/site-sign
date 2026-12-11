@@ -46,7 +46,7 @@ jobs:
     name: Verify Code & Tests
     needs: check-version
     if: needs.check-version.outputs.should_release == 'true'
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -67,6 +67,9 @@ jobs:
 
       - name: Run typecheck, lint, unit tests, and build
         run: pnpm run verify
+
+      - name: Run Electron E2E and visual regression
+        run: pnpm run test:e2e
 
   package:
     name: Package (${{ matrix.label }})
@@ -123,6 +126,19 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           CSC_LINK: ''
           WIN_CSC_LINK: ''
+
+      - name: Generate unpacked application for smoke test
+        run: pnpm exec electron-builder --dir --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Verify packaged application startup
+        if: runner.os != 'Linux'
+        run: node scripts/package-smoke.mjs
+
+      - name: Verify Linux packaged application startup
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node scripts/package-smoke.mjs
 
       - name: Collect platform installers
         shell: bash
