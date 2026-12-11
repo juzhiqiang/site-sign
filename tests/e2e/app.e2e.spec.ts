@@ -88,7 +88,12 @@ async function assertDesignSpecOnPage(page: Page, label: string): Promise<void> 
         const el = node.parentElement
         const rect = el.getBoundingClientRect()
         const style = window.getComputedStyle(el)
-        if (rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none') {
+        if (
+          rect.width > 0 &&
+          rect.height > 0 &&
+          style.visibility !== 'hidden' &&
+          style.display !== 'none'
+        ) {
           const px = parseFloat(style.fontSize)
           if (px < 12.9) {
             smallFontViolations.push({ text: text.slice(0, 30), fontSize: px })
@@ -160,6 +165,12 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     mainPage = await electronApp.firstWindow()
     await mainPage.waitForLoadState('domcontentloaded')
     await expect(mainPage.locator('.brand-title')).toHaveText('SiteSign')
+    await mainPage.evaluate(async () =>
+      (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi.updateSettings({
+        scheduleEnabled: false,
+        identityKeepAliveMinutes: 0
+      })
+    )
   })
 
   test.afterAll(async () => {
@@ -231,9 +242,12 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     await loginWin.locator('#mock-ld-login-btn').click()
 
     // Identity strip should update automatically and offer one-click resume
-    await expect(mainPage.getByTestId('identity-status-linuxdo')).toContainText('已登录 @linuxtester', {
-      timeout: 15_000
-    })
+    await expect(mainPage.getByTestId('identity-status-linuxdo')).toContainText(
+      '已登录 @linuxtester',
+      {
+        timeout: 15_000
+      }
+    )
     await expect(mainPage.getByTestId('banner-resume-ready')).toBeVisible({ timeout: 10_000 })
 
     // Click "立即补跑跳过站点" -> Linux.do site performs OAuth consent + check-in
@@ -330,7 +344,9 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     await mainPage.getByTestId(`btn-run-single-${cfTurnstileSiteId}`).click()
 
     await expect(mainPage.getByTestId('banner-cf-manual')).toBeVisible({ timeout: 15_000 })
-    await expect(mainPage.getByTestId(`site-status-${cfTurnstileSiteId}`)).toHaveText('需 CF 人工确认')
+    await expect(mainPage.getByTestId(`site-status-${cfTurnstileSiteId}`)).toHaveText(
+      '需 CF 人工确认'
+    )
 
     // Verify runner window actually popped up visible
     await expect
@@ -418,8 +434,7 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
               (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
             )
             const child = mainWin?.contentView.children[0] as
-              | { webContents?: Electron.WebContents }
-              | undefined
+              { webContents?: Electron.WebContents } | undefined
             if (!child?.webContents || child.webContents.isDestroyed()) return false
             return child.webContents.getURL().includes('/manual-site/checkin')
           }),
@@ -432,8 +447,7 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
         (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
       )
       const child = mainWin?.contentView.children[0] as
-        | { webContents?: Electron.WebContents }
-        | undefined
+        { webContents?: Electron.WebContents } | undefined
       if (child?.webContents && !child.webContents.isDestroyed()) {
         await child.webContents.executeJavaScript(
           `document.getElementById('manual-checkin-btn')?.click()`,
@@ -566,7 +580,18 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     await expect(mainPage.getByTestId(`site-row-${freshSite.id}`)).toBeVisible()
     await expect(mainPage.getByTestId(`site-row-${directSite.id}`)).toBeVisible()
 
-    // First run logs in (quota 2 -> 3 USD); second run tests requireFreshLogin clearing cookie and earning +1 USD (3 -> 4 USD)
+    // Seed an authenticated session so both fresh-login runs have a real pre-logout baseline.
+    // Missing-baseline rejection is covered by maintenance.e2e.spec.ts.
+    await electronApp.evaluate(async ({ session }, origin) => {
+      await session
+        .fromPartition('persist:sitesign-browser')
+        .cookies.set({
+          url: origin + '/fresh-reward',
+          name: 'fresh_authed',
+          value: '1',
+          path: '/fresh-reward'
+        })
+    }, mock.sitesBaseUrl)
     await mainPage.getByTestId(`btn-run-single-${freshSite.id}`).click()
     await expect(mainPage.getByTestId(`site-status-${freshSite.id}`)).toHaveText('已签到', {
       timeout: 20_000
@@ -587,9 +612,12 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     // Open an auto site directly inside the embedded in-app browser without spawning an external window
     await mainPage.getByTestId(`btn-open-site-${freshSite.id}`).click()
     await expect(mainPage.getByTestId('embedded-browser-view')).toBeVisible()
-    await expect(mainPage.getByTestId('embedded-browser-url')).toHaveValue(/\/fresh-reward\/console/, {
-      timeout: 10_000
-    })
+    await expect(mainPage.getByTestId('embedded-browser-url')).toHaveValue(
+      /\/fresh-reward\/console/,
+      {
+        timeout: 10_000
+      }
+    )
 
     const visibleWindows = await electronApp.evaluate(({ BrowserWindow }) => {
       return BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed() && w.isVisible()).length
@@ -604,8 +632,7 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
               (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
             )
             const child = mainWin?.contentView.children[0] as
-              | { webContents?: Electron.WebContents }
-              | undefined
+              { webContents?: Electron.WebContents } | undefined
             if (!child?.webContents || child.webContents.isDestroyed()) return ''
             return await child.webContents.executeJavaScript(
               `document.querySelector('h1')?.textContent || ''`,
@@ -837,8 +864,7 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
               (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
             )
             const child = mainWin?.contentView.children[0] as
-              | { webContents?: Electron.WebContents }
-              | undefined
+              { webContents?: Electron.WebContents } | undefined
             if (!child?.webContents || child.webContents.isDestroyed()) return false
             return child.webContents.getURL().includes('/modal-terms-site')
           }),
@@ -855,8 +881,7 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
         (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
       )
       const child = mainWin?.contentView.children[0] as
-        | { webContents?: Electron.WebContents }
-        | undefined
+        { webContents?: Electron.WebContents } | undefined
       if (child?.webContents && !child.webContents.isDestroyed()) {
         await child.webContents.executeJavaScript(
           `document.getElementById('base-ui-_r_picker_')?.click()`,
@@ -902,8 +927,7 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
         (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
       )
       const child = mainWin?.contentView.children[0] as
-        | { webContents?: Electron.WebContents }
-        | undefined
+        { webContents?: Electron.WebContents } | undefined
       if (child?.webContents && !child.webContents.isDestroyed()) {
         await child.webContents.executeJavaScript(
           `document.getElementById('ck-widget-host')?.shadowRoot?.getElementById('fab')?.click()`,
@@ -974,6 +998,8 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
 
     // Close drawer WITHOUT saving and verify neither sites nor runs were mutated
     await mainPage.getByRole('button', { name: '关闭抽屉' }).click()
+    await expect(mainPage.getByRole('heading', { name: '尚有未保存的修改' })).toBeVisible()
+    await mainPage.getByRole('button', { name: '放弃修改', exact: true }).click()
     await expect(mainPage.getByTestId('site-drawer')).toBeHidden()
 
     const afterDryRun = await mainPage.evaluate(async () => {
@@ -1011,11 +1037,17 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     await expect(mainPage.getByTestId('subaccount-card')).toHaveCount(1)
     await mainPage.getByTestId('btn-duplicate-subaccount-0').click()
     await expect(mainPage.getByTestId('subaccount-card')).toHaveCount(2)
-    await expect(mainPage.getByTestId('accounts-section')).toContainText('persist:sitesign-custom-1')
-    await expect(mainPage.getByTestId('accounts-section')).toContainText('persist:sitesign-custom-2')
+    await expect(mainPage.getByTestId('accounts-section')).toContainText(
+      'persist:sitesign-custom-1'
+    )
+    await expect(mainPage.getByTestId('accounts-section')).toContainText(
+      'persist:sitesign-custom-2'
+    )
 
     await assertDesignSpecOnPage(mainPage, 'drawer-recipe-and-accounts')
     await mainPage.getByRole('button', { name: '关闭抽屉' }).click()
+    await expect(mainPage.getByRole('heading', { name: '尚有未保存的修改' })).toBeVisible()
+    await mainPage.getByRole('button', { name: '放弃修改', exact: true }).click()
     await expect(mainPage.getByTestId('site-drawer')).toBeHidden()
 
     // 7g. 7-day Site Health Dashboard & consecutive failure highlight badge

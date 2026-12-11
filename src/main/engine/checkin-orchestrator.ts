@@ -201,6 +201,29 @@ export class CheckinOrchestrator {
     const recovery = this.repo.getRecoveryState()
     if (!recovery?.targets.length || this.activeRun.running) return null
     const completed = new Set(recovery.completedKeys)
+    const priorLedger = this.repo.getDailyStatus(recovery.date)
+    const reconcileKeys = new Set(
+      recovery.targets
+        .filter((target) => {
+          const key = target.accountId ? target.siteId + '::' + target.accountId : target.siteId
+          return (
+            target.phase === 'started' ||
+            (!target.phase &&
+              ['checking_in', 'logging_in', 'navigating', 'interrupted', 'unverified'].includes(
+                priorLedger[key]?.status ?? 'idle'
+              ))
+          )
+        })
+        .map((target) =>
+          target.accountId ? target.siteId + '::' + target.accountId : target.siteId
+        )
+    )
+    const recoveryBaselines = new Map(
+      recovery.targets.map((target) => [
+        target.accountId ? target.siteId + '::' + target.accountId : target.siteId,
+        target.balanceBefore
+      ])
+    )
     const ledgerKeys = new Set(
       recovery.targets
         .map((target) =>
@@ -213,7 +236,9 @@ export class CheckinOrchestrator {
     return await this.runSites(sites, 'recovery', {
       resetSkipped: false,
       resetManualQueue: false,
-      ledgerKeys
+      ledgerKeys,
+      reconcileKeys,
+      recoveryBaselines
     })
   }
 
@@ -551,6 +576,8 @@ export class CheckinOrchestrator {
       resetManualQueue: boolean
       ledgerKeys?: Set<string>
       failedOnly?: boolean
+      reconcileKeys?: Set<string>
+      recoveryBaselines?: Map<string, number | undefined>
     }
   ): Promise<RunRecord | null> {
     if (this.activeRun.running) {
@@ -579,6 +606,20 @@ export class CheckinOrchestrator {
     )
     if (tasks.length === 0) return null
 
+    // Persist before acquiring the busy state so a failed checkpoint leaves the app usable.
+    this.repo.setRecoveryState({
+      runId,
+      trigger,
+      date: today,
+      startedAt,
+      targets: tasks.map((task) => ({
+        siteId: task.site.id,
+        accountId: task.account?.id,
+        phase: 'pending'
+      })),
+      completedKeys: [],
+      manualQueue: this.activeRun.manualQueue
+    })
     this.abortController = new AbortController()
     const signal = this.abortController.signal
 
@@ -591,15 +632,6 @@ export class CheckinOrchestrator {
     }
 
     this.activeRun.running = true
-    this.repo.setRecoveryState({
-      runId,
-      trigger,
-      date: today,
-      startedAt,
-      targets: tasks.map((task) => ({ siteId: task.site.id, accountId: task.account?.id })),
-      completedKeys: [],
-      manualQueue: this.activeRun.manualQueue
-    })
     this.activeRun.runId = runId
     this.activeRun.currentSiteId = undefined
     this.activeRun.currentSiteName = undefined
@@ -816,13 +848,46 @@ export class CheckinOrchestrator {
             isBatchTrigger && (site.challenge?.deferToManualQueue ?? settings.deferCfToManualQueue)
 
           let result: SiteRunResult
+          const shouldReconcile =
+            options.reconcileKeys?.has(ledgerKey) ||
+            (trigger !== 'recovery' &&
+              ['unverified', 'interrupted'].includes(todayLedger[ledgerKey]?.status ?? 'idle'))
           try {
+            const checkpoint = this.repo.getRecoveryState()
+            if (checkpoint?.runId === runId)
+              this.repo.setRecoveryState({
+                ...checkpoint,
+                targets: checkpoint.targets.map((target) =>
+                  (target.accountId ? target.siteId + '::' + target.accountId : target.siteId) ===
+                  ledgerKey
+                    ? { ...target, phase: 'started' }
+                    : target
+                )
+              })
             result = await this.runner.executeAutoSite({
               site,
               account,
               password,
               settings,
               signal,
+              recoveryOnly: shouldReconcile,
+              recoveryBalanceBefore:
+                options.recoveryBaselines?.get(ledgerKey) ??
+                todayLedger[ledgerKey]?.balance?.before,
+              onBalanceBaseline: (balanceBefore) => {
+                const balanceCheckpoint = this.repo.getRecoveryState()
+                if (balanceCheckpoint?.runId === runId)
+                  this.repo.setRecoveryState({
+                    ...balanceCheckpoint,
+                    targets: balanceCheckpoint.targets.map((target) =>
+                      (target.accountId
+                        ? target.siteId + '::' + target.accountId
+                        : target.siteId) === ledgerKey
+                        ? { ...target, balanceBefore }
+                        : target
+                    )
+                  })
+              },
               evidenceDir: this.repo.getEvidenceDir(),
               deferToManualQueue: shouldDeferManual,
               otherAccountPartitions: task.otherAccountPartitions,
@@ -889,7 +954,10 @@ export class CheckinOrchestrator {
             syncActiveSummary()
           }
 
-          if (result.status === 'need_manual') {
+          if (
+            result.status === 'need_manual' ||
+            (shouldReconcile && result.status === 'interrupted')
+          ) {
             const item: ManualQueueItem = {
               siteId: site.id,
               siteName: site.name,
@@ -949,6 +1017,8 @@ export class CheckinOrchestrator {
           })
 
           const checkpoint = this.repo.getRecoveryState()
+          // The ledger must survive a crash before the checkpoint excludes this target.
+          this.repo.flushSync()
           if (checkpoint?.runId === runId)
             this.repo.setRecoveryState({
               ...checkpoint,
@@ -980,6 +1050,7 @@ export class CheckinOrchestrator {
         results
       }
       this.repo.addRun(runRecord)
+      await this.repo.flushAsync()
       this.repo.setRecoveryState({
         runId,
         trigger,

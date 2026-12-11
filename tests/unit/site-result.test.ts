@@ -87,6 +87,31 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe('site response confidence and no duplicate submission', () => {
+  it('only queries read-only balance when reconciling a restarted submission', async () => {
+    const { ctx, executor, runner } = setup({
+      verify: {
+        enabled: true,
+        mode: 'fetch_json',
+        url: '/balance',
+        jsonPath: 'balance',
+        requirePositiveDelta: true
+      }
+    })
+    Object.assign(ctx, { recoveryOnly: true, recoveryBalanceBefore: 2 })
+    mocks.fetch.mockResolvedValueOnce(new Response('{"balance":3}'))
+    expect((await executor.executeAutoSite(ctx)).status).toBe('success')
+    expect(mocks.fetch).toHaveBeenCalledTimes(1)
+    expect(mocks.fetch.mock.calls[0][0]).toBe('https://example.test/balance')
+    expect(mocks.fetch.mock.calls[0][1].method).toBe('GET')
+    expect(runner.acquireWindow).not.toHaveBeenCalled()
+  })
+  it('does not submit or open a browser when a restarted result cannot be verified', async () => {
+    const { ctx, executor, runner } = setup()
+    Object.assign(ctx, { recoveryOnly: true })
+    expect((await executor.executeAutoSite(ctx)).status).toBe('interrupted')
+    expect(mocks.fetch).not.toHaveBeenCalled()
+    expect(runner.acquireWindow).not.toHaveBeenCalled()
+  })
   it('prioritizes explicit business failure even in a challenge-status response', async () => {
     mocks.fetch.mockResolvedValue(
       new Response('{"success":false,"message":"失败 签到成功"}', { status: 403 })

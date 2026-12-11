@@ -306,7 +306,14 @@ export interface SiteRunResult {
 
 export interface RunRecord {
   id: string
-  trigger: 'manual_all' | 'manual_single' | 'resume_skipped' | 'scheduled' | 'catchup' | 'selected' | 'recovery'
+  trigger:
+    | 'manual_all'
+    | 'manual_single'
+    | 'resume_skipped'
+    | 'scheduled'
+    | 'catchup'
+    | 'selected'
+    | 'recovery'
   date: string
   startedAt: string
   finishedAt?: string
@@ -330,7 +337,12 @@ export interface RunRecoveryState {
   trigger: RunRecord['trigger']
   date: string
   startedAt: string
-  targets: Array<{ siteId: string; accountId?: string }>
+  targets: Array<{
+    siteId: string
+    accountId?: string
+    phase?: 'pending' | 'started'
+    balanceBefore?: number
+  }>
   completedKeys: string[]
   manualQueue: ManualQueueItem[]
 }

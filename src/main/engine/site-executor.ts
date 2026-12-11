@@ -84,7 +84,9 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 
 function urlMatchesLoginPatterns(url: string, patterns?: string[], loginUrl?: string): boolean {
   const effective = [
-    ...(patterns && patterns.length > 0 ? patterns : ['/login', '/signin', '/sign-in', '/auth/login']),
+    ...(patterns && patterns.length > 0
+      ? patterns
+      : ['/login', '/signin', '/sign-in', '/auth/login']),
     '/sign-in'
   ]
   if (loginUrl) {
@@ -114,9 +116,7 @@ function isOAuthCallbackRoute(url: string): boolean {
   try {
     const pathname = new URL(url).pathname.toLowerCase()
     return (
-      pathname.includes('/oauth/') ||
-      pathname.endsWith('/oauth') ||
-      pathname.includes('/callback')
+      pathname.includes('/oauth/') || pathname.endsWith('/oauth') || pathname.includes('/callback')
     )
   } catch {
     return false
@@ -137,7 +137,9 @@ export function matchPostClickKeyword(
   const observedLower = params.observedTexts.join('\n').toLowerCase()
   const preLower = params.preClickBody.toLowerCase()
   const afterLower = params.afterBody.toLowerCase()
-  const navigated = Boolean(params.afterUrl && params.preClickUrl && params.afterUrl !== params.preClickUrl)
+  const navigated = Boolean(
+    params.afterUrl && params.preClickUrl && params.afterUrl !== params.preClickUrl
+  )
 
   for (const kw of keywords) {
     const needle = kw.trim().toLowerCase()
@@ -237,6 +239,10 @@ export interface SiteExecutionContext {
   password?: string
   settings: AppSettings
   signal: AbortSignal
+  /** Restart reconciliation must never send the check-in action again. */
+  recoveryOnly?: boolean
+  recoveryBalanceBefore?: number
+  onBalanceBaseline?: (balance: number) => void
   /** Directory for storing failure screenshots */
   evidenceDir?: string
   /** Force runner window visible during execution (used by SiteDrawer dry-run) */
@@ -299,7 +305,9 @@ export class SiteExecutor {
       pushLog(
         status === 'failed'
           ? 'error'
-          : status === 'auth_required' || status === 'cf_manual_required' || status === 'need_manual'
+          : status === 'auth_required' ||
+              status === 'cf_manual_required' ||
+              status === 'need_manual'
             ? 'warn'
             : 'info',
         status,
@@ -350,6 +358,40 @@ export class SiteExecutor {
     }
     const partition = getPartitionForSite(effectiveSite, ctx.account)
     const targetUrl = effectiveSite.checkinUrl || effectiveSite.siteUrl
+    if (ctx.recoveryOnly) {
+      const verify = effectiveSite.verify
+      if (
+        verify?.enabled &&
+        verify.mode === 'fetch_json' &&
+        verify.url &&
+        (verify.method ?? 'GET') === 'GET' &&
+        ctx.recoveryBalanceBefore !== undefined
+      ) {
+        const after = await readBalanceDirectHttp(
+          getConfiguredBrowserSession(partition),
+          targetUrl,
+          verify,
+          ctx.cachedNewApiUserId,
+          signal
+        )
+        const evaluation = computeBalanceDelta(ctx.recoveryBalanceBefore, after, verify)
+        if (evaluation.snapshot.delta !== undefined && evaluation.snapshot.delta > 0) {
+          const message = `重启恢复：只读余额查询已确认到账 (${evaluation.summary})`
+          updateStatus('success', message)
+          return finish('success', message, {
+            balance: evaluation.snapshot,
+            verification: 'balance_verified'
+          })
+        }
+      }
+      const message = '上次操作已开始但结果未知，未重复提交，请人工确认站点状态'
+      updateStatus('interrupted', message)
+      return finish('interrupted', message, {
+        verification: 'passive_unverified',
+        deferredUrl: targetUrl,
+        deferredPartition: partition
+      })
+    }
     const softTimeoutSeconds =
       effectiveSite.challenge?.softTimeoutSeconds ??
       effectiveSite.cfAutoWaitSeconds ??
@@ -366,7 +408,7 @@ export class SiteExecutor {
     // A sent POST with an unknown result must not be repeated by the browser.
     const needsNewApiHeaderForDirect = Boolean(
       effectiveSite.checkinRule.extractNewApiUserHeader ||
-        (effectiveSite.verify?.enabled && effectiveSite.verify.extractNewApiUserHeader)
+      (effectiveSite.verify?.enabled && effectiveSite.verify.extractNewApiUserHeader)
     )
     const directVerifyCompatible =
       !effectiveSite.verify?.enabled ||
@@ -385,7 +427,8 @@ export class SiteExecutor {
         ctx.cachedNewApiUserId,
         updateStatus,
         pushLog,
-        signal
+        signal,
+        ctx.onBalanceBaseline
       )
       if (directResult) {
         return finish(directResult.status, directResult.message, {
@@ -435,10 +478,7 @@ export class SiteExecutor {
       }
 
       if (res.encounteredCf) {
-        const targetPartitions = [
-          ...getKnownPartitions(),
-          ...(ctx.otherAccountPartitions ?? [])
-        ]
+        const targetPartitions = [...getKnownPartitions(), ...(ctx.otherAccountPartitions ?? [])]
         const replicated = await replicateCfClearance(
           partition,
           targetPartitions,
@@ -484,7 +524,11 @@ export class SiteExecutor {
           true,
           win
         )
-        pushLog('info', 'logging_in', `已清理目标站本地会话 (${cleared} 项 Cookie，保留 cf_clearance)`)
+        pushLog(
+          'info',
+          'logging_in',
+          `已清理目标站本地会话 (${cleared} 项 Cookie，保留 cf_clearance)`
+        )
       }
 
       const nextLoginUrl = effectiveSite.loginUrl || targetUrl
@@ -532,7 +576,8 @@ export class SiteExecutor {
       if (
         !effectiveSite.verify?.enabled ||
         !['success', 'already_signed', 'unverified'].includes(rawStatus) ||
-        (rawStatus === 'unverified' && (effectiveSite.verify.method ?? 'GET') !== 'GET')) {
+        (rawStatus === 'unverified' && (effectiveSite.verify.method ?? 'GET') !== 'GET')
+      ) {
         updateStatus(rawStatus, rawMessage)
         return finish(rawStatus, rawMessage, {
           verification:
@@ -577,7 +622,9 @@ export class SiteExecutor {
       }
 
       const verification: VerificationLevel =
-        evalRes.verified && evalRes.snapshot.delta !== undefined ? 'balance_verified' : defaultVerification
+        evalRes.verified && evalRes.snapshot.delta !== undefined
+          ? 'balance_verified'
+          : defaultVerification
       const mergedMsg = `${rawMessage} · ${evalRes.summary}`
       updateStatus(rawStatus, mergedMsg)
       return finish(rawStatus, mergedMsg, { balance: evalRes.snapshot, verification })
@@ -590,8 +637,8 @@ export class SiteExecutor {
         effectiveSite.checkinRule.mode === 'click' &&
         Boolean(
           effectiveSite.checkinRule.buttonSelector ||
-            effectiveSite.checkinRule.buttonText ||
-            effectiveSite.loginRule.loggedInSelector
+          effectiveSite.checkinRule.buttonText ||
+          effectiveSite.loginRule.loggedInSelector
         )
       if (!canEarlyExit || maxMs <= 220) {
         await sleep(maxMs, signal)
@@ -629,6 +676,7 @@ export class SiteExecutor {
       if (effectiveSite.verify?.enabled && !this.detectNeedsLogin(effectiveSite, page)) {
         balanceBefore = await readBalanceFromWindow(win, effectiveSite.verify, signal)
         if (balanceBefore !== undefined) {
+          ctx.onBalanceBaseline?.(balanceBefore)
           pushLog(
             'info',
             'checking_in',
@@ -639,7 +687,9 @@ export class SiteExecutor {
 
       // Recipe DSL mode: run user-defined step chain
       if (
-        effectiveSite.checkinRule.mode === 'steps' || (effectiveSite.steps && effectiveSite.steps.length > 0)) {
+        effectiveSite.checkinRule.mode === 'steps' ||
+        (effectiveSite.steps && effectiveSite.steps.length > 0)
+      ) {
         if (!effectiveSite.steps?.length) {
           const message = '未配置 Recipe 步骤及最终断言，结果未验证'
           updateStatus('unverified', message)
@@ -647,7 +697,10 @@ export class SiteExecutor {
         }
         const firstStepType = effectiveSite.steps[0]?.type
         const recipeManagesAuth = firstStepType === 'logout' || firstStepType === 'login'
-        if (!recipeManagesAuth && (this.detectNeedsLogin(effectiveSite, page) || effectiveSite.rules?.requireFreshLogin)) {
+        if (
+          !recipeManagesAuth &&
+          (this.detectNeedsLogin(effectiveSite, page) || effectiveSite.rules?.requireFreshLogin)
+        ) {
           if (effectiveSite.rules?.requireFreshLogin) {
             await performLogout()
           }
@@ -676,7 +729,11 @@ export class SiteExecutor {
           const curUrl = win.webContents.getURL()
           if (
             !curUrl.startsWith(postLoginTarget) ||
-            urlMatchesLoginPatterns(curUrl, effectiveSite.loginRule.loginRedirectPatterns, effectiveSite.loginUrl)
+            urlMatchesLoginPatterns(
+              curUrl,
+              effectiveSite.loginRule.loginRedirectPatterns,
+              effectiveSite.loginUrl
+            )
           ) {
             await this.runner.navigate(win, postLoginTarget)
             await waitCf(win, '加载签到页')
@@ -730,7 +787,10 @@ export class SiteExecutor {
           }
         )
 
-        if (recipeRes.status === 'auth_required' && (effectiveSite.authType === 'linuxdo' || effectiveSite.authType === 'github')) {
+        if (
+          recipeRes.status === 'auth_required' &&
+          (effectiveSite.authType === 'linuxdo' || effectiveSite.authType === 'github')
+        ) {
           ctx.onProviderSessionInvalidated(effectiveSite.authType, recipeRes.message)
           updateStatus('auth_required', recipeRes.message)
           return finish('auth_required', recipeRes.message)
@@ -748,7 +808,10 @@ export class SiteExecutor {
 
       const runLoginAndReturn = async (): Promise<SiteRunResult | null> => {
         const authOutcome = await performActiveLogin()
-        if (authOutcome === 'provider_auth_required' && (effectiveSite.authType === 'linuxdo' || effectiveSite.authType === 'github')) {
+        if (
+          authOutcome === 'provider_auth_required' &&
+          (effectiveSite.authType === 'linuxdo' || effectiveSite.authType === 'github')
+        ) {
           const label = effectiveSite.authType === 'linuxdo' ? 'Linux.do' : 'GitHub'
           const reason = `${label} 会话已失效，请先登录 ${label} 后再签到`
           ctx.onProviderSessionInvalidated(effectiveSite.authType, reason)
@@ -771,7 +834,11 @@ export class SiteExecutor {
         const postLoginUrl = win.webContents.getURL()
         if (
           !postLoginUrl.startsWith(postLoginTarget) ||
-          urlMatchesLoginPatterns(postLoginUrl, effectiveSite.loginRule.loginRedirectPatterns, effectiveSite.loginUrl)
+          urlMatchesLoginPatterns(
+            postLoginUrl,
+            effectiveSite.loginRule.loginRedirectPatterns,
+            effectiveSite.loginUrl
+          )
         ) {
           updateStatus('navigating', `登录完成，前往签到页 ${postLoginTarget}`)
           await this.runner.navigate(win, postLoginTarget)
@@ -794,7 +861,13 @@ export class SiteExecutor {
 
         // If reward is granted immediately upon login (rewardOnLogin), verify & finish right here
         if (effectiveSite.rules?.rewardOnLogin) {
-          if (urlMatchesLoginPatterns(page.url, effectiveSite.loginRule.loginRedirectPatterns, effectiveSite.loginUrl)) {
+          if (
+            urlMatchesLoginPatterns(
+              page.url,
+              effectiveSite.loginRule.loginRedirectPatterns,
+              effectiveSite.loginUrl
+            )
+          ) {
             const msg = `登录后仍停留在登录页 (${sanitizeUrlForLog(page.url)})`
             updateStatus('failed', msg)
             return finish('failed', msg)
@@ -806,6 +879,7 @@ export class SiteExecutor {
         if (effectiveSite.verify?.enabled && balanceBefore === undefined) {
           balanceBefore = await readBalanceFromWindow(win, effectiveSite.verify, signal)
           if (balanceBefore !== undefined) {
+            ctx.onBalanceBaseline?.(balanceBefore)
             pushLog(
               'info',
               'checking_in',
@@ -886,9 +960,11 @@ export class SiteExecutor {
       for (let clickAttempt = 0; clickAttempt < 2; clickAttempt += 1) {
         // Wait up to 6s for SPA check-in content & button to finish loading and become enabled.
         // Never short-circuit on pre-click page text (e.g. static rule text "不可重复签到") while an enabled check-in button exists.
-        let clickResult: { clicked: boolean
+        let clickResult: {
+          clicked: boolean
           matchedLabel?: string
-          delivery?: 'native' | 'dom-fallback' } = {
+          delivery?: 'native' | 'dom-fallback'
+        } = {
           clicked: false
         }
         let redirectedBeforeClick = false
@@ -945,7 +1021,11 @@ export class SiteExecutor {
           if (
             clickAttempt === 0 &&
             !hasLoggedInThisRun &&
-            (urlMatchesLoginPatterns(page.url, effectiveSite.loginRule.loginRedirectPatterns, effectiveSite.loginUrl) ||
+            (urlMatchesLoginPatterns(
+              page.url,
+              effectiveSite.loginRule.loginRedirectPatterns,
+              effectiveSite.loginUrl
+            ) ||
               isOAuthProviderAuthorizeUrl(page.url) ||
               (effectiveSite.authType === 'password' && page.hasPasswordInput))
           ) {
@@ -1034,9 +1114,18 @@ export class SiteExecutor {
             afterUrl: after.url,
             observedTexts: after.observedTexts
           }
-          const matchedFailure = matchPostClickKeyword(effectiveSite.checkinRule.failureKeywords, matchCtx)
-          const matchedAlready = matchPostClickKeyword(effectiveSite.checkinRule.alreadySignedKeywords, matchCtx)
-          const matchedSuccess = matchPostClickKeyword(effectiveSite.checkinRule.successKeywords, matchCtx)
+          const matchedFailure = matchPostClickKeyword(
+            effectiveSite.checkinRule.failureKeywords,
+            matchCtx
+          )
+          const matchedAlready = matchPostClickKeyword(
+            effectiveSite.checkinRule.alreadySignedKeywords,
+            matchCtx
+          )
+          const matchedSuccess = matchPostClickKeyword(
+            effectiveSite.checkinRule.successKeywords,
+            matchCtx
+          )
           const responses = [
             ...after.observedTexts,
             after.bodyText !== preClickBody ? after.bodyText : ''
@@ -1061,7 +1150,11 @@ export class SiteExecutor {
 
           // Detect Turnstile / Cloudflare dialogs that mount asynchronously after clicking check-in
           if (postClickCf.kind !== 'none') {
-            pushLog('info', 'cf_waiting', `点击签到后出现安全验证 (${postClickCf.reason})，等待验证完成`)
+            pushLog(
+              'info',
+              'cf_waiting',
+              `点击签到后出现安全验证 (${postClickCf.reason})，等待验证完成`
+            )
             await waitCf(win, '签到人机验证')
             pollEnd = Math.max(pollEnd, Date.now() + 10_000)
             continue
@@ -1071,7 +1164,11 @@ export class SiteExecutor {
           if (
             clickAttempt === 0 &&
             !hasLoggedInThisRun &&
-            (urlMatchesLoginPatterns(after.url, effectiveSite.loginRule.loginRedirectPatterns, effectiveSite.loginUrl) ||
+            (urlMatchesLoginPatterns(
+              after.url,
+              effectiveSite.loginRule.loginRedirectPatterns,
+              effectiveSite.loginUrl
+            ) ||
               isOAuthProviderAuthorizeUrl(after.url) ||
               (effectiveSite.authType === 'password' && after.hasPasswordInput))
           ) {
@@ -1105,7 +1202,8 @@ export class SiteExecutor {
           lastObservedTexts.length > 0
             ? ` | 新增提示: ${lastObservedTexts.slice(-4).join(' / ').slice(0, 220)}`
             : ''
-        const diagText = !diagObserved && lastObservedSnippet ? ` | 页面末尾: ${lastObservedSnippet}` : ''
+        const diagText =
+          !diagObserved && lastObservedSnippet ? ` | 页面末尾: ${lastObservedSnippet}` : ''
         const msg = `已点击签到按钮，但未在页面检测到预设成功关键词${diagUrl}${diagObserved}${diagText}`
         return await finalizeWithBalance('unverified', msg)
       }
@@ -1176,7 +1274,8 @@ export class SiteExecutor {
     cachedNewApiUserId: string | undefined,
     updateStatus: (status: SiteRunStatus, message: string) => void,
     pushLog: (level: StepLogEntry['level'], phase: SiteRunStatus, message: string) => void,
-    signal: AbortSignal
+    signal: AbortSignal,
+    onBalanceBaseline?: (balance: number) => void
   ): Promise<{
     status: SiteRunStatus
     message: string
@@ -1276,6 +1375,7 @@ export class SiteExecutor {
           signal
         )
         if (balanceBefore !== undefined) {
+          onBalanceBaseline?.(balanceBefore)
           pushLog(
             'info',
             'checking_in',
@@ -1396,13 +1496,19 @@ export class SiteExecutor {
       site.loginRule.loginRedirectPatterns,
       site.loginUrl
     )
-    let effectiveBtnText = site.loginRule.oauthButtonText?.trim() || (provider === 'linuxdo' ? 'Linux' : 'GitHub')
-    let clicked: { clicked: boolean; matchedLabel?: string; delivery?: 'native' | 'dom-fallback' } = {
-      clicked: false
-    }
+    let effectiveBtnText =
+      site.loginRule.oauthButtonText?.trim() || (provider === 'linuxdo' ? 'Linux' : 'GitHub')
+    let clicked: { clicked: boolean; matchedLabel?: string; delivery?: 'native' | 'dom-fallback' } =
+      {
+        clicked: false
+      }
 
     if (alreadyOnOAuthFlow) {
-      pushLog('info', 'logging_in', `当前已跳转至 ${label} OAuth 授权页 (${sanitizeUrlForLog(currentBeforeLogin)})，直接进入授权确认`)
+      pushLog(
+        'info',
+        'logging_in',
+        `当前已跳转至 ${label} OAuth 授权页 (${sanitizeUrlForLog(currentBeforeLogin)})，直接进入授权确认`
+      )
     } else {
       if (site.loginUrl && !win.webContents.getURL().startsWith(site.loginUrl)) {
         await this.runner.navigate(win, site.loginUrl)
@@ -1422,7 +1528,11 @@ export class SiteExecutor {
             const bouncedToLoggedInRoute =
               parsedAfter.host === siteHost &&
               parsedAfter.pathname !== '/' &&
-              !urlMatchesLoginPatterns(afterNavUrl, site.loginRule.loginRedirectPatterns, site.loginUrl) &&
+              !urlMatchesLoginPatterns(
+                afterNavUrl,
+                site.loginRule.loginRedirectPatterns,
+                site.loginUrl
+              ) &&
               !isOAuthCallbackRoute(afterNavUrl)
             if (bouncedToLoggedInRoute) {
               const afterState = await inspectPage(win, {
@@ -1456,10 +1566,18 @@ export class SiteExecutor {
       if (!site.loginRule.oauthButtonSelector) {
         const lowerBtn = effectiveBtnText.toLowerCase()
         if (provider === 'linuxdo' && lowerBtn.includes('github')) {
-          pushLog('warn', 'logging_in', `检测到 Linux.do 模式下按钮文本仍为「${effectiveBtnText}」，已自动纠正为匹配「${defaultBtnText}」`)
+          pushLog(
+            'warn',
+            'logging_in',
+            `检测到 Linux.do 模式下按钮文本仍为「${effectiveBtnText}」，已自动纠正为匹配「${defaultBtnText}」`
+          )
           effectiveBtnText = defaultBtnText
         } else if (provider === 'github' && lowerBtn.includes('linux')) {
-          pushLog('warn', 'logging_in', `检测到 GitHub 模式下按钮文本仍为「${effectiveBtnText}」，已自动纠正为匹配「${defaultBtnText}」`)
+          pushLog(
+            'warn',
+            'logging_in',
+            `检测到 GitHub 模式下按钮文本仍为「${effectiveBtnText}」，已自动纠正为匹配「${defaultBtnText}」`
+          )
           effectiveBtnText = defaultBtnText
         }
       }
@@ -1488,10 +1606,17 @@ export class SiteExecutor {
       if (!clicked.clicked) {
         const modalTrigger = await clickLoginModalTrigger(win)
         if (modalTrigger.clicked) {
-          pushLog('info', 'logging_in', `已点击「${modalTrigger.matchedLabel ?? '登录'}」，等待登录弹窗或 OAuth 跳转`)
+          pushLog(
+            'info',
+            'logging_in',
+            `已点击「${modalTrigger.matchedLabel ?? '登录'}」，等待登录弹窗或 OAuth 跳转`
+          )
           await sleep(450, signal)
           const postTriggerUrl = win.webContents.getURL()
-          if (isOAuthProviderAuthorizeUrl(postTriggerUrl) || Boolean(this.runner.getActivePopupFor(win))) {
+          if (
+            isOAuthProviderAuthorizeUrl(postTriggerUrl) ||
+            Boolean(this.runner.getActivePopupFor(win))
+          ) {
             alreadyOnOAuthFlow = true
           } else {
             const modalTerms = await checkTermsAgreementsIfPresent(win)
@@ -1546,7 +1671,11 @@ export class SiteExecutor {
         const parsed = new URL(candidateUrl)
         return (
           parsed.host === siteHost &&
-          !urlMatchesLoginPatterns(candidateUrl, site.loginRule.loginRedirectPatterns, site.loginUrl) &&
+          !urlMatchesLoginPatterns(
+            candidateUrl,
+            site.loginRule.loginRedirectPatterns,
+            site.loginUrl
+          ) &&
           !isOAuthCallbackRoute(candidateUrl)
         )
       } catch {
@@ -1594,7 +1723,11 @@ export class SiteExecutor {
           retriedOAuthClick = true
           const lateTerms = await checkTermsAgreementsIfPresent(win)
           if (lateTerms.checked) {
-            pushLog('info', 'logging_in', `检测到未勾选协议确认框，已自动勾选并重试点击「${clicked.matchedLabel ?? label}」`)
+            pushLog(
+              'info',
+              'logging_in',
+              `检测到未勾选协议确认框，已自动勾选并重试点击「${clicked.matchedLabel ?? label}」`
+            )
             await sleep(150, signal)
             await clickBySelectorOrText(win, site.loginRule.oauthButtonSelector, effectiveBtnText)
             continue
@@ -1605,8 +1738,7 @@ export class SiteExecutor {
       }
 
       const isConsentPage =
-        currentUrl.includes('/oauth/authorize') ||
-        currentUrl.includes('/oauth2/authorize')
+        currentUrl.includes('/oauth/authorize') || currentUrl.includes('/oauth2/authorize')
 
       if (isConsentPage) {
         // Self-heal premature SPA OAuth click where client_id is empty/"undefined" before /api/status hydrated
@@ -1698,7 +1830,8 @@ export class SiteExecutor {
     const diagParts: string[] = []
     if (lastObservedUrl) diagParts.push(`停留页面: ${sanitizeUrlForLog(lastObservedUrl)}`)
     if (diag.alerts.length > 0) diagParts.push(`页面提示: ${diag.alerts.join(' / ')}`)
-    else if (diag.buttons.length > 0) diagParts.push(`可见按钮: ${diag.buttons.slice(0, 5).join(' / ')}`)
+    else if (diag.buttons.length > 0)
+      diagParts.push(`可见按钮: ${diag.buttons.slice(0, 5).join(' / ')}`)
     else if (diag.title) diagParts.push(`页面标题: ${diag.title}`)
     const tail = diagParts.length > 0 ? ` (${diagParts.join(' | ')})` : ''
     return `${label} OAuth 登录等待超时${tail}`
@@ -1733,7 +1866,11 @@ export class SiteExecutor {
     if (!filled.filled) {
       const modalTrigger = await clickLoginModalTrigger(win)
       if (modalTrigger.clicked) {
-        pushLog('info', 'logging_in', `已点击「${modalTrigger.matchedLabel ?? '登录'}」打开登录弹窗`)
+        pushLog(
+          'info',
+          'logging_in',
+          `已点击「${modalTrigger.matchedLabel ?? '登录'}」打开登录弹窗`
+        )
         await sleep(450, signal)
         filled = await fillPasswordLoginForm(win, {
           username: site.loginRule.username,
@@ -1785,7 +1922,8 @@ export class SiteExecutor {
 
       const leftLogin =
         (site.loginRule.loggedInSelector && state.hasLoggedInSelector) ||
-        (!urlMatchesLoginPatterns(state.url, site.loginRule.loginRedirectPatterns, site.loginUrl) && !state.hasPasswordInput)
+        (!urlMatchesLoginPatterns(state.url, site.loginRule.loginRedirectPatterns, site.loginUrl) &&
+          !state.hasPasswordInput)
 
       if (leftLogin) {
         pushLog('info', 'logging_in', '账号密码登录成功')

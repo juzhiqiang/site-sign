@@ -18,8 +18,38 @@ function reference(value: unknown, name: string): void {
   if (/^[a-z][a-z\d+.-]*:/i.test(url) && !isHttpOrHttpsUrl(url))
     throw new Error(name + '只允许 http/https')
 }
+function booleanFields(record: Record<string, unknown>, keys: string[]): void {
+  for (const key of keys)
+    if (record[key] !== undefined && typeof record[key] !== 'boolean')
+      throw new Error(key + '必须为布尔值')
+}
+function numberField(record: Record<string, unknown>, key: string, min: number, max: number): void {
+  const value = record[key]
+  if (
+    value !== undefined &&
+    (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max)
+  )
+    throw new Error(key + '范围无效')
+}
+function enumField(record: Record<string, unknown>, key: string, values: string[]): void {
+  if (record[key] !== undefined && !values.includes(String(record[key])))
+    throw new Error(key + '取值无效')
+}
+function headers(value: unknown): void {
+  if (value === undefined) return
+  if (
+    !isRecord(value) ||
+    Object.entries(value).some(
+      ([key, item]) => !key || typeof item !== 'string' || /[\r\n]/.test(key + item)
+    )
+  )
+    throw new Error('请求头必须为文本对象')
+}
 export function validateSiteInput(value: unknown): asserts value is SiteUpsertInput {
   if (!isRecord(value)) throw new Error('站点配置必须为对象')
+  for (const key of ['id', 'partition', 'notes']) text(value[key], key)
+  enumField(value, 'sessionScope', ['shared', 'isolated'])
+  numberField(value, 'cfAutoWaitSeconds', 0, 3600)
   text(value.name, '站点名称', true)
   if (typeof value.siteUrl !== 'string' || !isHttpOrHttpsUrl(value.siteUrl))
     throw new Error('站点地址只允许 http/https')
@@ -43,6 +73,13 @@ export function validateSiteInput(value: unknown): asserts value is SiteUpsertIn
     text(value.loginRule[key], key)
   if ('encryptedPassword' in value.loginRule || 'hasPassword' in value.loginRule)
     throw new Error('不能输入持久化凭证字段')
+  booleanFields(value.loginRule, ['autoApproveOAuth', 'clearPassword'])
+  const redirects = value.loginRule.loginRedirectPatterns
+  if (
+    redirects !== undefined &&
+    (!Array.isArray(redirects) || redirects.some((item) => typeof item !== 'string'))
+  )
+    throw new Error('登录跳转规则无效')
   if (!['click', 'visit', 'fetch', 'steps', 'manual'].includes(String(value.checkinRule.mode)))
     throw new Error('签到模式无效')
   for (const key of ['successKeywords', 'alreadySignedKeywords', 'failureKeywords']) {
@@ -54,6 +91,11 @@ export function validateSiteInput(value: unknown): asserts value is SiteUpsertIn
       throw new Error('关键词必须为文本数组')
   }
   reference(value.checkinRule.fetchUrl, '请求地址')
+  for (const key of ['buttonSelector', 'buttonText', 'fetchBody']) text(value.checkinRule[key], key)
+  enumField(value.checkinRule, 'fetchMethod', ['GET', 'POST'])
+  headers(value.checkinRule.fetchHeaders)
+  booleanFields(value.checkinRule, ['extractNewApiUserHeader'])
+  numberField(value.checkinRule, 'settleDelayMs', 0, 60_000)
   const assertion = value.checkinRule.responseAssertion
   if (
     assertion !== undefined &&
@@ -67,6 +109,7 @@ export function validateSiteInput(value: unknown): asserts value is SiteUpsertIn
   if (value.accounts !== undefined) {
     if (!Array.isArray(value.accounts) || value.accounts.length > 200)
       throw new Error('账号列表无效')
+    const accountIds = new Set<string>()
     for (const account of value.accounts) {
       if (
         !isRecord(account) ||
@@ -78,14 +121,54 @@ export function validateSiteInput(value: unknown): asserts value is SiteUpsertIn
       text(account.password, '密码')
       text(account.username, '用户名')
       text(account.partition, '会话分区')
+      text(account.id, '账号编号')
+      text(account.oauthButtonSelector, '账号登录选择器')
+      text(account.oauthButtonText, '账号登录文案')
+      booleanFields(account, ['clearPassword'])
+      if (typeof account.id === 'string') {
+        if (!account.id.trim() || accountIds.has(account.id)) throw new Error('账号编号必须唯一')
+        accountIds.add(account.id)
+      }
       if ('encryptedPassword' in account || 'hasPassword' in account)
         throw new Error('不能输入持久化凭证字段')
     }
   }
   for (const key of ['rules', 'verify', 'challenge', 'template'])
     if (value[key] !== undefined && !isRecord(value[key])) throw new Error(key + '配置无效')
-  if (isRecord(value.rules)) reference(value.rules.logoutUrl, '退出地址')
-  if (isRecord(value.verify)) reference(value.verify.url, '验账地址')
+  if (isRecord(value.rules)) {
+    reference(value.rules.logoutUrl, '退出地址')
+    booleanFields(value.rules, [
+      'requireFreshLogin',
+      'rewardOnLogin',
+      'clearSiteCookiesOnLogout',
+      'directHttpEnabled',
+      'idempotentSkipToday'
+    ])
+    for (const key of ['logoutButtonSelector', 'logoutButtonText']) text(value.rules[key], key)
+  }
+  if (isRecord(value.verify)) {
+    reference(value.verify.url, '验账地址')
+    if (typeof value.verify.enabled !== 'boolean') throw new Error('验账启用状态无效')
+    enumField(value.verify, 'mode', ['fetch_json', 'dom_selector'])
+    enumField(value.verify, 'method', ['GET', 'POST'])
+    booleanFields(value.verify, ['requirePositiveDelta', 'extractNewApiUserHeader'])
+    numberField(value.verify, 'unitDivisor', Number.MIN_VALUE, Number.MAX_SAFE_INTEGER)
+    for (const key of ['jsonPath', 'selector', 'unitLabel']) text(value.verify[key], key)
+  }
+  if (isRecord(value.challenge)) {
+    for (const key of ['softTimeoutSeconds', 'hardTimeoutSeconds', 'idleTimeoutSeconds'])
+      numberField(value.challenge, key, 0, 3600)
+    booleanFields(value.challenge, ['deferToManualQueue'])
+  }
+  if (isRecord(value.template)) {
+    text(value.template.presetId, '来源模板', true)
+    if (
+      !Number.isInteger(value.template.version) ||
+      (value.template.version as number) < 0 ||
+      !isRecord(value.template.baseline)
+    )
+      throw new Error('模板来源版本或基线无效')
+  }
   if (value.steps !== undefined) {
     if (!Array.isArray(value.steps) || value.steps.length > 500) throw new Error('动作链无效')
     for (const step of value.steps) {
@@ -107,9 +190,18 @@ export function validateSiteInput(value: unknown): asserts value is SiteUpsertIn
       for (const key of ['selector', 'text', 'value', 'body', 'saveAs', 'regex'])
         text(step[key], key)
       if (step.type === 'goto' || step.type === 'fetch') reference(step.url, '步骤地址')
+      if (step.type === 'goto' || step.type === 'fetch') text(step.url, '步骤地址', true)
+      if (step.type === 'fetch') {
+        enumField(step, 'method', ['GET', 'POST'])
+        headers(step.headers)
+      }
+      booleanFields(step, ['waitCf', 'optional', 'copyToClipboard', 'extractNewApiUserHeader'])
       if (
         step.type === 'wait' &&
-        (typeof step.ms !== 'number' || !Number.isFinite(step.ms) || step.ms < 0)
+        (typeof step.ms !== 'number' ||
+          !Number.isFinite(step.ms) ||
+          step.ms < 0 ||
+          step.ms > 3_600_000)
       )
         throw new Error('等待时间无效')
       if (
