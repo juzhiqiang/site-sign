@@ -8,11 +8,7 @@ export interface DailyTrendPoint {
   status: DailyTrendStatus
 }
 
-export interface SiteHealthSummary {
-  siteId: string
-  siteName: string
-  authType: SiteConfig['authType']
-  enabled: boolean
+interface HealthMetrics {
   /** Total non-cancelled attempts within the window */
   totalRuns: number
   successRuns: number
@@ -33,6 +29,23 @@ export interface SiteHealthSummary {
   /** Highlight sites with repeated failures, low success rate, or site-side OAuth faults */
   needsAttention: boolean
   dailyTrend: DailyTrendPoint[]
+}
+
+export interface AccountHealthSummary extends HealthMetrics {
+  /** Omitted for the legacy site-level default account */
+  accountId?: string
+  accountLabel: string
+  authType: SiteConfig['authType']
+  enabled: boolean
+}
+
+export interface SiteHealthSummary extends HealthMetrics {
+  siteId: string
+  siteName: string
+  authType: SiteConfig['authType']
+  enabled: boolean
+  /** Includes disabled accounts for display; only enabled accounts contribute to site metrics */
+  accounts?: AccountHealthSummary[]
 }
 
 export interface OverallHealthOverview {
@@ -63,6 +76,116 @@ function buildRecentDateList(referenceDate: string, windowDays: number): string[
   return list
 }
 
+interface HealthEntry {
+  date: string
+  res: SiteRunResult
+}
+
+/** Entries must be sorted newest-first. Rates count attempts; trends use only each day's latest. */
+function computeHealthMetrics(
+  entries: HealthEntry[],
+  dates: string[],
+  accountFailureStreak?: number
+): HealthMetrics {
+  let totalRuns = 0
+  let successRuns = 0
+  let failedRuns = 0
+  let authBlockedRuns = 0
+  let manualRuns = 0
+  let durationSum = 0
+  let durationCount = 0
+
+  let lastFailureReason: string | undefined
+  let lastFailureDate: string | undefined
+  let lastSiteFault: SiteFaultInfo | undefined
+
+  const perDateStatus = new Map<string, DailyTrendStatus>()
+
+  for (const { date, res } of entries) {
+    if (!perDateStatus.has(date)) {
+      perDateStatus.set(
+        date,
+        res.status === 'success' || res.status === 'already_signed'
+          ? 'ok'
+          : res.status === 'failed'
+            ? 'fail'
+            : 'warn'
+      )
+    }
+    if (res.status === 'cancelled') continue
+    totalRuns += 1
+
+    if (res.durationMs > 0) {
+      durationSum += res.durationMs
+      durationCount += 1
+    }
+
+    if (res.status === 'success' || res.status === 'already_signed') {
+      successRuns += 1
+    } else if (res.status === 'failed') {
+      failedRuns += 1
+      if (!lastFailureReason) {
+        lastFailureReason = res.message
+        lastFailureDate = date
+      }
+      const fault = res.siteFault ?? classifySiteSideFault(res.message)
+      if (fault && !lastSiteFault) {
+        lastSiteFault = fault
+      }
+    } else if (res.status === 'auth_required') {
+      authBlockedRuns += 1
+    } else if (
+      res.status === 'need_manual' ||
+      res.status === 'cf_manual_required' ||
+      res.status === 'manual_opened'
+    ) {
+      manualRuns += 1
+    }
+  }
+
+  // Site aggregates supply the maximum account streak; never join failures across accounts.
+  let consecutiveFailures = accountFailureStreak ?? 0
+  if (accountFailureStreak === undefined) {
+    for (const { res } of entries) {
+      if (res.status === 'failed') {
+        consecutiveFailures += 1
+      } else if (res.status === 'success' || res.status === 'already_signed') {
+        break
+      }
+    }
+  }
+
+  const decisiveTotal = successRuns + failedRuns
+  const successRate = decisiveTotal > 0 ? Math.round((successRuns / decisiveTotal) * 100) : null
+  const avgDurationMs = durationCount > 0 ? Math.round(durationSum / durationCount) : null
+
+  const needsAttention =
+    consecutiveFailures >= 2 || (successRate !== null && successRate < 60) || Boolean(lastSiteFault)
+
+  const dailyTrend: DailyTrendPoint[] = dates.map((date) => ({
+    date,
+    status: perDateStatus.get(date) ?? 'none'
+  }))
+
+  return {
+    totalRuns,
+    successRuns,
+    failedRuns,
+    authBlockedRuns,
+    manualRuns,
+    successRate,
+    avgDurationMs,
+    consecutiveFailures,
+    lastRunDate: entries[0]?.date,
+    lastStatus: entries[0]?.res.status,
+    lastFailureReason,
+    lastFailureDate,
+    lastSiteFault,
+    needsAttention,
+    dailyTrend
+  }
+}
+
 export function computeSiteHealthSummaries(
   sites: SiteConfig[],
   runs: RunRecord[],
@@ -72,9 +195,8 @@ export function computeSiteHealthSummaries(
   const dates = buildRecentDateList(referenceDate, windowDays)
   const dateSet = new Set(dates)
 
-  // Group results per site within the date window, sorted newest-first by finishedAt/startedAt
-  const entriesBySite = new Map<string, Array<{ date: string; res: SiteRunResult }>>()
-
+  // Group results per site within the date window, sorted newest-first by finishedAt/startedAt.
+  const entriesBySite = new Map<string, HealthEntry[]>()
   for (const run of runs) {
     if (!dateSet.has(run.date)) continue
     for (const res of run.results) {
@@ -86,7 +208,6 @@ export function computeSiteHealthSummaries(
       bucket.push({ date: run.date, res })
     }
   }
-
   for (const bucket of entriesBySite.values()) {
     bucket.sort((a, b) => {
       const timeA = a.res.finishedAt || a.res.startedAt || a.date
@@ -97,99 +218,69 @@ export function computeSiteHealthSummaries(
 
   const summaries: SiteHealthSummary[] = sites.map((site) => {
     const entries = entriesBySite.get(site.id) ?? []
-
-    let successRuns = 0
-    let failedRuns = 0
-    let authBlockedRuns = 0
-    let manualRuns = 0
-    let durationSum = 0
-    let durationCount = 0
-
-    let lastFailureReason: string | undefined
-    let lastFailureDate: string | undefined
-    let lastSiteFault: SiteFaultInfo | undefined
-
-    const perDateStatus = new Map<string, DailyTrendStatus>()
-
-    for (const { date, res } of entries) {
-      if (res.status === 'cancelled') continue
-
-      if (res.durationMs > 0) {
-        durationSum += res.durationMs
-        durationCount += 1
+    const entriesByAccount = new Map<string | undefined, HealthEntry[]>()
+    for (const entry of entries) {
+      let bucket = entriesByAccount.get(entry.res.accountId)
+      if (!bucket) {
+        bucket = []
+        entriesByAccount.set(entry.res.accountId, bucket)
       }
-
-      const prevDayStatus = perDateStatus.get(date)
-      if (res.status === 'success' || res.status === 'already_signed') {
-        successRuns += 1
-        if (!prevDayStatus) perDateStatus.set(date, 'ok')
-      } else if (res.status === 'failed') {
-        failedRuns += 1
-        if (!lastFailureReason) {
-          lastFailureReason = res.message
-          lastFailureDate = date
-        }
-        const fault = res.siteFault ?? classifySiteSideFault(res.message)
-        if (fault && !lastSiteFault) {
-          lastSiteFault = fault
-        }
-        if (!prevDayStatus || prevDayStatus === 'warn') {
-          perDateStatus.set(date, 'fail')
-        }
-      } else if (res.status === 'auth_required') {
-        authBlockedRuns += 1
-        if (!prevDayStatus) perDateStatus.set(date, 'warn')
-      } else if (res.status === 'need_manual' || res.status === 'cf_manual_required') {
-        manualRuns += 1
-        if (!prevDayStatus) perDateStatus.set(date, 'warn')
-      }
+      bucket.push(entry)
     }
 
-    // Count consecutive failures from newest decisive result backward
-    let consecutiveFailures = 0
-    for (const { res } of entries) {
-      if (res.status === 'failed') {
-        consecutiveFailures += 1
-      } else if (res.status === 'success' || res.status === 'already_signed') {
-        break
-      }
-    }
-
-    const totalRuns = successRuns + failedRuns + authBlockedRuns + manualRuns
-    const decisiveTotal = successRuns + failedRuns
-    const successRate =
-      decisiveTotal > 0 ? Math.round((successRuns / decisiveTotal) * 100) : null
-    const avgDurationMs = durationCount > 0 ? Math.round(durationSum / durationCount) : null
-
-    const needsAttention =
-      consecutiveFailures >= 2 ||
-      (successRate !== null && successRate < 60) ||
-      Boolean(lastSiteFault)
-
-    const dailyTrend: DailyTrendPoint[] = dates.map((date) => ({
-      date,
-      status: perDateStatus.get(date) ?? 'none'
+    // Copy only safe metadata. A non-empty account list never falls back to the default account.
+    const accountMetadata =
+      site.accounts && site.accounts.length > 0
+        ? site.accounts.map((account) => ({
+            accountId: account.id,
+            accountLabel: account.label,
+            authType: account.authType,
+            enabled: account.enabled
+          }))
+        : [
+            {
+              accountId: undefined,
+              accountLabel: site.name,
+              authType: site.authType,
+              enabled: true
+            }
+          ]
+    const accounts: AccountHealthSummary[] = accountMetadata.map((account) => ({
+      ...account,
+      ...computeHealthMetrics(entriesByAccount.get(account.accountId) ?? [], dates)
     }))
+    const enabledAccounts = accounts.filter((account) => account.enabled)
+    const enabledIds = new Set(enabledAccounts.map((account) => account.accountId))
+    const consecutiveFailures = Math.max(
+      0,
+      ...enabledAccounts.map((account) => account.consecutiveFailures)
+    )
+    const metrics = computeHealthMetrics(
+      entries.filter((entry) => enabledIds.has(entry.res.accountId)),
+      dates,
+      consecutiveFailures
+    )
+    const dailyTrend: DailyTrendPoint[] = dates.map((date, index) => {
+      const statuses = enabledAccounts.map((account) => account.dailyTrend[index].status)
+      const status: DailyTrendStatus = statuses.every((value) => value === 'none')
+        ? 'none'
+        : statuses.includes('fail')
+          ? 'fail'
+          : statuses.every((value) => value === 'ok')
+            ? 'ok'
+            : 'warn'
+      return { date, status }
+    })
 
     return {
+      ...metrics,
       siteId: site.id,
       siteName: site.name,
       authType: site.authType,
       enabled: site.enabled,
-      totalRuns,
-      successRuns,
-      failedRuns,
-      authBlockedRuns,
-      manualRuns,
-      successRate,
-      avgDurationMs,
-      consecutiveFailures,
-      lastRunDate: entries[0]?.date,
-      lastStatus: entries[0]?.res.status,
-      lastFailureReason,
-      lastFailureDate,
-      lastSiteFault,
-      needsAttention,
+      accounts,
+      needsAttention:
+        metrics.needsAttention || enabledAccounts.some((account) => account.needsAttention),
       dailyTrend
     }
   })
@@ -222,7 +313,11 @@ export function computeOverallHealthOverview(
     if (item.totalRuns > 0) trackedSites += 1
     if (item.needsAttention) {
       attentionSites += 1
-    } else if (item.successRate !== null && item.successRate >= 80) {
+    } else if (
+      item.successRate !== null &&
+      item.successRate >= 80 &&
+      [...item.dailyTrend].reverse().find((point) => point.status !== 'none')?.status === 'ok'
+    ) {
       healthySites += 1
     }
     totalSuccess += item.successRuns
@@ -238,8 +333,7 @@ export function computeOverallHealthOverview(
     healthySites,
     attentionSites,
     totalSamples: totalDecisive,
-    overallSuccessRate:
-      totalDecisive > 0 ? Math.round((totalSuccess / totalDecisive) * 100) : null,
+    overallSuccessRate: totalDecisive > 0 ? Math.round((totalSuccess / totalDecisive) * 100) : null,
     avgDurationMs: durationSites > 0 ? Math.round(durationWeightedSum / durationSites) : null
   }
 }

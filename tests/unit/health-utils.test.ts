@@ -3,7 +3,7 @@ import {
   computeOverallHealthOverview,
   computeSiteHealthSummaries
 } from '../../src/shared/health-utils'
-import type { RunRecord, SiteConfig, SiteRunResult } from '../../src/shared/types'
+import type { RunRecord, SiteAccount, SiteConfig, SiteRunResult } from '../../src/shared/types'
 
 function makeSite(id: string, name: string): SiteConfig {
   const now = new Date().toISOString()
@@ -25,11 +25,13 @@ function makeRes(
   status: SiteRunResult['status'],
   message: string,
   durationMs: number,
-  finishedAt: string
+  finishedAt: string,
+  accountId?: string
 ): SiteRunResult {
   return {
     siteId,
     siteName: siteId,
+    accountId,
     authType: 'linuxdo',
     status,
     message,
@@ -40,9 +42,44 @@ function makeRes(
   }
 }
 
+function makeAccount(id: string, enabled: boolean = true): SiteAccount {
+  return { id, label: `账号 ${id}`, authType: 'linuxdo', enabled }
+}
+
+function makeRun(date: string, ...results: SiteRunResult[]): RunRecord {
+  return {
+    id: `${date}-${results[0]?.finishedAt}`,
+    trigger: 'scheduled',
+    date,
+    startedAt: date,
+    results
+  }
+}
+
+function accountResult(
+  accountId: string,
+  status: SiteRunResult['status'],
+  finishedAt: string,
+  durationMs: number = 1000
+): SiteRunResult {
+  return makeRes('multi', status, `${accountId}: ${status}`, durationMs, finishedAt, accountId)
+}
+
+function summarize(
+  runs: RunRecord[],
+  accounts: SiteAccount[] = [makeAccount('a'), makeAccount('b')]
+) {
+  const site = { ...makeSite('multi', '多账号站点'), accounts }
+  return computeSiteHealthSummaries([site], runs, '2026-12-11', 3)[0]
+}
+
 describe('health-utils', () => {
   it('computes 7-day success rate, avg duration, consecutive failures, trend, and attention sorting', () => {
-    const sites = [makeSite('good', '稳定站'), makeSite('flaky', '连败站'), makeSite('idle', '新站点')]
+    const sites = [
+      makeSite('good', '稳定站'),
+      makeSite('flaky', '连败站'),
+      makeSite('idle', '新站点')
+    ]
 
     const runs: RunRecord[] = [
       // Outside 7-day window (2026-12-01 vs reference 2026-12-09) -> ignored
@@ -119,5 +156,341 @@ describe('health-utils', () => {
     expect(overview.healthySites).toBe(1)
     expect(overview.attentionSites).toBe(1)
     expect(overview.overallSuccessRate).toBe(67) // 4 / 6
+  })
+
+  it('keeps an earlier account failure when another account succeeds later', () => {
+    const summary = summarize([
+      makeRun(
+        '2026-12-11',
+        accountResult('a', 'failed', '2026-12-11T09:00:00.000Z'),
+        accountResult('b', 'success', '2026-12-11T10:00:00.000Z')
+      )
+    ])
+
+    expect(summary.dailyTrend[2].status).toBe('fail')
+    expect(summary.consecutiveFailures).toBe(1)
+    expect(summary.accounts?.find((account) => account.accountId === 'a')).toMatchObject({
+      accountLabel: '账号 a',
+      failedRuns: 1,
+      consecutiveFailures: 1,
+      dailyTrend: [
+        { date: '2026-12-09', status: 'none' },
+        { date: '2026-12-10', status: 'none' },
+        { date: '2026-12-11', status: 'fail' }
+      ]
+    })
+  })
+
+  it('repairs only the rerun account and requires every enabled account to complete', () => {
+    const first = makeRun(
+      '2026-12-11',
+      accountResult('a', 'failed', '2026-12-11T09:00:00.000Z'),
+      accountResult('b', 'failed', '2026-12-11T09:01:00.000Z')
+    )
+    const retryA = makeRun('2026-12-11', accountResult('a', 'success', '2026-12-11T10:00:00.000Z'))
+    const partial = summarize([retryA, first])
+    expect(partial.dailyTrend[2].status).toBe('fail')
+    expect(
+      partial.accounts?.find((account) => account.accountId === 'a')?.consecutiveFailures
+    ).toBe(0)
+    expect(
+      partial.accounts?.find((account) => account.accountId === 'b')?.consecutiveFailures
+    ).toBe(1)
+
+    const repaired = summarize([
+      retryA,
+      first,
+      makeRun('2026-12-11', accountResult('b', 'already_signed', '2026-12-11T11:00:00.000Z', 0))
+    ])
+    expect(repaired.dailyTrend[2].status).toBe('ok')
+    expect(repaired.consecutiveFailures).toBe(0)
+    expect(repaired).toMatchObject({ totalRuns: 4, successRuns: 2, failedRuns: 2, successRate: 50 })
+  })
+
+  it('warns about a missing enabled account and does not count the site as healthy', () => {
+    const summary = summarize([
+      makeRun('2026-12-11', accountResult('a', 'success', '2026-12-11T09:00:00.000Z'))
+    ])
+
+    expect(summary.dailyTrend.map((point) => point.status)).toEqual(['none', 'none', 'warn'])
+    expect(summary.successRate).toBe(100)
+    expect(summary.accounts?.find((account) => account.accountId === 'b')).toMatchObject({
+      totalRuns: 0,
+      successRate: null,
+      avgDurationMs: null,
+      consecutiveFailures: 0
+    })
+    expect(computeOverallHealthOverview([summary]).healthySites).toBe(0)
+  })
+
+  it.each<SiteRunResult['status']>([
+    'auth_required',
+    'need_manual',
+    'cf_manual_required',
+    'manual_opened',
+    'unverified',
+    'interrupted',
+    'cancelled',
+    'checking_in'
+  ])('uses the latest %s result instead of an earlier success', (status) => {
+    const summary = summarize([
+      makeRun(
+        '2026-12-11',
+        accountResult('a', 'success', '2026-12-11T09:00:00.000Z'),
+        accountResult('a', status, '2026-12-11T10:00:00.000Z'),
+        accountResult('b', 'already_signed', '2026-12-11T11:00:00.000Z', 0)
+      )
+    ])
+    expect(summary.dailyTrend[2].status).toBe('warn')
+    expect(
+      summary.accounts?.find((account) => account.accountId === 'a')?.dailyTrend[2].status
+    ).toBe('warn')
+    expect(computeOverallHealthOverview([summary]).healthySites).toBe(0)
+  })
+
+  it('prioritizes a current failure over warnings and missing accounts', () => {
+    const summary = summarize(
+      [
+        makeRun(
+          '2026-12-11',
+          accountResult('a', 'failed', '2026-12-11T09:00:00.000Z'),
+          accountResult('b', 'auth_required', '2026-12-11T11:00:00.000Z')
+        )
+      ],
+      [makeAccount('a'), makeAccount('b'), makeAccount('c')]
+    )
+    expect(summary.dailyTrend[2].status).toBe('fail')
+  })
+
+  it('counts failure streaks independently across interleaved accounts and takes the maximum', () => {
+    const summary = summarize([
+      makeRun(
+        '2026-12-09',
+        accountResult('a', 'failed', '2026-12-09T09:00:00.000Z'),
+        accountResult('b', 'success', '2026-12-09T10:00:00.000Z')
+      ),
+      makeRun(
+        '2026-12-10',
+        accountResult('a', 'failed', '2026-12-10T09:00:00.000Z'),
+        accountResult('b', 'failed', '2026-12-10T10:00:00.000Z')
+      ),
+      makeRun(
+        '2026-12-11',
+        accountResult('a', 'interrupted', '2026-12-11T09:00:00.000Z'),
+        accountResult('b', 'success', '2026-12-11T10:00:00.000Z')
+      )
+    ])
+
+    expect(summary.consecutiveFailures).toBe(2)
+    expect(summary.needsAttention).toBe(true)
+    expect(summary.accounts?.map((account) => account.consecutiveFailures)).toEqual([2, 0])
+    expect(summary.dailyTrend.map((point) => point.status)).toEqual(['fail', 'fail', 'warn'])
+  })
+
+  it('keeps same-day decisive attempts in failure streaks while skipping warning and cancelled attempts', () => {
+    const summary = summarize(
+      [
+        makeRun('2026-12-09', accountResult('a', 'success', '2026-12-09T09:00:00.000Z')),
+        makeRun(
+          '2026-12-11',
+          accountResult('a', 'failed', '2026-12-11T09:00:00.000Z'),
+          accountResult('a', 'unverified', '2026-12-11T10:00:00.000Z'),
+          accountResult('a', 'failed', '2026-12-11T11:00:00.000Z'),
+          accountResult('a', 'cancelled', '2026-12-11T12:00:00.000Z')
+        )
+      ],
+      [makeAccount('a')]
+    )
+    expect(summary.consecutiveFailures).toBe(2)
+    expect(summary.dailyTrend[2].status).toBe('warn')
+  })
+
+  it('does not combine failures of different accounts into an attention-triggering streak', () => {
+    const successes = [9, 10, 11, 12].flatMap((hour) => [
+      accountResult('a', 'success', `2026-12-11T${hour.toString().padStart(2, '0')}:00:00.000Z`),
+      accountResult('b', 'success', `2026-12-11T${hour.toString().padStart(2, '0')}:01:00.000Z`)
+    ])
+    const summary = summarize([
+      makeRun(
+        '2026-12-11',
+        ...successes,
+        accountResult('a', 'failed', '2026-12-11T13:00:00.000Z'),
+        accountResult('b', 'failed', '2026-12-11T14:00:00.000Z')
+      )
+    ])
+    expect(summary.successRate).toBe(80)
+    expect(summary.consecutiveFailures).toBe(1)
+    expect(summary.needsAttention).toBe(false)
+    expect(summary.dailyTrend[2].status).toBe('fail')
+  })
+
+  it('excludes disabled account attempts from every site metric and retains safe account summaries', () => {
+    const disabled = { ...makeAccount('b', false), encryptedPassword: 'must-not-be-exposed' }
+    const runs = [
+      makeRun('2026-12-10', accountResult('b', 'failed', '2026-12-10T10:00:00.000Z', 10000)),
+      makeRun('2026-12-11', accountResult('a', 'success', '2026-12-11T09:00:00.000Z', 2000), {
+        ...accountResult('b', 'failed', '2026-12-11T10:00:00.000Z', 10000),
+        message: 'unauthorized_client: not authorized'
+      })
+    ]
+    const summary = summarize(runs, [makeAccount('a'), disabled])
+
+    expect(summary).toMatchObject({
+      totalRuns: 1,
+      successRuns: 1,
+      failedRuns: 0,
+      successRate: 100,
+      avgDurationMs: 2000,
+      consecutiveFailures: 0,
+      needsAttention: false,
+      lastRunDate: '2026-12-11',
+      lastStatus: 'success'
+    })
+    expect(summary.lastFailureReason).toBeUndefined()
+    expect(summary.lastFailureDate).toBeUndefined()
+    expect(summary.lastSiteFault).toBeUndefined()
+    expect(summary.dailyTrend.map((point) => point.status)).toEqual(['none', 'none', 'ok'])
+    expect(summary.accounts?.find((account) => account.accountId === 'b')).toMatchObject({
+      enabled: false,
+      consecutiveFailures: 2
+    })
+    expect(JSON.stringify(summary)).not.toContain('must-not-be-exposed')
+    expect(computeOverallHealthOverview([summary])).toMatchObject({
+      healthySites: 1,
+      attentionSites: 0,
+      totalSamples: 1,
+      overallSuccessRate: 100,
+      avgDurationMs: 2000
+    })
+  })
+
+  it('does not infer success for all-disabled accounts, unknown accounts, or ambiguous legacy records', () => {
+    const runs = [
+      makeRun(
+        '2026-12-11',
+        accountResult('a', 'success', '2026-12-11T09:00:00.000Z'),
+        accountResult('removed', 'success', '2026-12-11T10:00:00.000Z'),
+        makeRes('multi', 'success', '旧版站点结果', 1000, '2026-12-11T11:00:00.000Z')
+      )
+    ]
+    const disabled = summarize(runs, [makeAccount('a', false)])
+    expect(disabled).toMatchObject({ totalRuns: 0, successRate: null, avgDurationMs: null })
+    expect(disabled.lastStatus).toBeUndefined()
+    expect(disabled.dailyTrend.every((point) => point.status === 'none')).toBe(true)
+    expect(computeOverallHealthOverview([disabled]).healthySites).toBe(0)
+
+    const partial = summarize(runs)
+    expect(partial.totalRuns).toBe(1)
+    expect(partial.dailyTrend[2].status).toBe('warn')
+  })
+
+  it('keeps attempt statistics consistent and excludes cancelled duration and window-external samples', () => {
+    const summary = summarize(
+      [
+        makeRun('2026-12-08', accountResult('a', 'success', '2026-12-08T09:00:00.000Z', 90000)),
+        makeRun(
+          '2026-12-11',
+          accountResult('a', 'success', '2026-12-11T09:00:00.000Z', 2000),
+          accountResult('a', 'failed', '2026-12-11T10:00:00.000Z', 4000),
+          accountResult('a', 'auth_required', '2026-12-11T11:00:00.000Z', 0),
+          accountResult('a', 'need_manual', '2026-12-11T12:00:00.000Z', 0),
+          accountResult('a', 'unverified', '2026-12-11T13:00:00.000Z', 6000),
+          accountResult('a', 'interrupted', '2026-12-11T14:00:00.000Z', 8000),
+          accountResult('a', 'cancelled', '2026-12-11T15:00:00.000Z', 90000)
+        )
+      ],
+      [makeAccount('a')]
+    )
+
+    expect(summary).toMatchObject({
+      totalRuns: 6,
+      successRuns: 1,
+      failedRuns: 1,
+      authBlockedRuns: 1,
+      manualRuns: 1,
+      successRate: 50,
+      avgDurationMs: 5000,
+      consecutiveFailures: 1
+    })
+    expect(summary.accounts?.[0]).toMatchObject({
+      totalRuns: 6,
+      successRate: 50,
+      avgDurationMs: 5000
+    })
+    expect(computeOverallHealthOverview([summary])).toMatchObject({
+      totalSamples: 2,
+      overallSuccessRate: 50,
+      avgDurationMs: 5000
+    })
+  })
+
+  it('keeps warning-only and empty histories free of successful samples', () => {
+    const summary = summarize([
+      makeRun(
+        '2026-12-11',
+        accountResult('a', 'unverified', '2026-12-11T09:00:00.000Z'),
+        accountResult('b', 'interrupted', '2026-12-11T10:00:00.000Z')
+      )
+    ])
+    expect(summary).toMatchObject({ totalRuns: 2, successRuns: 0, successRate: null })
+    expect(summary.dailyTrend[2].status).toBe('warn')
+    expect(computeOverallHealthOverview([summary])).toMatchObject({
+      trackedSites: 1,
+      healthySites: 0,
+      totalSamples: 0,
+      overallSuccessRate: null
+    })
+
+    const empty = summarize([])
+    expect(empty.accounts).toHaveLength(2)
+    expect(empty.dailyTrend.every((point) => point.status === 'none')).toBe(true)
+    expect(empty.successRate).toBeNull()
+  })
+
+  it.each([{ accounts: undefined }, { accounts: [] }] as Array<{
+    accounts: SiteConfig['accounts']
+  }>)('preserves default single-account behavior with $accounts', ({ accounts }) => {
+    const site = { ...makeSite('single', '单账号站点'), accounts }
+    const summary = computeSiteHealthSummaries(
+      [site],
+      [
+        makeRun(
+          '2026-12-11',
+          makeRes('single', 'failed', '旧失败', 3000, '2026-12-11T09:00:00.000Z')
+        ),
+        makeRun(
+          '2026-12-11',
+          makeRes('single', 'success', '补跑成功', 1000, '2026-12-11T10:00:00.000Z')
+        )
+      ],
+      '2026-12-11',
+      1
+    )[0]
+    expect(summary).toMatchObject({
+      totalRuns: 2,
+      successRuns: 1,
+      failedRuns: 1,
+      successRate: 50,
+      avgDurationMs: 2000,
+      consecutiveFailures: 0,
+      lastStatus: 'success'
+    })
+    expect(summary.dailyTrend).toEqual([{ date: '2026-12-11', status: 'ok' }])
+    expect(summary.accounts).toHaveLength(1)
+    expect(summary.accounts?.[0]).toMatchObject({ accountLabel: '单账号站点', totalRuns: 2 })
+    expect(summary.accounts?.[0].accountId).toBeUndefined()
+  })
+
+  it('uses startedAt when finishedAt is absent without depending on input order', () => {
+    const latest = { ...accountResult('a', 'success', '2026-12-11T11:00:00.000Z'), finishedAt: '' }
+    const runs = [
+      makeRun('2026-12-11', latest),
+      makeRun('2026-12-11', accountResult('a', 'failed', '2026-12-11T09:00:00.000Z')),
+      makeRun('2026-12-11', accountResult('b', 'already_signed', '2026-12-11T10:00:00.000Z', 0))
+    ]
+    const summary = summarize(runs)
+    expect(summary.dailyTrend[2].status).toBe('ok')
+    expect(summary.consecutiveFailures).toBe(0)
+    expect(summarize([...runs].reverse())).toEqual(summary)
   })
 })
