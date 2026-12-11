@@ -55,6 +55,50 @@ describe('JSON atomic storage', () => {
     expect(jsonStore.readJsonFile(file, 'fallback')).toEqual(value)
   })
 
+  const stringList = (value: unknown): boolean =>
+    Array.isArray(value) && value.every((item) => typeof item === 'string')
+
+  it.each([{}, null, ['valid', 3]])(
+    'isolates wrong-shaped JSON %j and restores a schema-valid backup',
+    (value) => {
+      fs.writeFileSync(file, JSON.stringify(value))
+      fs.writeFileSync(file + '.bak', '["restored"]')
+      expect(jsonStore.readJsonFile(file, [] as string[], stringList)).toEqual(['restored'])
+      expect(corruptFiles()).toHaveLength(1)
+      expect(fs.readFileSync(path.join(dir, corruptFiles()[0]), 'utf-8')).toBe(
+        JSON.stringify(value)
+      )
+      expect(fs.readFileSync(file + '.bak', 'utf-8')).toBe('["restored"]')
+    }
+  )
+
+  it('isolates wrong-shaped backups and retains both pieces of evidence when recovery is impossible', () => {
+    fs.writeFileSync(file, '{}')
+    fs.writeFileSync(file + '.bak', 'null')
+    const fallback: string[] = []
+    expect(jsonStore.readJsonFile(file, fallback, stringList)).toBe(fallback)
+    expect(corruptFiles()).toHaveLength(1)
+    const backups = fs.readdirSync(dir).filter((name) => name.startsWith('state.json.bak.corrupt-'))
+    expect(backups).toHaveLength(1)
+    expect(fs.readFileSync(path.join(dir, backups[0]), 'utf-8')).toBe('null')
+    expect(fs.existsSync(file)).toBe(false)
+    expect(fs.existsSync(file + '.bak')).toBe(false)
+  })
+
+  it.each(['sync', 'async'])(
+    'protects a valid backup from wrong-shaped previous data on %s writes',
+    async (mode) => {
+      jsonStore.readJsonFile(file, [] as string[], stringList)
+      fs.writeFileSync(file, '{}')
+      fs.writeFileSync(file + '.bak', '["retained"]')
+      if (mode === 'sync') jsonStore.writeJsonAtomic(file, ['fresh'])
+      else await jsonStore.writeJsonAtomicAsync(file, ['fresh'])
+      expect(fs.readFileSync(file + '.bak', 'utf-8')).toBe('["retained"]')
+      expect(corruptFiles()).toHaveLength(1)
+      expect(jsonStore.readJsonFile(file, [] as string[], stringList)).toEqual(['fresh'])
+    }
+  )
+
   it('preserves directory creation and compact/default serialization interfaces', async () => {
     const nested = path.join(dir, 'nested', 'state.json')
     jsonStore.ensureDir(path.dirname(nested))
@@ -222,13 +266,15 @@ describe('JSON atomic storage', () => {
     expect(handler).toHaveBeenCalledWith(expect.stringContaining('恢复'))
   })
 
-  it('keeps an invalid backup and corrupt evidence when neither is usable', () => {
+  it('isolates an invalid backup and keeps corrupt evidence when neither is usable', () => {
     fs.writeFileSync(file, '{broken-main')
     fs.writeFileSync(`${file}.bak`, '{broken-backup')
     const handler = vi.fn()
     jsonStore.setJsonStoreWarningHandler(handler)
     expect(jsonStore.readJsonFile(file, 'fallback')).toBe('fallback')
-    expect(fs.readFileSync(`${file}.bak`, 'utf-8')).toBe('{broken-backup')
+    const backups = fs.readdirSync(dir).filter((name) => name.startsWith('state.json.bak.corrupt-'))
+    expect(backups).toHaveLength(1)
+    expect(fs.readFileSync(path.join(dir, backups[0]), 'utf-8')).toBe('{broken-backup')
     expect(corruptFiles()).toHaveLength(1)
     expect(handler).toHaveBeenCalledWith(expect.stringContaining('备份'))
   })

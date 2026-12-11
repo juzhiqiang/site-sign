@@ -8,6 +8,8 @@ interface WriteQueue {
 }
 
 const writeQueues = new Map<string, WriteQueue>()
+type JsonValidator = (value: unknown) => boolean
+const fileValidators = new Map<string, JsonValidator>()
 const pendingAsyncWrites = new Set<Promise<void>>()
 const activeFlushes = new Set<unknown[]>()
 const warnings: string[] = []
@@ -82,7 +84,26 @@ export function ensureDir(dirPath: string): void {
   }
 }
 
-function restoreBackup<T>(filePath: string, fallback: T): T {
+function parseValidatedJson<T>(raw: string, validator?: JsonValidator): T {
+  const value: unknown = JSON.parse(raw)
+  if (validator && !validator(value)) throw new TypeError('JSON 数据结构无效')
+  return value as T
+}
+
+function isolateCorrupt(filePath: string): boolean {
+  const isolated = corruptPath(filePath)
+  try {
+    invalidateQueuedWrites(filePath)
+    fs.renameSync(filePath, isolated)
+  } catch (error) {
+    warn(`JSON 损坏文件隔离失败：${filePath}（${errorCode(error)}）`)
+    return false
+  }
+  warn(`JSON 损坏文件已隔离保留：${isolated}`)
+  return true
+}
+
+function restoreBackup<T>(filePath: string, fallback: T, validator?: JsonValidator): T {
   let raw: string
   let recovered: T
   try {
@@ -92,9 +113,10 @@ function restoreBackup<T>(filePath: string, fallback: T): T {
     return fallback
   }
   try {
-    recovered = JSON.parse(raw) as T
+    recovered = parseValidatedJson<T>(raw, validator)
   } catch {
     warn(`JSON 备份损坏，无法恢复：${filePath}.bak`)
+    isolateCorrupt(`${filePath}.bak`)
     return fallback
   }
   try {
@@ -108,29 +130,24 @@ function restoreBackup<T>(filePath: string, fallback: T): T {
   }
 }
 
-export function readJsonFile<T>(filePath: string, fallback: T): T {
+export function readJsonFile<T>(filePath: string, fallback: T, validate?: JsonValidator): T {
   const absolute = path.resolve(filePath)
+  const key = queueKey(absolute)
+  if (validate) fileValidators.set(key, validate)
+  const validator = validate ?? fileValidators.get(key)
   let raw: string
   try {
     raw = fs.readFileSync(absolute, 'utf-8')
   } catch (error) {
-    if (isMissing(error)) return restoreBackup(absolute, fallback)
+    if (isMissing(error)) return restoreBackup(absolute, fallback, validator)
     warn(`JSON 文件读取失败：${absolute}（${errorCode(error)}）`)
     return fallback
   }
   try {
-    return JSON.parse(raw) as T
+    return parseValidatedJson<T>(raw, validator)
   } catch {
-    const isolated = corruptPath(absolute)
-    try {
-      invalidateQueuedWrites(absolute)
-      fs.renameSync(absolute, isolated)
-    } catch (error) {
-      warn(`JSON 损坏文件隔离失败：${absolute}（${errorCode(error)}）`)
-      return fallback
-    }
-    warn(`JSON 损坏文件已隔离保留：${isolated}`)
-    return restoreBackup(absolute, fallback)
+    if (!isolateCorrupt(absolute)) return fallback
+    return restoreBackup(absolute, fallback, validator)
   }
 }
 
@@ -141,10 +158,10 @@ function serialize<T>(data: T, compact: boolean): string {
 }
 
 /** Undefined means absent, null means corrupt; valid JSON is kept verbatim for backup. */
-function validPrevious(raw: string | undefined): string | null | undefined {
+function validPrevious(filePath: string, raw: string | undefined): string | null | undefined {
   if (raw === undefined) return undefined
   try {
-    JSON.parse(raw)
+    parseValidatedJson(raw, fileValidators.get(queueKey(filePath)))
     return raw
   } catch {
     return null
@@ -184,7 +201,7 @@ function writeSerializedSync(filePath: string, serialized: string): void {
     } catch (error) {
       if (!isMissing(error)) throw error
     }
-    const valid = validPrevious(previous)
+    const valid = validPrevious(filePath, previous)
     if (valid !== undefined && valid !== null) {
       backupTmpPath = temporaryPath(`${filePath}.bak`)
       fs.writeFileSync(backupTmpPath, valid, 'utf-8')
@@ -227,7 +244,7 @@ async function writePreparedAsync(
       if (!isMissing(error)) throw error
     }
     if (!isCurrent()) return
-    const valid = validPrevious(previous)
+    const valid = validPrevious(filePath, previous)
     if (valid !== undefined && valid !== null) {
       backupTmpPath = temporaryPath(`${filePath}.bak`)
       await fsPromises.writeFile(backupTmpPath, valid, 'utf-8')

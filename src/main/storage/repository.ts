@@ -17,6 +17,7 @@ import {
   type RunRecord,
   type SiteConfig,
   type SiteDailyStatus,
+  type SiteTemplateSource,
   type SiteUpsertInput
 } from '../../shared/types'
 import {
@@ -29,12 +30,357 @@ import {
 } from './json-store'
 import { createElectronSecretCipher, type SecretCipher } from './secrets'
 import { parseBackup, redactSecrets } from '../../shared/backup-utils'
-import { validateSettingsPatch, validateSiteInput } from '../../shared/validation-utils'
+import { isRecord, validateSettingsPatch, validateSiteInput } from '../../shared/validation-utils'
+import { sanitizeTemplateSource } from '../../shared/template-utils'
 
 interface DailyStatusStore {
   byDate: Record<string, Record<string, SiteDailyStatus>>
   lastScheduledKeys: string[]
   newApiUserIds?: Record<string, string>
+}
+
+interface MigrationCheckpoint {
+  sites: SiteConfig[]
+  settings: AppSettings
+  pending?: boolean
+}
+
+const isText = (value: unknown): boolean => typeof value === 'string'
+const isNumber = (value: unknown): boolean => typeof value === 'number' && Number.isFinite(value)
+const isBoolean = (value: unknown): boolean => typeof value === 'boolean'
+const isTextList = (value: unknown): boolean => Array.isArray(value) && value.every(isText)
+const optional = (
+  record: Record<string, unknown>,
+  key: string,
+  validate: (value: unknown) => boolean
+): boolean => record[key] === undefined || validate(record[key])
+const textFields = (record: Record<string, unknown>, keys: string[]): boolean =>
+  keys.every((key) => isText(record[key]))
+const optionalTexts = (record: Record<string, unknown>, keys: string[]): boolean =>
+  keys.every((key) => optional(record, key, isText))
+const recordValues = (value: unknown, validate: (entry: unknown) => boolean): boolean =>
+  isRecord(value) && Object.values(value).every(validate)
+const authTypes = new Set(['linuxdo', 'github', 'password', 'manual'])
+const runStatuses = new Set([
+  'idle',
+  'checking_auth',
+  'auth_required',
+  'navigating',
+  'cf_waiting',
+  'cf_manual_required',
+  'need_manual',
+  'logging_in',
+  'checking_in',
+  'manual_opened',
+  'success',
+  'already_signed',
+  'failed',
+  'unverified',
+  'interrupted',
+  'cancelled'
+])
+
+function isSafeBaselineField(key: string, value: unknown): boolean {
+  if (
+    [
+      'cfAutoWaitSeconds',
+      'settleDelayMs',
+      'unitDivisor',
+      'softTimeoutSeconds',
+      'hardTimeoutSeconds',
+      'idleTimeoutSeconds',
+      'ms'
+    ].includes(key)
+  )
+    return isNumber(value)
+  if (
+    [
+      'autoApproveOAuth',
+      'extractNewApiUserHeader',
+      'requireFreshLogin',
+      'rewardOnLogin',
+      'clearSiteCookiesOnLogout',
+      'directHttpEnabled',
+      'idempotentSkipToday',
+      'enabled',
+      'requirePositiveDelta',
+      'deferToManualQueue',
+      'waitCf',
+      'optional',
+      'copyToClipboard'
+    ].includes(key)
+  )
+    return isBoolean(value)
+  if (
+    [
+      'loginRedirectPatterns',
+      'successKeywords',
+      'alreadySignedKeywords',
+      'failureKeywords',
+      'keywords'
+    ].includes(key)
+  )
+    return isTextList(value)
+  if (key === 'responseAssertion')
+    return (
+      isRecord(value) &&
+      isText(value.jsonPath) &&
+      (value.equals === null ||
+        isText(value.equals) ||
+        isNumber(value.equals) ||
+        isBoolean(value.equals))
+    )
+  return isText(value)
+}
+
+function isSafeTemplateBaseline(baseline: Record<string, unknown>): boolean {
+  return (
+    optional(baseline, 'cfAutoWaitSeconds', isNumber) &&
+    ['loginRule', 'checkinRule', 'rules', 'verify', 'challenge'].every((key) =>
+      optional(
+        baseline,
+        key,
+        (group) =>
+          isRecord(group) &&
+          Object.entries(group).every(([field, value]) => isSafeBaselineField(field, value))
+      )
+    ) &&
+    optional(
+      baseline,
+      'steps',
+      (steps) =>
+        Array.isArray(steps) &&
+        steps.every(
+          (step) =>
+            isRecord(step) &&
+            Object.entries(step).every(([key, value]) => isSafeBaselineField(key, value))
+        )
+    )
+  )
+}
+
+function isTemplateSource(value: unknown): boolean {
+  if (!(
+    isRecord(value) &&
+    typeof value.presetId === 'string' &&
+    Boolean(value.presetId.trim()) &&
+    isNumber(value.version) &&
+    Number.isInteger(value.version) &&
+    (value.version as number) >= 1 &&
+    isRecord(value.baseline) &&
+    ['loginRule', 'checkinRule', 'rules', 'verify', 'challenge'].every((key) =>
+      optional(value.baseline as Record<string, unknown>, key, isRecord)
+    ) &&
+    optional(
+      value.baseline,
+      'steps',
+      (steps) => Array.isArray(steps) && steps.every((step) => isRecord(step) && isText(step.type))
+    )
+  ))
+    return false
+  // The shared allowlist strips secrets, but must not clone object-valued selectors or assertions.
+  return isSafeTemplateBaseline(
+    sanitizeTemplateSource(value as unknown as SiteTemplateSource).baseline
+  )
+}
+
+function safeTemplateSource(source: SiteTemplateSource): SiteTemplateSource {
+  if (!isTemplateSource(source)) throw new Error('模板来源元信息无效')
+  const safe = sanitizeTemplateSource(source)
+  // Empty legacy groups carry no secrets and preserve portable baseline round trips.
+  for (const key of ['loginRule', 'checkinRule', 'rules', 'verify', 'challenge']) {
+    if (isRecord(source.baseline[key]) && safe.baseline[key] === undefined) safe.baseline[key] = {}
+  }
+  return safe
+}
+
+function parseRepositoryBackup(jsonText: string): ReturnType<typeof parseBackup> {
+  const parsed = parseBackup(jsonText)
+  for (const site of parsed.sites) {
+    if (site.template !== undefined) site.template = safeTemplateSource(site.template)
+  }
+  return parsed
+}
+
+function isStoredAccount(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    textFields(value, ['id', 'label', 'authType']) &&
+    authTypes.has(value.authType as string) &&
+    isBoolean(value.enabled) &&
+    optionalTexts(value, [
+      'partition',
+      'username',
+      'encryptedPassword',
+      'oauthButtonSelector',
+      'oauthButtonText'
+    ])
+  )
+}
+
+function isStoredSite(value: unknown): boolean {
+  if (
+    !isRecord(value) ||
+    !textFields(value, ['id', 'name', 'siteUrl', 'authType', 'createdAt', 'updatedAt']) ||
+    !authTypes.has(value.authType as string) ||
+    !isBoolean(value.enabled) ||
+    !isHttpOrHttpsUrl(value.siteUrl as string) ||
+    !isRecord(value.loginRule) ||
+    !isRecord(value.checkinRule)
+  )
+    return false
+  return (
+    optionalTexts(value, ['partition', 'sessionScope', 'notes']) &&
+    ['loginUrl', 'checkinUrl'].every((key) =>
+      optional(value, key, (url) => typeof url === 'string' && (!url || isHttpOrHttpsUrl(url)))
+    ) &&
+    optional(value, 'cfAutoWaitSeconds', isNumber) &&
+    optionalTexts(value.loginRule, [
+      'encryptedPassword',
+      'username',
+      'oauthButtonSelector',
+      'oauthButtonText',
+      'usernameSelector',
+      'passwordSelector',
+      'submitSelector',
+      'loggedInSelector'
+    ]) &&
+    optional(value.loginRule, 'loginRedirectPatterns', isTextList) &&
+    ['click', 'visit', 'fetch', 'steps', 'manual'].includes(String(value.checkinRule.mode)) &&
+    ['successKeywords', 'alreadySignedKeywords', 'failureKeywords'].every((key) =>
+      optional(value.checkinRule as Record<string, unknown>, key, isTextList)
+    ) &&
+    optionalTexts(value.checkinRule, [
+      'buttonSelector',
+      'buttonText',
+      'fetchUrl',
+      'fetchMethod',
+      'fetchBody'
+    ]) &&
+    optional(value.checkinRule, 'fetchHeaders', (headers) => recordValues(headers, isText)) &&
+    optional(
+      value,
+      'accounts',
+      (accounts) => Array.isArray(accounts) && accounts.every(isStoredAccount)
+    ) &&
+    ['rules', 'verify', 'challenge'].every((key) => optional(value, key, isRecord)) &&
+    optional(
+      value,
+      'steps',
+      (steps) => Array.isArray(steps) && steps.every((step) => isRecord(step) && isText(step.type))
+    ) &&
+    optional(value, 'template', isTemplateSource)
+  )
+}
+
+const isStoredSites = (value: unknown): boolean => Array.isArray(value) && value.every(isStoredSite)
+
+function isStoredSettings(value: unknown): boolean {
+  if (!isRecord(value)) return false
+  // Existing settings are checked for shape, not the newer IPC bounds or unknown-key policy.
+  return Object.entries(DEFAULT_SETTINGS).every(([key, initial]) =>
+    optional(
+      value,
+      key,
+      Array.isArray(initial) ? isTextList : typeof initial === 'number' ? isNumber : isBoolean
+    )
+  )
+}
+
+function isDailyEntry(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    textFields(value, ['siteId', 'date', 'status', 'message', 'updatedAt']) &&
+    runStatuses.has(value.status as string) &&
+    optionalTexts(value, ['accountId', 'accountLabel', 'verification']) &&
+    optional(value, 'durationMs', isNumber) &&
+    optional(
+      value,
+      'balance',
+      (balance) =>
+        isRecord(balance) &&
+        ['before', 'after', 'delta'].every((key) => optional(balance, key, isNumber)) &&
+        optional(balance, 'unit', isText)
+    )
+  )
+}
+
+function isDailyStore(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    optional(value, 'byDate', (dates) =>
+      recordValues(dates, (entries) => recordValues(entries, isDailyEntry))
+    ) &&
+    optional(value, 'lastScheduledKeys', isTextList) &&
+    optional(value, 'newApiUserIds', (ids) => recordValues(ids, isText))
+  )
+}
+
+function isStoredRuns(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (run) =>
+        isRecord(run) &&
+        textFields(run, ['id', 'trigger', 'date', 'startedAt']) &&
+        optional(run, 'finishedAt', isText) &&
+        Array.isArray(run.results) &&
+        run.results.every(
+          (result) =>
+            isRecord(result) &&
+            textFields(result, [
+              'siteId',
+              'siteName',
+              'authType',
+              'status',
+              'message',
+              'startedAt',
+              'finishedAt'
+            ]) &&
+            runStatuses.has(result.status as string) &&
+            isNumber(result.durationMs) &&
+            optionalTexts(result, ['accountId', 'accountLabel']) &&
+            Array.isArray(result.logs) &&
+            result.logs.every(
+              (log) => isRecord(log) && textFields(log, ['timestamp', 'level', 'phase', 'message'])
+            )
+        )
+    )
+  )
+}
+
+function isRecoveryState(value: unknown): boolean {
+  return (
+    value === null ||
+    (isRecord(value) &&
+      textFields(value, ['runId', 'trigger', 'date', 'startedAt']) &&
+      Array.isArray(value.targets) &&
+      value.targets.every(
+        (target) =>
+          isRecord(target) &&
+          isText(target.siteId) &&
+          optionalTexts(target, ['accountId']) &&
+          optional(target, 'phase', (phase) => phase === 'pending' || phase === 'started') &&
+          optional(target, 'balanceBefore', isNumber)
+      ) &&
+      isTextList(value.completedKeys) &&
+      Array.isArray(value.manualQueue) &&
+      value.manualQueue.every(
+        (item) =>
+          isRecord(item) &&
+          textFields(item, ['siteId', 'siteName', 'partition', 'url', 'reason', 'queuedAt']) &&
+          optionalTexts(item, ['accountId', 'accountLabel', 'stage'])
+      ))
+  )
+}
+
+function isMigrationCheckpoint(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isStoredSites(value.sites) &&
+    isStoredSettings(value.settings) &&
+    optional(value, 'pending', isBoolean)
+  )
 }
 
 const MAX_RUNS = 300
@@ -71,26 +417,34 @@ export class AppRepository {
   }
 
   private loadAll(): void {
-    this.sites = readJsonFile<SiteConfig[]>(this.sitesPath, [])
-    const savedSettings = readJsonFile<Partial<AppSettings>>(this.settingsPath, {})
+    this.sites = readJsonFile<SiteConfig[]>(this.sitesPath, [], isStoredSites)
+    const savedSettings = readJsonFile<Partial<AppSettings>>(
+      this.settingsPath,
+      {},
+      isStoredSettings
+    )
     this.settings = { ...DEFAULT_SETTINGS, ...savedSettings }
-    const savedDaily = readJsonFile<Partial<DailyStatusStore>>(this.dailyPath, {})
+    const savedDaily = readJsonFile<Partial<DailyStatusStore>>(this.dailyPath, {}, isDailyStore)
     this.dailyStore = {
       byDate: savedDaily.byDate ?? {},
       lastScheduledKeys: savedDaily.lastScheduledKeys ?? [],
       newApiUserIds: savedDaily.newApiUserIds ?? {}
     }
-    this.runs = readJsonFile<RunRecord[]>(this.runsPath, [])
-    this.recovery = readJsonFile<RunRecoveryState | undefined>(
-      path.join(this.dataDir, 'recovery.json'),
-      undefined
+    this.runs = readJsonFile<RunRecord[]>(this.runsPath, [], isStoredRuns)
+    this.recovery =
+      readJsonFile<RunRecoveryState | null | undefined>(
+        path.join(this.dataDir, 'recovery.json'),
+        undefined,
+        isRecoveryState
+      ) ?? undefined
+    const checkpoint = readJsonFile<MigrationCheckpoint | undefined>(
+      path.join(this.dataDir, 'migration-checkpoint.json'),
+      undefined,
+      isMigrationCheckpoint
     )
-    const checkpoint = readJsonFile<
-      { sites: SiteConfig[]; settings: AppSettings; pending: boolean } | undefined
-    >(path.join(this.dataDir, 'migration-checkpoint.json'), undefined)
     if (checkpoint?.pending) {
       this.sites = checkpoint.sites
-      this.settings = checkpoint.settings
+      this.settings = { ...DEFAULT_SETTINGS, ...checkpoint.settings }
       writeJsonAtomic(this.sitesPath, this.sites)
       writeJsonAtomic(this.settingsPath, this.settings)
       writeJsonAtomic(path.join(this.dataDir, 'migration-checkpoint.json'), {
@@ -106,6 +460,7 @@ export class AppRepository {
     const { encryptedPassword, ...safeLoginRule } = site.loginRule
     return {
       ...site,
+      template: site.template ? safeTemplateSource(site.template) : undefined,
       loginRule: {
         ...safeLoginRule,
         hasPassword: Boolean(encryptedPassword)
@@ -177,6 +532,7 @@ export class AppRepository {
     preparedPasswords?: { site?: string; accounts: Array<string | undefined> }
   ): SiteConfig {
     validateSiteInput(input)
+    const template = input.template !== undefined ? safeTemplateSource(input.template) : undefined
     const trimmedSiteUrl = input.siteUrl.trim()
     if (!isHttpOrHttpsUrl(trimmedSiteUrl)) {
       throw new Error('站点主地址必须为有效的 http:// 或 https:// URL')
@@ -246,7 +602,7 @@ export class AppRepository {
       partition: input.partition?.trim() || undefined,
       cfAutoWaitSeconds: input.cfAutoWaitSeconds,
       notes: input.notes?.trim() || undefined,
-      template: input.template,
+      template,
       loginRule: {
         ...restLoginRule,
         encryptedPassword
@@ -288,6 +644,7 @@ export class AppRepository {
 
   async upsertSiteAsync(input: SiteUpsertInput): Promise<SiteConfig> {
     validateSiteInput(input)
+    if (input.template !== undefined) safeTemplateSource(input.template)
     const encrypt = async (password?: string): Promise<string | undefined> =>
       password
         ? await (this.cipher.encryptAsync?.(password) ?? this.cipher.encrypt(password))
@@ -350,6 +707,12 @@ export class AppRepository {
   }
 
   updateSettings(patch: Partial<AppSettings>): AppSettings {
+    this.saveSettings(patch)
+    this.pruneOldRecords()
+    return this.getSettings()
+  }
+
+  private saveSettings(patch: Partial<AppSettings>): void {
     validateSettingsPatch(patch)
     const next = {
       ...this.settings,
@@ -360,8 +723,6 @@ export class AppRepository {
     }
     writeJsonAtomic(this.settingsPath, next)
     this.settings = next
-    this.pruneOldRecords()
-    return this.getSettings()
   }
 
   getDailyStatus(date: string = formatLocalDate()): Record<string, SiteDailyStatus> {
@@ -567,6 +928,7 @@ export class AppRepository {
       partition: s.partition,
       cfAutoWaitSeconds: s.cfAutoWaitSeconds,
       notes: s.notes,
+      template: s.template,
       loginRule: {
         oauthButtonSelector: s.loginRule.oauthButtonSelector,
         oauthButtonText: s.loginRule.oauthButtonText,
@@ -686,7 +1048,7 @@ export class AppRepository {
 
   previewBackup(jsonText: string): BackupPreview {
     try {
-      const parsed = parseBackup(jsonText)
+      const parsed = parseRepositoryBackup(jsonText)
       return {
         version: parsed.version,
         entries: parsed.sites.map((site) => ({
@@ -718,7 +1080,7 @@ export class AppRepository {
     jsonText: string,
     policy: BackupConflictPolicy
   ): { imported: number; updated: number } {
-    const parsed = parseBackup(jsonText)
+    const parsed = parseRepositoryBackup(jsonText)
     const previous = {
       sites: structuredClone(this.sites),
       settings: this.getSettings(),
@@ -726,11 +1088,11 @@ export class AppRepository {
     }
     const checkpointPath = path.join(this.dataDir, 'migration-checkpoint.json')
     writeJsonAtomic(checkpointPath, previous)
+    let result: { imported: number; updated: number }
     try {
-      const result = this.importValidatedSites(parsed.sites, policy)
-      if (parsed.settings) this.updateSettings(parsed.settings)
+      result = this.importValidatedSites(parsed.sites, policy)
+      if (parsed.settings) this.saveSettings(parsed.settings)
       writeJsonAtomic(checkpointPath, { ...previous, pending: false })
-      return result
     } catch (error) {
       this.sites = previous.sites
       this.settings = previous.settings
@@ -743,20 +1105,29 @@ export class AppRepository {
       }
       throw error
     }
+    try {
+      this.pruneOldRecords()
+    } catch {
+      this.storageWarnings.push('迁移已完成，历史记录清理失败，将在下次启动重试')
+    }
+    return result
   }
 
   restoreBackupCheckpoint(): void {
     const checkpointPath = path.join(this.dataDir, 'migration-checkpoint.json')
-    const checkpoint = readJsonFile<{ sites: SiteConfig[]; settings: AppSettings } | undefined>(
+    const checkpoint = readJsonFile<MigrationCheckpoint | undefined>(
       checkpointPath,
-      undefined
+      undefined,
+      isMigrationCheckpoint
     )
     if (!checkpoint) throw new Error('没有可恢复的迁移检查点')
+    writeJsonAtomic(checkpointPath, { ...checkpoint, pending: true })
     writeJsonAtomic(this.sitesPath, checkpoint.sites)
-    writeJsonAtomic(this.settingsPath, checkpoint.settings)
-    this.sites = structuredClone(checkpoint.sites)
-    this.settings = { ...checkpoint.settings }
+    const restoredSettings = { ...DEFAULT_SETTINGS, ...checkpoint.settings }
+    writeJsonAtomic(this.settingsPath, restoredSettings)
     writeJsonAtomic(checkpointPath, { ...checkpoint, pending: false })
+    this.sites = structuredClone(checkpoint.sites)
+    this.settings = restoredSettings
   }
 
   importSitesJson(jsonText: string): number {
@@ -767,24 +1138,22 @@ export class AppRepository {
   private pruneOldRecords(): void {
     const retentionDays = Math.max(1, this.settings.logRetentionDays || 30)
     const cutoff = Date.now() - retentionDays * 86_400_000
-    const beforeRuns = this.runs.length
-    this.runs = this.runs
+    const nextRuns = this.runs
       .filter((r) => new Date(r.startedAt).getTime() >= cutoff)
       .slice(0, MAX_RUNS)
-    if (this.runs.length !== beforeRuns) {
-      writeJsonAtomic(this.runsPath, this.runs)
+    if (nextRuns.length !== this.runs.length) {
+      writeJsonAtomic(this.runsPath, nextRuns)
+      this.runs = nextRuns
     }
 
     const cutoffDate = formatLocalDate(new Date(cutoff))
-    let prunedDaily = false
-    for (const dateKey of Object.keys(this.dailyStore.byDate)) {
-      if (dateKey < cutoffDate) {
-        delete this.dailyStore.byDate[dateKey]
-        prunedDaily = true
-      }
-    }
-    if (prunedDaily) {
-      writeJsonAtomic(this.dailyPath, this.dailyStore)
+    const byDate = Object.fromEntries(
+      Object.entries(this.dailyStore.byDate).filter(([dateKey]) => dateKey >= cutoffDate)
+    )
+    if (Object.keys(byDate).length !== Object.keys(this.dailyStore.byDate).length) {
+      const nextDaily = { ...this.dailyStore, byDate }
+      writeJsonAtomic(this.dailyPath, nextDaily)
+      this.dailyStore = nextDaily
     }
     this.pruneOrphanedEvidence()
   }

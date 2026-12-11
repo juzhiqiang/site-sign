@@ -92,7 +92,13 @@ export function createElectronSecretCipher(
         return safeStorage.decryptString(Buffer.from(encoded.slice(5), 'base64'))
       }
       if (encoded.startsWith('aes2:')) {
-        return aesDecryptWithKey(encoded.slice(5), getLocalKey())
+        try {
+          return aesDecryptWithKey(encoded.slice(5), getLocalKey())
+        } catch {
+          // Older releases labeled their fixed-key fallback as aes2 when a data directory existed.
+          // This key remains a decryption-only compatibility path.
+          return aesDecryptWithKey(encoded.slice(5), LEGACY_FALLBACK_KEY)
+        }
       }
       if (encoded.startsWith('aes:')) {
         try {
