@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runRecipeSteps, type RecipeRuntimePort } from '../../src/main/engine/recipe-runner'
 import type { RecipeStep } from '../../src/shared/types'
 
@@ -40,7 +40,146 @@ function createMockRuntime(overrides?: Partial<RecipeRuntimePort>): {
   return { runtime, calls }
 }
 
+afterEach(() => vi.useRealTimers())
+
 describe('Recipe DSL runner', () => {
+  it('returns unverified on an unknown timed-out request without dispatching the next step', async () => {
+    vi.useFakeTimers()
+    let signal: AbortSignal | undefined
+    const { runtime } = createMockRuntime({
+      fetch: vi.fn((params) => {
+        signal = params.signal
+        return new Promise<Awaited<ReturnType<RecipeRuntimePort['fetch']>>>(() => {})
+      })
+    })
+    const pending = runRecipeSteps(
+      [
+        { type: 'fetch', url: '/first' },
+        { type: 'fetch', url: '/second' }
+      ],
+      runtime,
+      { timeoutMs: 20 }
+    )
+    const result = expect(pending).resolves.toMatchObject({
+      status: 'unverified',
+      verification: 'passive_unverified'
+    })
+    await vi.advanceTimersByTimeAsync(20)
+    await result
+    expect(signal?.aborted).toBe(true)
+    expect(runtime.fetch).toHaveBeenCalledTimes(1)
+  })
+  it('rejects JSON failure at an assertion before a later positive page can mask it', async () => {
+    const { runtime } = createMockRuntime({
+      readBodyText: vi
+        .fn()
+        .mockResolvedValueOnce('{"success":false,"message":"签到成功"}')
+        .mockResolvedValue('签到成功')
+    })
+    expect(
+      (
+        await runRecipeSteps([{ type: 'assert_text', keywords: ['签到成功'] }], runtime, {
+          successKeywords: ['签到成功']
+        })
+      ).status
+    ).toBe('failed')
+  })
+  it('does not confirm an empty recipe or a chain with no final evidence', async () => {
+    const { runtime } = createMockRuntime({ readBodyText: vi.fn(async () => '') })
+    expect((await runRecipeSteps([], runtime)).status).toBe('unverified')
+    expect((await runRecipeSteps([{ type: 'click', text: '签到' }], runtime)).status).toBe(
+      'unverified'
+    )
+  })
+
+  it.each(['success', 'already_signed'] as const)(
+    'uses final page evidence for %s',
+    async (status) => {
+      const { runtime } = createMockRuntime({
+        readBodyText: vi.fn(async () => (status === 'success' ? '签到成功' : '今日已签到'))
+      })
+      const result = await runRecipeSteps([{ type: 'click', text: '签到' }], runtime, {
+        successKeywords: ['签到成功'],
+        alreadySignedKeywords: ['今日已签到']
+      })
+      expect(result.status).toBe(status)
+    }
+  )
+
+  it.each(['{"success":false,"message":"签到成功 今日已签到"}', '{"message":"失败 签到成功"}'])(
+    'prioritizes business failures in HTTP 200 (%s)',
+    async (bodyText) => {
+      const { runtime } = createMockRuntime({
+        fetch: vi.fn(async () => ({ ok: true, status: 200, bodyText }))
+      })
+      const result = await runRecipeSteps([{ type: 'fetch', url: '/checkin' }], runtime, {
+        successKeywords: ['签到成功'],
+        alreadySignedKeywords: ['今日已签到'],
+        failureKeywords: ['失败']
+      })
+      expect(result.status).toBe('failed')
+    }
+  )
+
+  it('does not treat a transport acknowledgement as success or an earlier assertion as final', async () => {
+    const { runtime } = createMockRuntime({
+      fetch: vi.fn(async () => ({ ok: true, status: 200, bodyText: '{}' })),
+      readBodyText: vi.fn(async () => '欢迎')
+    })
+    expect((await runRecipeSteps([{ type: 'fetch', url: '/checkin' }], runtime)).status).toBe(
+      'unverified'
+    )
+    expect(
+      (
+        await runRecipeSteps(
+          [
+            { type: 'assert_text', keywords: ['欢迎'] },
+            { type: 'click', text: '签到' }
+          ],
+          runtime
+        )
+      ).status
+    ).toBe('unverified')
+  })
+
+  it('passes the abort signal and does not dispatch another request after cancellation', async () => {
+    const controller = new AbortController()
+    const { runtime } = createMockRuntime({
+      fetch: vi.fn(async () => {
+        controller.abort()
+        return { ok: true, status: 200, bodyText: '{}' }
+      })
+    })
+    await expect(
+      runRecipeSteps(
+        [
+          { type: 'fetch', url: '/first' },
+          { type: 'fetch', url: '/second' }
+        ],
+        runtime,
+        { signal: controller.signal }
+      )
+    ).rejects.toThrow('CANCELLED')
+    expect(runtime.fetch).toHaveBeenCalledTimes(1)
+    expect(runtime.fetch).toHaveBeenCalledWith(
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    )
+    expect(vi.mocked(runtime.fetch).mock.calls[0][0].signal?.aborted).toBe(true)
+  })
+
+  it('uses a configured JSON assertion for the final response', async () => {
+    const { runtime } = createMockRuntime({
+      fetch: vi.fn(async () => ({ ok: true, status: 200, bodyText: '{"data":{"done":true}}' })),
+      readBodyText: vi.fn(async () => '')
+    })
+    expect(
+      (
+        await runRecipeSteps([{ type: 'fetch', url: '/checkin' }], runtime, {
+          responseAssertion: { jsonPath: 'data.done', equals: true }
+        })
+      ).status
+    ).toBe('success')
+  })
   it('executes ordered logout -> login -> goto -> click -> fetch -> assert_text chain', async () => {
     const { runtime, calls } = createMockRuntime()
     const steps: RecipeStep[] = [

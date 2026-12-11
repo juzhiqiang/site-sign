@@ -1,6 +1,7 @@
 import type { BrowserWindow, Session } from 'electron'
 import type { BalanceSnapshot, BalanceVerifyRule } from '../../shared/types'
-import { executePageContextFetch } from './dom-helpers'
+import { executePageContextFetch, withRequestDeadline } from './dom-helpers'
+import { evaluateCheckinResponse, readJsonPath } from '../../shared/result-utils'
 
 export function parseNumericText(raw: unknown): number | undefined {
   if (typeof raw === 'number' && Number.isFinite(raw)) return raw
@@ -16,26 +17,7 @@ export function extractJsonPathNumber(payload: unknown, jsonPath?: string): numb
   if (!jsonPath || !jsonPath.trim()) {
     return parseNumericText(payload)
   }
-  const segments = jsonPath
-    .trim()
-    .split('.')
-    .map((s) => s.trim())
-    .filter(Boolean)
-
-  let current: unknown = payload
-  for (const seg of segments) {
-    if (current === null || current === undefined) return undefined
-    if (Array.isArray(current)) {
-      const idx = Number(seg)
-      if (!Number.isInteger(idx) || idx < 0 || idx >= current.length) return undefined
-      current = current[idx]
-    } else if (typeof current === 'object') {
-      current = (current as Record<string, unknown>)[seg]
-    } else {
-      return undefined
-    }
-  }
-  return parseNumericText(current)
+  return parseNumericText(readJsonPath(payload, jsonPath))
 }
 
 export function normalizeBalanceValue(raw: number, divisor?: number): number {
@@ -55,6 +37,8 @@ export function computeBalanceDelta(
   rule: BalanceVerifyRule
 ): BalanceDeltaEvaluation {
   const unit = rule.unitLabel?.trim() || ''
+  before = Number.isFinite(before) ? before : undefined
+  after = Number.isFinite(after) ? after : undefined
   const unitSuffix = unit ? ` ${unit}` : ''
 
   if (before === undefined && after === undefined) {
@@ -80,24 +64,29 @@ export function computeBalanceDelta(
   const single = after ?? before
   return {
     snapshot: { before, after, unit: unit || undefined },
-    verified: after !== undefined || !rule.requirePositiveDelta,
+    verified: !rule.requirePositiveDelta,
     summary: `当前余额 ${single}${unitSuffix}`
   }
 }
 
 export async function readBalanceFromWindow(
   win: BrowserWindow,
-  rule: BalanceVerifyRule
+  rule: BalanceVerifyRule,
+  signal?: AbortSignal,
+  timeoutMs?: number
 ): Promise<number | undefined> {
+  if (signal?.aborted) throw new Error('CANCELLED')
   if (!rule.enabled || win.isDestroyed()) return undefined
 
   if (rule.mode === 'fetch_json' && rule.url) {
     const res = await executePageContextFetch(win, {
       url: rule.url,
       method: rule.method ?? 'GET',
+      signal,
+      timeoutMs,
       extractNewApiUserHeader: rule.extractNewApiUserHeader
     })
-    if (!res.ok) return undefined
+    if (!res.ok || evaluateCheckinResponse(res).status === 'failed') return undefined
     try {
       const json = JSON.parse(res.bodyText) as unknown
       const raw = extractJsonPathNumber(json, rule.jsonPath)
@@ -137,8 +126,11 @@ export async function readBalanceDirectHttp(
   ses: Session,
   baseUrl: string,
   rule: BalanceVerifyRule,
-  cachedNewApiUserId?: string
+  cachedNewApiUserId?: string,
+  signal?: AbortSignal,
+  timeoutMs?: number
 ): Promise<number | undefined> {
+  if (signal?.aborted) throw new Error('CANCELLED')
   if (!rule.enabled || rule.mode !== 'fetch_json' || !rule.url) return undefined
   if (rule.extractNewApiUserHeader && !cachedNewApiUserId) return undefined
 
@@ -156,17 +148,30 @@ export async function readBalanceDirectHttp(
     if (rule.extractNewApiUserHeader && cachedNewApiUserId) {
       headers['New-Api-User'] = cachedNewApiUserId
     }
-    const res = await ses.fetch(resolvedUrl, {
-      method: rule.method ?? 'GET',
-      headers
-    })
-    if (!res.ok) return undefined
-    const text = await res.text()
+    const text = await withRequestDeadline(
+      async (requestSignal) => {
+        const res = await ses.fetch(resolvedUrl, {
+          method: rule.method ?? 'GET',
+          headers,
+          signal: requestSignal
+        })
+        if (!res.ok) return undefined
+        const bodyText = await res.text()
+        return evaluateCheckinResponse({ ok: true, status: res.status, bodyText }).status ===
+          'failed'
+          ? undefined
+          : bodyText
+      },
+      signal,
+      timeoutMs
+    )
+    if (text === undefined) return undefined
     const json = JSON.parse(text) as unknown
     const raw = extractJsonPathNumber(json, rule.jsonPath)
     if (raw === undefined) return undefined
     return normalizeBalanceValue(raw, rule.unitDivisor)
   } catch {
+    if (signal?.aborted) throw new Error('CANCELLED')
     return undefined
   }
 }

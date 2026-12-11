@@ -2,6 +2,7 @@ import fsPromises from 'fs/promises'
 import path from 'path'
 import { type BrowserWindow, clipboard } from 'electron'
 import { classifySiteSideFault, hasInvalidOAuthClientId } from '../../shared/site-utils'
+import { evaluateCheckinResponse } from '../../shared/result-utils'
 import type {
   AppSettings,
   BalanceSnapshot,
@@ -27,6 +28,7 @@ import {
   clickLoginModalTrigger,
   detectOAuthProviderError,
   executePageContextFetch,
+  withRequestDeadline,
   extractNewApiUserIdFromWindow,
   extractTextFromSelector,
   fillPasswordLoginForm,
@@ -319,7 +321,7 @@ export class SiteExecutor {
     ): SiteRunResult => {
       const finishedAt = new Date().toISOString()
       const siteFault =
-        status === 'failed' ? extra?.siteFault ?? classifySiteSideFault(message) : undefined
+        status === 'failed' ? (extra?.siteFault ?? classifySiteSideFault(message)) : undefined
       return {
         siteId: ctx.site.id,
         siteName: ctx.site.name,
@@ -342,6 +344,10 @@ export class SiteExecutor {
     }
 
     const { settings, signal } = ctx
+    if (signal.aborted) {
+      updateStatus('cancelled', '已取消本次签到')
+      return finish('cancelled', '已取消本次签到')
+    }
     const partition = getPartitionForSite(effectiveSite, ctx.account)
     const targetUrl = effectiveSite.checkinUrl || effectiveSite.siteUrl
     const softTimeoutSeconds =
@@ -357,7 +363,7 @@ export class SiteExecutor {
 
     // L3 Fast-Path: HTTP direct fetch without opening BrowserWindow
     // Supports cached New-Api-User headers and fetch_json balance-delta verification;
-    // falls back transparently to BrowserWindow on HTTP 401/403/CF or missing header cache.
+    // A sent POST with an unknown result must not be repeated by the browser.
     const needsNewApiHeaderForDirect = Boolean(
       effectiveSite.checkinRule.extractNewApiUserHeader ||
         (effectiveSite.verify?.enabled && effectiveSite.verify.extractNewApiUserHeader)
@@ -378,7 +384,8 @@ export class SiteExecutor {
         partition,
         ctx.cachedNewApiUserId,
         updateStatus,
-        pushLog
+        pushLog,
+        signal
       )
       if (directResult) {
         return finish(directResult.status, directResult.message, {
@@ -387,6 +394,8 @@ export class SiteExecutor {
         })
       }
     }
+
+    if (signal.aborted) return finish('cancelled', '已取消本次签到')
 
     const showVisible = Boolean(settings.showRunnerWindowAlways || ctx.forceVisible)
     const lease = this.runner.acquireWindow(partition, showVisible)
@@ -446,8 +455,9 @@ export class SiteExecutor {
       if (effectiveSite.rules?.logoutUrl) {
         const logoutFullUrl = resolveTargetUrl(effectiveSite.siteUrl, effectiveSite.rules.logoutUrl)
         try {
-          await executePageContextFetch(win, { url: logoutFullUrl, method: 'POST' })
+          await executePageContextFetch(win, { url: logoutFullUrl, method: 'POST', signal })
         } catch {
+          if (signal.aborted) throw new Error('CANCELLED')
           // fallback to navigation below
         }
         await this.runner.navigate(win, logoutFullUrl)
@@ -511,34 +521,63 @@ export class SiteExecutor {
     }
 
     let balanceBefore: number | undefined
+    let submissionStarted = false
 
     const finalizeWithBalance = async (
       rawStatus: SiteRunStatus,
       rawMessage: string,
       defaultVerification: VerificationLevel = 'action_verified'
     ): Promise<SiteRunResult> => {
-      if (!effectiveSite.verify?.enabled || (rawStatus !== 'success' && rawStatus !== 'already_signed')) {
+      if (signal.aborted) throw new Error('CANCELLED')
+      if (
+        !effectiveSite.verify?.enabled ||
+        !['success', 'already_signed', 'unverified'].includes(rawStatus) ||
+        (rawStatus === 'unverified' && (effectiveSite.verify.method ?? 'GET') !== 'GET')) {
         updateStatus(rawStatus, rawMessage)
         return finish(rawStatus, rawMessage, {
           verification:
             rawStatus === 'success' || rawStatus === 'already_signed'
               ? defaultVerification
-              : undefined
+              : rawStatus === 'unverified'
+                ? 'passive_unverified'
+                : undefined
         })
       }
 
-      const balanceAfter = await readBalanceFromWindow(win, effectiveSite.verify)
+      const balanceAfter = await readBalanceFromWindow(win, effectiveSite.verify, signal)
       const evalRes = computeBalanceDelta(balanceBefore, balanceAfter, effectiveSite.verify)
       pushLog('info', 'checking_in', `余额验账: ${evalRes.summary}`)
 
+      if (rawStatus === 'unverified') {
+        if (evalRes.snapshot.delta !== undefined && evalRes.snapshot.delta > 0) {
+          rawStatus = 'success'
+          rawMessage = '已通过签到前后余额增加确认签到'
+        } else {
+          const message = `${rawMessage} · ${evalRes.summary}`
+          updateStatus('unverified', message)
+          return finish('unverified', message, {
+            balance: evalRes.snapshot,
+            verification: 'passive_unverified'
+          })
+        }
+      }
+
       if (rawStatus === 'success' && !evalRes.verified) {
+        if (evalRes.snapshot.delta === undefined) {
+          const msg = `结果未验证：缺少签到前后余额 (${evalRes.summary})`
+          updateStatus('unverified', msg)
+          return finish('unverified', msg, {
+            balance: evalRes.snapshot,
+            verification: 'passive_unverified'
+          })
+        }
         const failMsg = `签到流程已执行，但余额未增加 (${evalRes.summary})`
         updateStatus('failed', failMsg)
         return finish('failed', failMsg, { balance: evalRes.snapshot })
       }
 
       const verification: VerificationLevel =
-        evalRes.snapshot.delta !== undefined ? 'balance_verified' : defaultVerification
+        evalRes.verified && evalRes.snapshot.delta !== undefined ? 'balance_verified' : defaultVerification
       const mergedMsg = `${rawMessage} · ${evalRes.summary}`
       updateStatus(rawStatus, mergedMsg)
       return finish(rawStatus, mergedMsg, { balance: evalRes.snapshot, verification })
@@ -588,7 +627,7 @@ export class SiteExecutor {
 
       // Read pre-checkin balance when already logged in before fresh-logout or check-in
       if (effectiveSite.verify?.enabled && !this.detectNeedsLogin(effectiveSite, page)) {
-        balanceBefore = await readBalanceFromWindow(win, effectiveSite.verify)
+        balanceBefore = await readBalanceFromWindow(win, effectiveSite.verify, signal)
         if (balanceBefore !== undefined) {
           pushLog(
             'info',
@@ -600,10 +639,12 @@ export class SiteExecutor {
 
       // Recipe DSL mode: run user-defined step chain
       if (
-        (effectiveSite.checkinRule.mode === 'steps' || (effectiveSite.steps && effectiveSite.steps.length > 0)) &&
-        effectiveSite.steps &&
-        effectiveSite.steps.length > 0
-      ) {
+        effectiveSite.checkinRule.mode === 'steps' || (effectiveSite.steps && effectiveSite.steps.length > 0)) {
+        if (!effectiveSite.steps?.length) {
+          const message = '未配置 Recipe 步骤及最终断言，结果未验证'
+          updateStatus('unverified', message)
+          return finish('unverified', message, { verification: 'passive_unverified' })
+        }
         const firstStepType = effectiveSite.steps[0]?.type
         const recipeManagesAuth = firstStepType === 'logout' || firstStepType === 'login'
         if (!recipeManagesAuth && (this.detectNeedsLogin(effectiveSite, page) || effectiveSite.rules?.requireFreshLogin)) {
@@ -655,11 +696,20 @@ export class SiteExecutor {
               await startTransientTextObserver(win)
             },
             wait: (ms) => sleep(ms, signal),
-            click: (sel, text) => clickBySelectorOrText(win, sel, text),
+            click: async (sel, text) => {
+              if (signal.aborted) throw new Error('CANCELLED')
+              const result = await clickBySelectorOrText(win, sel, text)
+              submissionStarted ||= result.clicked
+              return result
+            },
             extractText: (sel, regex) => extractTextFromSelector(win, sel, regex),
             writeClipboard: (text) => clipboard.writeText(text),
             fill: (sel, val) => fillSingleInput(win, sel, val),
-            fetch: (params) => executePageContextFetch(win, params),
+            fetch: (params) => {
+              if (signal.aborted || params.signal?.aborted) throw new Error('CANCELLED')
+              submissionStarted ||= params.method === 'POST'
+              return executePageContextFetch(win, { ...params, signal: params.signal ?? signal })
+            },
             logout: () => performLogout(),
             login: () => performActiveLogin(),
             readBodyText: async () => {
@@ -674,7 +724,9 @@ export class SiteExecutor {
           {
             signal,
             successKeywords: effectiveSite.checkinRule.successKeywords,
-            alreadySignedKeywords: effectiveSite.checkinRule.alreadySignedKeywords
+            alreadySignedKeywords: effectiveSite.checkinRule.alreadySignedKeywords,
+            failureKeywords: effectiveSite.checkinRule.failureKeywords,
+            responseAssertion: effectiveSite.checkinRule.responseAssertion
           }
         )
 
@@ -752,7 +804,7 @@ export class SiteExecutor {
 
         // Capture pre-checkin balance now if we weren't logged in earlier
         if (effectiveSite.verify?.enabled && balanceBefore === undefined) {
-          balanceBefore = await readBalanceFromWindow(win, effectiveSite.verify)
+          balanceBefore = await readBalanceFromWindow(win, effectiveSite.verify, signal)
           if (balanceBefore !== undefined) {
             pushLog(
               'info',
@@ -815,41 +867,28 @@ export class SiteExecutor {
           updateStatus('failed', msg)
           return finish('failed', msg)
         }
+        if (signal.aborted) throw new Error('CANCELLED')
+        submissionStarted = (effectiveSite.checkinRule.fetchMethod ?? 'POST') === 'POST'
         const res = await executePageContextFetch(win, {
           url: fetchUrl,
           method: effectiveSite.checkinRule.fetchMethod ?? 'POST',
           headers: effectiveSite.checkinRule.fetchHeaders,
           body: effectiveSite.checkinRule.fetchBody,
+          signal,
           extractNewApiUserHeader: effectiveSite.checkinRule.extractNewApiUserHeader
         })
         pushLog('info', 'checking_in', `接口响应 HTTP ${res.status}: ${res.bodyText.slice(0, 200)}`)
-        const lowerBody = res.bodyText.toLowerCase()
-        const alreadyKw = effectiveSite.checkinRule.alreadySignedKeywords.find((k) =>
-          lowerBody.includes(k.toLowerCase())
-        )
-        if (alreadyKw) {
-          return await finalizeWithBalance('already_signed', `今日已签到 (命中: ${alreadyKw})`)
-        }
-        const successKw = effectiveSite.checkinRule.successKeywords.find((k) =>
-          lowerBody.includes(k.toLowerCase())
-        )
-        if (res.ok && (successKw || effectiveSite.checkinRule.successKeywords.length === 0)) {
-          const msg = successKw
-            ? `签到成功 (命中: ${successKw})`
-            : `签到接口返回成功 (HTTP ${res.status})`
-          return await finalizeWithBalance('success', msg)
-        }
-        const msg =
-          res.error || `签到接口返回异常 (HTTP ${res.status}): ${res.bodyText.slice(0, 120)}`
-        updateStatus('failed', msg)
-        return finish('failed', msg)
+        const business = evaluateCheckinResponse(res, effectiveSite.checkinRule)
+        return await finalizeWithBalance(business.status, business.message)
       }
 
       // Default mode: 'click'
       for (let clickAttempt = 0; clickAttempt < 2; clickAttempt += 1) {
         // Wait up to 6s for SPA check-in content & button to finish loading and become enabled.
         // Never short-circuit on pre-click page text (e.g. static rule text "不可重复签到") while an enabled check-in button exists.
-        let clickResult: { clicked: boolean; matchedLabel?: string; delivery?: 'native' | 'dom-fallback' } = {
+        let clickResult: { clicked: boolean
+          matchedLabel?: string
+          delivery?: 'native' | 'dom-fallback' } = {
           clicked: false
         }
         let redirectedBeforeClick = false
@@ -861,6 +900,8 @@ export class SiteExecutor {
           findTicks += 1
           // Install lightweight MutationObserver right before clicking so transient toasts/dialogs are captured
           await startTransientTextObserver(win)
+
+          if (signal.aborted) throw new Error('CANCELLED')
 
           clickResult = await clickBySelectorOrText(
             win,
@@ -959,6 +1000,7 @@ export class SiteExecutor {
         }
 
         const deliveryNote = clickResult.delivery === 'dom-fallback' ? '（DOM 触发）' : ''
+        submissionStarted = true
         pushLog(
           'info',
           'checking_in',
@@ -993,18 +1035,28 @@ export class SiteExecutor {
             observedTexts: after.observedTexts
           }
           const matchedFailure = matchPostClickKeyword(effectiveSite.checkinRule.failureKeywords, matchCtx)
-          if (matchedFailure) {
-            const msg = `签到失败 (${matchedFailure})`
-            updateStatus('failed', msg)
-            return finish('failed', msg)
-          }
           const matchedAlready = matchPostClickKeyword(effectiveSite.checkinRule.alreadySignedKeywords, matchCtx)
-          if (matchedAlready) {
-            return await finalizeWithBalance('already_signed', `今日已签到 (${matchedAlready})`)
-          }
           const matchedSuccess = matchPostClickKeyword(effectiveSite.checkinRule.successKeywords, matchCtx)
-          if (matchedSuccess) {
-            return await finalizeWithBalance('success', `签到成功 (${matchedSuccess})`)
+          const responses = [
+            ...after.observedTexts,
+            after.bodyText !== preClickBody ? after.bodyText : ''
+          ].map((bodyText) =>
+            evaluateCheckinResponse(
+              { ok: true, status: 200, bodyText },
+              {
+                ...effectiveSite.checkinRule,
+                failureKeywords: matchedFailure ? [matchedFailure] : [],
+                alreadySignedKeywords: matchedAlready ? [matchedAlready] : [],
+                successKeywords: matchedSuccess ? [matchedSuccess] : []
+              }
+            )
+          )
+          const business =
+            responses.find((res) => res.status === 'failed') ??
+            responses.find((res) => res.status === 'already_signed') ??
+            responses.find((res) => res.status === 'success')
+          if (business) {
+            return await finalizeWithBalance(business.status, business.message)
           }
 
           // Detect Turnstile / Cloudflare dialogs that mount asynchronously after clicking check-in
@@ -1045,7 +1097,7 @@ export class SiteExecutor {
           effectiveSite.checkinRule.successKeywords.length === 0 &&
           effectiveSite.checkinRule.alreadySignedKeywords.length === 0
         ) {
-          return await finalizeWithBalance('success', '已触发签到点击')
+          return await finalizeWithBalance('unverified', '已触发签到点击，但结果未验证')
         }
 
         const diagUrl = lastObservedUrl ? ` | 当前页: ${sanitizeUrlForLog(lastObservedUrl)}` : ''
@@ -1055,8 +1107,7 @@ export class SiteExecutor {
             : ''
         const diagText = !diagObserved && lastObservedSnippet ? ` | 页面末尾: ${lastObservedSnippet}` : ''
         const msg = `已点击签到按钮，但未在页面检测到预设成功关键词${diagUrl}${diagObserved}${diagText}`
-        updateStatus('failed', msg)
-        return finish('failed', msg)
+        return await finalizeWithBalance('unverified', msg)
       }
 
       const fallbackMsg = '签到执行未完成'
@@ -1078,8 +1129,14 @@ export class SiteExecutor {
       } else {
         const msg = err instanceof Error ? err.message : String(err)
         if (msg === 'CANCELLED' || signal.aborted) {
-          updateStatus('cancelled', '已取消本次签到')
-          outcome = finish('cancelled', '已取消本次签到')
+          const status = submissionStarted ? 'interrupted' : 'cancelled'
+          const message = submissionStarted
+            ? '操作已发起后取消，结果未知，请先确认站点状态'
+            : '已取消本次签到'
+          updateStatus(status, message)
+          outcome = finish(status, message, {
+            verification: submissionStarted ? 'passive_unverified' : undefined
+          })
         } else {
           updateStatus('failed', msg)
           outcome = finish('failed', msg)
@@ -1118,9 +1175,10 @@ export class SiteExecutor {
     partition: string,
     cachedNewApiUserId: string | undefined,
     updateStatus: (status: SiteRunStatus, message: string) => void,
-    pushLog: (level: StepLogEntry['level'], phase: SiteRunStatus, message: string) => void
+    pushLog: (level: StepLogEntry['level'], phase: SiteRunStatus, message: string) => void,
+    signal: AbortSignal
   ): Promise<{
-    status: 'success' | 'already_signed' | 'failed'
+    status: SiteRunStatus
     message: string
     balance?: BalanceSnapshot
     verification?: VerificationLevel
@@ -1129,15 +1187,94 @@ export class SiteExecutor {
     if (!fetchUrl) return null
     const baseUrl = site.checkinUrl || site.siteUrl
     const resolvedUrl = resolveTargetUrl(baseUrl, fetchUrl)
+    const method = site.checkinRule.fetchMethod ?? 'POST'
+    const ses = getConfiguredBrowserSession(partition)
+    const verifyRule = site.verify?.enabled ? site.verify : undefined
 
+    let balanceBefore: number | undefined
+    let submitted = false
+    const cancelled = (): {
+      status: SiteRunStatus
+      message: string
+      verification?: VerificationLevel
+    } => {
+      const status = submitted && method === 'POST' ? 'interrupted' : 'cancelled'
+      const message =
+        status === 'interrupted'
+          ? 'HTTP 请求已发起后取消，结果未知，请先确认站点状态'
+          : '已取消本次签到'
+      updateStatus(status, message)
+      return {
+        status,
+        message,
+        verification: status === 'interrupted' ? 'passive_unverified' : undefined
+      }
+    }
+    const finalizeDirect = async (
+      rawStatus: 'success' | 'already_signed' | 'unverified',
+      rawMsg: string
+    ): Promise<{
+      status: SiteRunStatus
+      message: string
+      balance?: BalanceSnapshot
+      verification?: VerificationLevel
+    }> => {
+      if (signal.aborted) return cancelled()
+      // Only a configured read-only endpoint can reconcile an uncertain submission.
+      if (!verifyRule || (rawStatus === 'unverified' && (verifyRule.method ?? 'GET') !== 'GET')) {
+        updateStatus(rawStatus, rawMsg)
+        return {
+          status: rawStatus,
+          message: rawMsg,
+          verification: rawStatus === 'unverified' ? 'passive_unverified' : 'action_verified'
+        }
+      }
+      const balanceAfter = await readBalanceDirectHttp(
+        ses,
+        baseUrl,
+        verifyRule,
+        cachedNewApiUserId,
+        signal
+      )
+      const evalRes = computeBalanceDelta(balanceBefore, balanceAfter, verifyRule)
+      pushLog('info', 'checking_in', `HTTP 余额验账: ${evalRes.summary}`)
+      if (rawStatus === 'unverified') {
+        if (evalRes.snapshot.delta !== undefined && evalRes.snapshot.delta > 0) {
+          rawStatus = 'success'
+          rawMsg = '已通过 HTTP 查询余额增加确认签到'
+        }
+      } else if (rawStatus === 'success' && !evalRes.verified) {
+        const status = evalRes.snapshot.delta === undefined ? 'unverified' : 'failed'
+        const message = `HTTP 直连签到已执行，但余额未验证 (${evalRes.summary})`
+        updateStatus(status, message)
+        return {
+          status,
+          message,
+          balance: evalRes.snapshot,
+          verification: status === 'unverified' ? 'passive_unverified' : undefined
+        }
+      }
+      const message = `${rawMsg} · ${evalRes.summary}`
+      const verification: VerificationLevel =
+        rawStatus === 'unverified'
+          ? 'passive_unverified'
+          : evalRes.verified && evalRes.snapshot.delta !== undefined
+            ? 'balance_verified'
+            : 'action_verified'
+      updateStatus(rawStatus, message)
+      return { status: rawStatus, message, balance: evalRes.snapshot, verification }
+    }
     try {
+      if (signal.aborted) return cancelled()
       updateStatus('checking_in', `尝试 HTTP 直连签到 ${sanitizeUrlForLog(resolvedUrl)}`)
-      const ses = getConfiguredBrowserSession(partition)
-      const verifyRule = site.verify?.enabled ? site.verify : undefined
-
-      let balanceBefore: number | undefined
       if (verifyRule) {
-        balanceBefore = await readBalanceDirectHttp(ses, baseUrl, verifyRule, cachedNewApiUserId)
+        balanceBefore = await readBalanceDirectHttp(
+          ses,
+          baseUrl,
+          verifyRule,
+          cachedNewApiUserId,
+          signal
+        )
         if (balanceBefore !== undefined) {
           pushLog(
             'info',
@@ -1154,80 +1291,63 @@ export class SiteExecutor {
       if (site.checkinRule.extractNewApiUserHeader && cachedNewApiUserId) {
         headers['New-Api-User'] = cachedNewApiUserId
       }
-      const method = site.checkinRule.fetchMethod ?? 'POST'
       if (method === 'POST' && site.checkinRule.fetchBody && !headers['Content-Type']) {
         headers['Content-Type'] = 'application/json'
       }
 
-      const res = await ses.fetch(resolvedUrl, {
-        method,
-        headers,
-        body: method === 'POST' ? site.checkinRule.fetchBody : undefined
-      })
-      const cfMitigated = (res.headers.get('cf-mitigated') || '').toLowerCase()
-      const contentType = (res.headers.get('content-type') || '').toLowerCase()
-      const bodyText = (await res.text()).slice(0, 4000)
-
-      if (cfMitigated.includes('challenge') || res.status === 401 || res.status === 403 || res.status === 503) {
-        pushLog('info', 'navigating', `HTTP 直连返回 HTTP ${res.status}，降级至隐藏浏览器窗口`)
-        return null
-      }
-
-      if (contentType.includes('text/html') && /just a moment|cloudflare|login/i.test(bodyText)) {
-        pushLog('info', 'navigating', 'HTTP 直连命中登录或验证页，降级至隐藏浏览器窗口')
-        return null
-      }
-
-      const finalizeDirect = async (
-        rawStatus: 'success' | 'already_signed',
-        rawMsg: string
-      ): Promise<{
-        status: 'success' | 'already_signed' | 'failed'
-        message: string
-        balance?: BalanceSnapshot
-        verification?: VerificationLevel
-      }> => {
-        if (!verifyRule) {
-          updateStatus(rawStatus, rawMsg)
-          return { status: rawStatus, message: rawMsg, verification: 'action_verified' }
+      if (signal.aborted) return cancelled()
+      const response = await withRequestDeadline(async (requestSignal) => {
+        if (requestSignal.aborted) throw new Error('CANCELLED')
+        submitted = true
+        const res = await ses.fetch(resolvedUrl, {
+          method,
+          headers,
+          signal: requestSignal,
+          body: method === 'POST' ? site.checkinRule.fetchBody : undefined
+        })
+        return {
+          ok: res.ok,
+          status: res.status,
+          bodyText: await res.text(),
+          cfMitigated: (res.headers.get('cf-mitigated') || '').toLowerCase(),
+          contentType: (res.headers.get('content-type') || '').toLowerCase()
         }
-        const balanceAfter = await readBalanceDirectHttp(ses, baseUrl, verifyRule, cachedNewApiUserId)
-        const evalRes = computeBalanceDelta(balanceBefore, balanceAfter, verifyRule)
-        pushLog('info', 'checking_in', `HTTP 余额验账: ${evalRes.summary}`)
-        if (rawStatus === 'success' && !evalRes.verified) {
-          const failMsg = `HTTP 直连签到已执行，但余额未增加 (${evalRes.summary})`
-          updateStatus('failed', failMsg)
-          return { status: 'failed', message: failMsg, balance: evalRes.snapshot }
+      }, signal)
+      const { cfMitigated, contentType, bodyText } = response
+      const business = evaluateCheckinResponse(response, site.checkinRule)
+      if (business.failureKind === 'business') {
+        updateStatus('failed', business.message)
+        return business
+      }
+
+      if (
+        cfMitigated.includes('challenge') ||
+        response.status === 401 ||
+        response.status === 403 ||
+        response.status === 503 ||
+        (contentType.includes('text/html') && /just a moment|cloudflare|login/i.test(bodyText))
+      ) {
+        if (method === 'GET') {
+          pushLog('info', 'navigating', `HTTP 直连 GET 返回登录或验证页，降级至隐藏浏览器窗口`)
+          return null
         }
-        const merged = `${rawMsg} · ${evalRes.summary}`
-        const verification: VerificationLevel =
-          evalRes.snapshot.delta !== undefined ? 'balance_verified' : 'action_verified'
-        updateStatus(rawStatus, merged)
-        return { status: rawStatus, message: merged, balance: evalRes.snapshot, verification }
+        return await finalizeDirect(
+          'unverified',
+          `HTTP 直连请求已发起，登录或验证响应无法确认结果 (HTTP ${response.status})`
+        )
       }
-
-      const lowerBody = bodyText.toLowerCase()
-      const alreadyKw = site.checkinRule.alreadySignedKeywords.find((k) =>
-        lowerBody.includes(k.toLowerCase())
-      )
-      if (alreadyKw) {
-        return await finalizeDirect('already_signed', `HTTP 直连确认今日已签到 (命中: ${alreadyKw})`)
+      if (business.status === 'failed') {
+        updateStatus('failed', business.message)
+        return business
       }
-
-      const successKw = site.checkinRule.successKeywords.find((k) =>
-        lowerBody.includes(k.toLowerCase())
-      )
-      if (res.ok && (successKw || site.checkinRule.successKeywords.length === 0)) {
-        const msg = successKw
-          ? `HTTP 直连签到成功 (命中: ${successKw})`
-          : `HTTP 直连签到成功 (HTTP ${res.status})`
-        return await finalizeDirect('success', msg)
-      }
-
-      pushLog('info', 'navigating', `HTTP 直连未命中成功关键词 (HTTP ${res.status})，降级至隐藏窗口`)
-      return null
+      return await finalizeDirect(business.status, `HTTP 直连: ${business.message}`)
     } catch {
-      pushLog('info', 'navigating', 'HTTP 直连异常，降级至隐藏浏览器窗口')
+      if (signal.aborted) return cancelled()
+      if (submitted && method === 'POST') {
+        return await finalizeDirect('unverified', 'HTTP 直连请求已发起，但响应未知，结果未验证')
+      }
+
+      pushLog('info', 'navigating', 'HTTP 直连尚未提交或只读请求异常，降级至隐藏浏览器窗口')
       return null
     }
   }

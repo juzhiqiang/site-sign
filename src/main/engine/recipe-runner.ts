@@ -1,11 +1,22 @@
-import type { RecipeStep, SiteRunStatus, StepLogEntry } from '../../shared/types'
+import type {
+  JsonResponseAssertion,
+  RecipeStep,
+  SiteRunStatus,
+  StepLogEntry,
+  VerificationLevel
+} from '../../shared/types'
+import { evaluateCheckinResponse } from '../../shared/result-utils'
+import { withRequestDeadline } from './dom-helpers'
 
 export interface RecipeRuntimePort {
   goto(url: string, waitCf: boolean): Promise<void>
   wait(ms: number): Promise<void>
   click(selector?: string, text?: string): Promise<{ clicked: boolean; matchedLabel?: string }>
   fill(selector: string, value: string): Promise<{ filled: boolean; error?: string }>
-  extractText?(selector: string, regex?: string): Promise<{ found: boolean; text?: string; error?: string }>
+  extractText?(
+    selector: string,
+    regex?: string
+  ): Promise<{ found: boolean; text?: string; error?: string }>
   writeClipboard?(text: string): void
   fetch(params: {
     url: string
@@ -13,6 +24,8 @@ export interface RecipeRuntimePort {
     headers?: Record<string, string>
     body?: string
     extractNewApiUserHeader?: boolean
+    signal?: AbortSignal
+    timeoutMs?: number
   }): Promise<{ ok: boolean; status: number; bodyText: string; error?: string }>
   logout(): Promise<void>
   login(): Promise<'ok' | 'provider_auth_required' | string>
@@ -21,8 +34,9 @@ export interface RecipeRuntimePort {
 }
 
 export interface RecipeRunOutcome {
-  status: 'success' | 'already_signed' | 'auth_required' | 'failed'
+  status: 'success' | 'already_signed' | 'auth_required' | 'failed' | 'unverified'
   message: string
+  verification?: VerificationLevel
 }
 
 export async function runRecipeSteps(
@@ -32,14 +46,23 @@ export async function runRecipeSteps(
     signal?: AbortSignal
     successKeywords?: string[]
     alreadySignedKeywords?: string[]
+    failureKeywords?: string[]
+    responseAssertion?: JsonResponseAssertion
+    timeoutMs?: number
   } = {}
 ): Promise<RecipeRunOutcome> {
+  if (options.signal?.aborted) throw new Error('CANCELLED')
   if (steps.length === 0) {
-    return { status: 'failed', message: '未配置任何 Recipe 执行步骤' }
+    return {
+      status: 'unverified',
+      message: '未配置 Recipe 步骤及最终断言，结果未验证',
+      verification: 'passive_unverified'
+    }
   }
 
   let lastMessage = '已完成自定义步骤链'
   let lastFetchBody = ''
+  let confirmed = false
   const vars: Record<string, string> = {}
 
   const interpolate = (template: string): string =>
@@ -53,6 +76,10 @@ export async function runRecipeSteps(
     }
     const step = steps[i]
     const label = `[步骤 ${i + 1}/${steps.length}]`
+    if (['goto', 'click', 'fill', 'fetch', 'logout', 'login'].includes(step.type)) {
+      confirmed = false
+      lastFetchBody = ''
+    }
 
     switch (step.type) {
       case 'goto': {
@@ -78,7 +105,11 @@ export async function runRecipeSteps(
             message: `${label} 未找到点击目标 (${step.selector || step.text || 'unknown'})`
           }
         }
-        runtime.log('info', 'checking_in', `${label} 已点击「${res.matchedLabel || step.text || step.selector}」`)
+        runtime.log(
+          'info',
+          'checking_in',
+          `${label} 已点击「${res.matchedLabel || step.text || step.selector}」`
+        )
         break
       }
       case 'extract_text': {
@@ -118,29 +149,42 @@ export async function runRecipeSteps(
       }
       case 'fetch': {
         const resolvedBody = step.body ? interpolate(step.body) : undefined
-        const res = await runtime.fetch({
-          url: step.url,
-          method: step.method ?? 'POST',
-          headers: step.headers,
-          body: resolvedBody,
-          extractNewApiUserHeader: step.extractNewApiUserHeader
-        })
+        let res: Awaited<ReturnType<RecipeRuntimePort['fetch']>>
+        try {
+          res = await withRequestDeadline(
+            (signal) =>
+              runtime.fetch({
+                url: step.url,
+                method: step.method ?? 'POST',
+                headers: step.headers,
+                body: resolvedBody,
+                signal,
+                timeoutMs: options.timeoutMs,
+                extractNewApiUserHeader: step.extractNewApiUserHeader
+              }),
+            options.signal,
+            options.timeoutMs
+          )
+        } catch (error) {
+          if (options.signal?.aborted) throw new Error('CANCELLED', { cause: error })
+          return evaluateCheckinResponse(
+            {
+              ok: false,
+              status: 0,
+              bodyText: '',
+              error: error instanceof Error ? error.message : String(error)
+            },
+            options
+          )
+        }
+        if (options.signal?.aborted) throw new Error('CANCELLED')
         lastFetchBody = res.bodyText
         runtime.log('info', 'checking_in', `${label} 接口 ${step.url} 响应 HTTP ${res.status}`)
-        const lower = res.bodyText.toLowerCase()
-        const alreadyKw = (options.alreadySignedKeywords ?? []).find((k) =>
-          lower.includes(k.toLowerCase())
-        )
-        if (alreadyKw) {
-          return { status: 'already_signed', message: `今日已签到 (${alreadyKw})` }
-        }
-        if (!res.ok) {
-          return {
-            status: 'failed',
-            message: `${label} 接口返回异常 (HTTP ${res.status}): ${res.error || res.bodyText.slice(0, 120)}`
-          }
-        }
-        lastMessage = `接口签到成功 (HTTP ${res.status})`
+        const result = evaluateCheckinResponse(res, options)
+        if (result.status === 'failed' || result.status === 'already_signed' || res.status === 0)
+          return result
+        confirmed = result.status === 'success'
+        lastMessage = result.message
         break
       }
       case 'logout': {
@@ -162,6 +206,13 @@ export async function runRecipeSteps(
       }
       case 'assert_text': {
         const text = `${await runtime.readBodyText()}\n${lastFetchBody}`.toLowerCase()
+        const failure = evaluateCheckinResponse(
+          { ok: true, status: 200, bodyText: text },
+          {
+            failureKeywords: options.failureKeywords
+          }
+        )
+        if (failure.status === 'failed') return failure
         const matched = step.keywords.find((k) => k && text.includes(k.toLowerCase()))
         if (!matched) {
           return {
@@ -171,10 +222,25 @@ export async function runRecipeSteps(
         }
         runtime.log('info', 'checking_in', `${label} 校验通过 (命中: ${matched})`)
         lastMessage = `步骤校验通过 (${matched})`
+        confirmed = true
         break
       }
     }
+    if (options.signal?.aborted) throw new Error('CANCELLED')
   }
 
-  return { status: 'success', message: lastMessage }
+  const bodyText = await runtime.readBodyText()
+  if (options.signal?.aborted) throw new Error('CANCELLED')
+  const final = evaluateCheckinResponse(
+    { ok: true, status: 200, bodyText },
+    {
+      successKeywords: options.successKeywords,
+      alreadySignedKeywords: options.alreadySignedKeywords,
+      failureKeywords: options.failureKeywords
+    }
+  )
+  if (final.status === 'failed' || final.status === 'already_signed') return final
+  return confirmed
+    ? { status: 'success', message: lastMessage, verification: 'action_verified' }
+    : final
 }

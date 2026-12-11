@@ -42,4 +42,23 @@ describe('balance-delta verifier', () => {
     expect(flat.verified).toBe(false)
     expect(flat.snapshot.delta).toBe(0)
   })
+
+  it.each([
+    [undefined, 3],
+    [2, undefined],
+    [undefined, undefined],
+    [NaN, 3],
+    [2, Infinity]
+  ])(
+    'requires finite before and after balances for strict verification (%s, %s)',
+    (before, after) => {
+      expect(
+        computeBalanceDelta(before, after, {
+          enabled: true,
+          mode: 'fetch_json',
+          requirePositiveDelta: true
+        }).verified
+      ).toBe(false)
+    }
+  )
 })
