@@ -2,17 +2,60 @@ import type { AppSettings, SiteUpsertInput } from './types'
 import { isRecord, validateSettingsPatch, validateSiteInput } from './validation-utils'
 
 const secretKey =
-  /^(password|encryptedPassword|hasPassword|authorization|cookie|set-cookie|x-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token)$/i
+  /^(password|pwd|encryptedPassword|hasPassword|authorization|cookie|set-cookie|x-api-key|api[_-]?key|token|access[_-]?token|refresh[_-]?token|session(?:[_-]?(?:id|token))?|cf_clearance)$/i
+const portableHeaders = new Set(['accept', 'accept-language', 'content-type', 'new-api-user'])
+function redactUrl(value: string): string {
+  try {
+    const absolute = /^[a-z][a-z\d+.-]*:/i.test(value)
+    const url = new URL(value, 'https://backup.invalid')
+    let changed = false
+    if (url.username || url.password) {
+      url.username = ''
+      url.password = ''
+      changed = true
+    }
+    for (const key of [...url.searchParams.keys()])
+      if (secretKey.test(key)) {
+        url.searchParams.delete(key)
+        changed = true
+      }
+    const fragment = new URLSearchParams(url.hash.slice(1))
+    for (const key of [...fragment.keys()])
+      if (secretKey.test(key)) {
+        fragment.delete(key)
+        url.hash = fragment.toString()
+        changed = true
+      }
+    if (!changed) return value
+    return absolute ? url.toString() : url.pathname + url.search + url.hash
+  } catch {
+    return value
+  }
+}
 export function redactSecrets(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(redactSecrets)
   if (!isRecord(value)) return value
   const result: Record<string, unknown> = {}
   for (const [key, item] of Object.entries(value)) {
     if (secretKey.test(key)) continue
+    if (key === 'fetchBody' || (key === 'body' && value.type === 'fetch')) continue
+    if ((key === 'fetchHeaders' || key === 'headers') && isRecord(item)) {
+      result[key] = Object.fromEntries(
+        Object.entries(item).filter(([name]) => portableHeaders.has(name.toLowerCase()))
+      )
+      continue
+    }
+    if (
+      ['url', 'fetchUrl', 'siteUrl', 'loginUrl', 'checkinUrl', 'logoutUrl'].includes(key) &&
+      typeof item === 'string'
+    ) {
+      result[key] = redactUrl(item)
+      continue
+    }
     if (
       key === 'value' &&
       value.type === 'fill' &&
-      /pass(word)?|secret/i.test(String(value.selector ?? ''))
+      !(typeof item === 'string' && /^\{\{\s*[a-zA-Z_][\w.]*\s*\}\}$/.test(item))
     ) {
       result[key] = ''
       continue

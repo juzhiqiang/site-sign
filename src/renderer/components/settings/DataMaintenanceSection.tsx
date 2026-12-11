@@ -140,6 +140,7 @@ export function DataMaintenanceSection({
             {preview.settingsChanged ? '包含设置更新' : '仅更新站点'}。
           </p>
           <p>密码与登录态不会导入，请在迁移后重新配置或登录。</p>
+          <p>请求体、固定填写值与非白名单请求头会清空；请补充必要配置。变量引用保留。</p>
           {preview.errors.map((message, index) => (
             <p role="alert" key={index}>
               {message}

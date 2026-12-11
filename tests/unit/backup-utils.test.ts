@@ -36,4 +36,39 @@ describe('backup validation', () => {
       expect(text).not.toContain(secret)
     expect(text).toContain('json')
   })
+  it('never exports opaque bodies, literal fills, URL passwords or unknown credential headers', () => {
+    const safe = redactSecrets({
+      checkinRule: {
+        fetchBody: '{"pwd":"body-secret"}',
+        fetchHeaders: {
+          'X-Auth-Token': 'header-secret',
+          'X-Custom-Secret': 'custom-secret',
+          Accept: 'application/json'
+        },
+        fetchUrl:
+          'https://user:url-secret@example.test/checkin?access_token=query-secret&mode=daily'
+      },
+      cf_clearance: 'clearance-secret',
+      steps: [
+        { type: 'fetch', url: '/sign', body: 'raw-secret' },
+        { type: 'fill', selector: '#pwd', value: 'fill-secret' },
+        { type: 'fill', selector: '#phrase', value: '{{copied}}' }
+      ]
+    })
+    const json = JSON.stringify(safe)
+    for (const secret of [
+      'body-secret',
+      'header-secret',
+      'custom-secret',
+      'url-secret',
+      'query-secret',
+      'clearance-secret',
+      'raw-secret',
+      'fill-secret'
+    ])
+      expect(json).not.toContain(secret)
+    expect(json).toContain('mode=daily')
+    expect(json).toContain('{{copied}}')
+    expect(json).toContain('application/json')
+  })
 })

@@ -242,8 +242,28 @@ if (!gotSingleInstanceLock) {
 
     mainWindow.once('ready-to-show', () => {
       if (process.env.SITESIGN_PACKAGE_SMOKE === '1') {
-        console.log('SITESIGN_PACKAGE_SMOKE_READY')
-        setTimeout(() => app.quit(), 300)
+        const win = mainWindow
+        void (async () => {
+          if (!win) throw new Error('冒烟窗口不存在')
+          const deadline = Date.now() + 5000
+          while (Date.now() < deadline) {
+            const ready = await win.webContents.executeJavaScript(`(async () => {
+              if (document.querySelector('.brand-title')?.textContent !== 'SiteSign' || !window.siteSignApi) return false;
+              const snapshot = await window.siteSignApi.getSnapshot();
+              return Array.isArray(snapshot.sites) && !!snapshot.settings;
+            })()`)
+            if (ready) {
+              console.log('SITESIGN_PACKAGE_SMOKE_READY')
+              setTimeout(() => app.quit(), 300)
+              return
+            }
+            await new Promise<void>((resolve) => setTimeout(resolve, 50))
+          }
+          throw new Error('冒烟界面或 IPC 未就绪')
+        })().catch((error) => {
+          console.error(error instanceof Error ? error.message : '冒烟失败')
+          app.exit(1)
+        })
       }
       if (mainWindow) {
         applyWindowIcon(mainWindow)

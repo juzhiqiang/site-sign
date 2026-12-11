@@ -138,7 +138,14 @@ jobs:
 
       - name: Verify Linux packaged application startup
         if: runner.os == 'Linux'
-        run: xvfb-run -a node scripts/package-smoke.mjs
+        shell: bash
+        run: |
+          # Keep Chromium sandbox enabled; set up its packaged setuid helper on this ephemeral runner.
+          SANDBOX="release/${{ needs.check-version.outputs.version }}/linux-unpacked/chrome-sandbox"
+          test -f "$SANDBOX"
+          sudo chown root:root "$SANDBOX"
+          sudo chmod 4755 "$SANDBOX"
+          xvfb-run -a node scripts/package-smoke.mjs
 
       - name: Collect platform installers
         shell: bash

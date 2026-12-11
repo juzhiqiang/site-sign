@@ -9,7 +9,10 @@ const candidates =
   process.platform === 'win32'
     ? [path.join(release, 'win-unpacked', 'SiteSign.exe')]
     : process.platform === 'darwin'
-      ? ['mac-arm64', 'mac', 'mac-x64'].map((folder) =>
+      ? (process.arch === 'arm64'
+          ? ['mac-arm64', 'mac-universal']
+          : ['mac', 'mac-x64', 'mac-universal']
+        ).map((folder) =>
           path.join(release, folder, 'SiteSign.app', 'Contents', 'MacOS', 'SiteSign')
         )
       : [path.join(release, 'linux-unpacked', 'site-sign')]
