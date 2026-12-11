@@ -8,11 +8,14 @@ import { getAuthTypeLabel, getSiteStatusMeta, getVerificationBadge } from '../st
 
 interface SiteTableRowProps {
   site: SiteConfig
+  selected: boolean
+  onSelectSite: (siteId: string, selected: boolean) => void
   dailyStatus: Record<string, SiteDailyStatus>
   activeRun: ActiveRunState
   health?: SiteHealthSummary
   onToggleSite: (siteId: string, enabled: boolean) => void
   onRunSingle: (siteId: string) => void
+  onRunAccount: (siteId: string, accountId: string) => void
   onOpenSite: (siteId: string) => void
   onOpenManualSite: (siteId: string) => void
   onMarkManualSigned: (siteId: string) => void
@@ -44,6 +47,7 @@ function isRowRunning(siteId: string, activeRun: ActiveRunState): boolean {
 
 function areSiteRowPropsEqual(prev: SiteTableRowProps, next: SiteTableRowProps): boolean {
   if (prev.site !== next.site) return false
+  if (prev.selected !== next.selected) return false
   if (prev.health !== next.health) return false
   if (prev.activeRun.running !== next.activeRun.running) return false
 
@@ -65,6 +69,8 @@ function areSiteRowPropsEqual(prev: SiteTableRowProps, next: SiteTableRowProps):
   return (
     prev.onToggleSite === next.onToggleSite &&
     prev.onRunSingle === next.onRunSingle &&
+    prev.onRunAccount === next.onRunAccount &&
+    prev.onSelectSite === next.onSelectSite &&
     prev.onOpenSite === next.onOpenSite &&
     prev.onOpenManualSite === next.onOpenManualSite &&
     prev.onMarkManualSigned === next.onMarkManualSigned &&
@@ -75,18 +81,35 @@ function areSiteRowPropsEqual(prev: SiteTableRowProps, next: SiteTableRowProps):
 
 function SiteTableRowInner({
   site,
+  selected,
+  onSelectSite,
   dailyStatus,
   activeRun,
   health,
   onToggleSite,
   onRunSingle,
+  onRunAccount,
   onOpenSite,
   onOpenManualSite,
   onMarkManualSigned,
   onEditSite,
   onDeleteSite
 }: SiteTableRowProps) {
-  const record = aggregateSiteDailyStatus(site, dailyStatus)
+  const enabledAccounts = (site.accounts ?? []).filter((a) => a.enabled)
+  const aggregate = aggregateSiteDailyStatus(site, dailyStatus)
+  const unresolved = enabledAccounts
+    .map((a) => dailyStatus[`${site.id}::${a.id}`])
+    .find((r) => r?.status === 'unverified' || r?.status === 'interrupted')
+  // Protect the interface while the shared aggregate is integrated in task 5.
+  const record =
+    unresolved && (aggregate?.status === 'success' || aggregate?.status === 'already_signed')
+      ? {
+          ...unresolved,
+          message: `${unresolved.accountLabel ?? '账号'}: ${unresolved.message}`,
+          balance: undefined,
+          verification: undefined
+        }
+      : aggregate
   const isRunningThis =
     activeRun.running &&
     (activeRun.activeSiteIds
@@ -94,7 +117,7 @@ function SiteTableRowInner({
       : activeRun.currentSiteId === site.id)
   const hasFailStreak = Boolean(site.enabled && health && health.consecutiveFailures >= 2)
   const effectiveStatus = isRunningThis
-    ? record?.status ?? activeRun.currentStatus
+    ? (record?.status ?? activeRun.currentStatus)
     : record?.status
   const statusMeta = getSiteStatusMeta(
     effectiveStatus,
@@ -109,17 +132,23 @@ function SiteTableRowInner({
       ? !hasAutoCheckinTarget({ ...site, enabled: true })
       : site.authType === 'manual'
   const isDone = effectiveStatus === 'success' || effectiveStatus === 'already_signed'
-  const enabledAccounts = (site.accounts ?? []).filter((a) => a.enabled)
 
-  const rowClassName = [
-    !site.enabled ? 'row-disabled' : '',
-    hasFailStreak ? 'row-attention' : ''
-  ]
-    .filter(Boolean)
-    .join(' ') || undefined
+  const rowClassName =
+    [!site.enabled ? 'row-disabled' : '', hasFailStreak ? 'row-attention' : '']
+      .filter(Boolean)
+      .join(' ') || undefined
 
   return (
     <tr className={rowClassName} data-testid={`site-row-${site.id}`}>
+      <td>
+        <input
+          type="checkbox"
+          className="site-checkbox"
+          checked={selected}
+          aria-label={`选择站点 ${site.name}`}
+          onChange={(e) => onSelectSite(site.id, e.target.checked)}
+        />
+      </td>
       <td>
         <button
           type="button"
@@ -127,6 +156,7 @@ function SiteTableRowInner({
           aria-checked={site.enabled}
           aria-label={`启用或停用 ${site.name}`}
           className="switch"
+          disabled={activeRun.running}
           onClick={() => onToggleSite(site.id, !site.enabled)}
         >
           <span className="switch-thumb" />
@@ -180,9 +210,7 @@ function SiteTableRowInner({
           <div className="result-time tabular">
             {formatLocalTimeWithSeconds(record.updatedAt)}
             {record.balance?.delta !== undefined && (
-              <span
-                style={{ marginLeft: '8px', color: 'var(--accent-primary)', fontWeight: 600 }}
-              >
+              <span style={{ marginLeft: '8px', color: 'var(--accent-primary)', fontWeight: 600 }}>
                 {record.balance.delta > 0 ? '+' : ''}
                 {record.balance.delta}
                 {record.balance.unit ? ` ${record.balance.unit}` : ''}
@@ -214,6 +242,23 @@ function SiteTableRowInner({
                   title={acctRec?.message || `${acct.label}: ${acctMeta.label}`}
                 >
                   {acct.label}: {acctMeta.label}
+                  {site.enabled &&
+                    acct.authType !== 'manual' &&
+                    acctRec &&
+                    ['failed', 'unverified', 'interrupted', 'cancelled'].includes(
+                      acctRec.status
+                    ) && (
+                      <button
+                        type="button"
+                        className="btn-ghost account-retry"
+                        disabled={activeRun.running}
+                        aria-label={`仅重试 ${site.name} 的账号 ${acct.label}`}
+                        title="仅执行此账号，其他成功账号不重跑"
+                        onClick={() => onRunAccount(site.id, acct.id)}
+                      >
+                        重试此账号
+                      </button>
+                    )}
                 </span>
               )
             })}

@@ -8,6 +8,78 @@ import {
 } from '../../src/renderer/components/site-drawer/form-model'
 
 describe('site-drawer form-model', () => {
+  it('preserves an explicit preset version and sanitizes an existing source baseline on save', () => {
+    const p = { ...SITE_PRESETS[0], version: 3 }
+    const form = buildInitialFormState(null, p)
+    let result = validateAndBuildSitePayload(form, null)
+    expect(result.ok).toBe(true)
+    if (result.ok) expect(result.payload.template?.version).toBe(3)
+    form.templateSource = {
+      presetId: p.id,
+      version: 2,
+      baseline: {
+        name: '旧模板',
+        loginRule: {
+          username: 'secret-user',
+          password: 'secret-password',
+          loggedInSelector: '#ok'
+        },
+        checkinRule: { fetchHeaders: { Authorization: 'secret-token' } }
+      }
+    }
+    result = validateAndBuildSitePayload(form, null)
+    expect(result.ok).toBe(true)
+    if (result.ok) {
+      expect(result.payload.template?.version).toBe(2)
+      expect(result.payload.template?.baseline).toEqual({ loginRule: { loggedInSelector: '#ok' } })
+    }
+  })
+  it.each(['true', 'false', '0', '1.5', 'null', '"成功"', '""'])(
+    'parses JSON scalar assertion %s and round trips it',
+    (json) => {
+      const form = buildFormFromTemplate(SITE_PRESETS[0].template, SITE_PRESETS[0].id)
+      form.responseJsonPath = 'data.success'
+      form.responseEqualsJson = json
+      const result = validateAndBuildSitePayload(form, null)
+      expect(result.ok).toBe(true)
+      if (result.ok) {
+        expect(result.payload.checkinRule.responseAssertion).toEqual({
+          jsonPath: 'data.success',
+          equals: JSON.parse(json)
+        })
+        const restored = buildFormFromTemplate(result.payload, form.presetId)
+        expect(restored.responseEqualsJson).toBe(json)
+        expect(restored.responseJsonPath).toBe('data.success')
+      }
+    }
+  )
+
+  it.each(['{}', '[]', 'undefined', 'plain text', '1e999'])(
+    'rejects non-scalar or invalid assertion %s',
+    (json) => {
+      const form = buildFormFromTemplate(SITE_PRESETS[0].template, SITE_PRESETS[0].id)
+      form.responseJsonPath = 'success'
+      form.responseEqualsJson = json
+      expect(validateAndBuildSitePayload(form, null).ok).toBe(false)
+    }
+  )
+
+  it('omits a blank assertion, requires both assertion fields, and records template provenance', () => {
+    const p = SITE_PRESETS[0]
+    const form = buildFormFromTemplate(p.template, p.id)
+    const blank = validateAndBuildSitePayload(form, null)
+    expect(blank.ok).toBe(true)
+    if (blank.ok) {
+      expect(blank.payload.checkinRule.responseAssertion).toBeUndefined()
+      expect(blank.payload.template).toMatchObject({ presetId: p.id, version: 1 })
+    }
+    form.responseJsonPath = 'success'
+    expect(validateAndBuildSitePayload(form, null).ok).toBe(false)
+    form.responseJsonPath = ''
+    form.responseEqualsJson = 'true'
+    expect(validateAndBuildSitePayload(form, null).ok).toBe(false)
+  })
+
   it('assigns empty partition for OAuth sub-accounts and isolated partition for password sub-accounts', () => {
     expect(defaultAccountPartition('linuxdo', 0)).toBe('')
     expect(defaultAccountPartition('github', 1)).toBe('')

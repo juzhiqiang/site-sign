@@ -5,6 +5,7 @@ import { ActionBanner } from './components/ActionBanner'
 import { IdentityHealthStrip } from './components/IdentityHealthStrip'
 import { SitesWorkspace } from './components/sites/SitesWorkspace'
 import { TopBar, type AppView, type ThemePreference } from './components/TopBar'
+import { getSiteStatusMeta } from './components/status-meta'
 import { useAppStore } from './hooks/useAppStore'
 
 const EmbeddedBrowserView = lazy(() =>
@@ -40,8 +41,8 @@ export function App() {
   const [editingSite, setEditingSite] = useState<SiteConfig | null>(null)
   const [drawerPreset, setDrawerPreset] = useState<SitePreset | null>(null)
   const [theme, setTheme] = useState<ThemePreference>(readInitialTheme)
-  const [systemDark, setSystemDark] = useState<boolean>(() =>
-    typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches
+  const [systemDark, setSystemDark] = useState<boolean>(
+    () => typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches
   )
 
   useEffect(() => {
@@ -180,13 +181,19 @@ export function App() {
     return (
       <div className="app-shell">
         <div className="workspace">
-          <p className="field-hint">{store.error ? `加载失败: ${store.error}` : '正在初始化工作台...'}</p>
+          <p className="field-hint">
+            {store.error ? `加载失败: ${store.error}` : '正在初始化工作台...'}
+          </p>
         </div>
       </div>
     )
   }
 
   const { snapshot } = store
+  const interfaceRun = store.runPending
+    ? { ...snapshot.activeRun, running: true }
+    : snapshot.activeRun
+  const messageMeta = getSiteStatusMeta(store.stateMessage?.status)
   const hasEnabledAutoSites = snapshot.sites.some((s) => hasAutoCheckinTarget(s))
 
   const handleOpenManualQueueEmbedded = async (
@@ -222,6 +229,7 @@ export function App() {
       partition: site.partition,
       cfAutoWaitSeconds: site.cfAutoWaitSeconds,
       notes: site.notes,
+      template: site.template,
       loginRule: {
         oauthButtonSelector: site.loginRule.oauthButtonSelector,
         oauthButtonText: site.loginRule.oauthButtonText,
@@ -277,7 +285,7 @@ export function App() {
         activeView={activeView}
         onSelectView={handleSelectView}
         today={snapshot.today}
-        activeRun={snapshot.activeRun}
+        activeRun={interfaceRun}
         hasEnabledAutoSites={hasEnabledAutoSites}
         hasEmbeddedBrowser={snapshot.embeddedBrowser.open}
         embeddedSiteName={snapshot.embeddedBrowser.siteName}
@@ -286,6 +294,22 @@ export function App() {
         onRunAll={() => void store.runAll()}
         onCancelRun={() => void store.cancelRun()}
       />
+
+      {store.error && (
+        <div className="app-notice action-banner danger" role="alert">
+          操作失败：{store.error}
+        </div>
+      )}
+      {(snapshot.storageWarnings ?? []).map((warning, index) => (
+        <div key={`${index}-${warning}`} className="app-notice action-banner warn" role="alert">
+          存储警告：{warning}
+        </div>
+      ))}
+      {store.stateMessage && (
+        <div className={`app-notice action-banner ${messageMeta.tone}`} role="status">
+          <span>{store.stateMessage.message}</span>
+        </div>
+      )}
 
       {activeView !== 'browser' && (
         <div className="shell-band">
@@ -319,12 +343,15 @@ export function App() {
           runs={snapshot.runs}
           today={snapshot.today}
           dailyStatus={snapshot.dailyStatus}
-          activeRun={snapshot.activeRun}
+          activeRun={interfaceRun}
           onAddSite={handleOpenAddSite}
           onEditSite={handleOpenEditSite}
           onDeleteSite={handleDeleteSite}
           onToggleSite={handleToggleSite}
           onRunSingle={handleRunSingle}
+          onRunSelected={store.runSelected}
+          onRunAccount={store.runAccount}
+          onToggleSelected={store.toggleSelected}
           onOpenSite={handleOpenSiteEmbedded}
           onOpenManualSite={handleOpenManualEmbedded}
           onMarkManualSigned={handleMarkManualSigned}
@@ -377,7 +404,7 @@ export function App() {
             sessionKey={drawerSession}
             editingSite={editingSite}
             initialPreset={drawerPreset}
-            isAnyRunActive={snapshot.activeRun.running}
+            isAnyRunActive={interfaceRun.running}
             onClose={() => setDrawerOpen(false)}
             onSave={store.upsertSite}
             onDryRun={store.dryRunSite}

@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
 import { Play, X } from 'lucide-react'
 import { formatLocalTimeWithSeconds } from '../../../shared/date'
 import { SITE_PRESETS } from '../../../shared/presets'
+import { createTemplateSource, mergeTemplateUpdate } from '../../../shared/template-utils'
 import type { SiteConfig, SitePreset, SiteRunResult, SiteUpsertInput } from '../../../shared/types'
 import { FailureEvidenceBox } from '../logs/RunRecordDetail'
 import { getSiteStatusMeta, getVerificationBadge } from '../status-meta'
@@ -29,6 +30,7 @@ interface SiteDrawerProps {
 }
 
 interface SiteDrawerFormProps {
+  closeRequestRef: RefObject<(() => void) | null>
   editingSite: SiteConfig | null
   initialPreset?: SitePreset | null
   isAnyRunActive?: boolean
@@ -38,6 +40,7 @@ interface SiteDrawerFormProps {
 }
 
 function SiteDrawerForm({
+  closeRequestRef,
   editingSite,
   initialPreset,
   isAnyRunActive = false,
@@ -53,19 +56,129 @@ function SiteDrawerForm({
   const [dryRunning, setDryRunning] = useState(false)
   const [dryRunResult, setDryRunResult] = useState<SiteRunResult | null>(null)
   const dryRunPanelRef = useRef<HTMLElement>(null)
+  const [originalForm, setOriginalForm] = useState(form)
+  const guardRef = useRef<HTMLDialogElement>(null)
+  const guardErrorRef = useRef<HTMLDivElement>(null)
+  const formErrorRef = useRef<HTMLDivElement>(null)
+  const [pendingAction, setPendingAction] = useState<
+    { kind: 'close' } | { kind: 'preset'; id: string } | null
+  >(null)
+  const [templatePreview, setTemplatePreview] = useState<ReturnType<
+    typeof mergeTemplateUpdate
+  > | null>(null)
+  const [templateNotice, setTemplateNotice] = useState<string | null>(null)
+  const dirty = JSON.stringify(form) !== JSON.stringify(originalForm)
+
+  useEffect(() => {
+    const dialog = guardRef.current
+    if (!dialog) return
+    if (pendingAction && !dialog.open) dialog.showModal()
+    if (!pendingAction && dialog.open) dialog.close()
+  }, [pendingAction])
+
+  useEffect(() => {
+    if (formError) (pendingAction ? guardErrorRef.current : formErrorRef.current)?.focus()
+  }, [formError, pendingAction])
+
+  const requestClose = useCallback(() => {
+    if (saving || dryRunning) return
+    if (dirty) {
+      setFormError(null)
+      setPendingAction({ kind: 'close' })
+    } else onClose()
+  }, [dirty, saving, dryRunning, onClose])
+
+  useEffect(() => {
+    closeRequestRef.current = requestClose
+    return () => {
+      closeRequestRef.current = null
+    }
+  }, [closeRequestRef, requestClose])
 
   const patchForm = (patch: Partial<DrawerFormState>): void => {
     setForm((prev) => ({ ...prev, ...patch }))
+    setFormError(null)
+    setTemplatePreview(null)
+    setTemplateNotice(null)
+  }
+
+  const applyPreset = (nextId: string): void => {
+    setDryRunResult(null)
+    setTemplatePreview(null)
+    setTemplateNotice(null)
+    setFormError(null)
+    const found = SITE_PRESETS.find((p) => p.id === nextId)
+    const next = found
+      ? {
+          ...buildFormFromTemplate(found.template, nextId, false),
+          templateSource: createTemplateSource(found)
+        }
+      : { ...buildInitialFormState(null), presetId: '', templateSource: undefined }
+    setForm(next)
+    setOriginalForm(next)
   }
 
   const handlePresetChange = (nextId: string): void => {
-    setDryRunResult(null)
-    const found = SITE_PRESETS.find((p) => p.id === nextId)
-    if (found) {
-      setForm(buildFormFromTemplate(found.template, nextId, false))
-    } else {
-      patchForm({ presetId: nextId })
+    if (saving || dryRunning || nextId === form.presetId) return
+    if (dirty) {
+      setFormError(null)
+      setPendingAction({ kind: 'preset', id: nextId })
+    } else applyPreset(nextId)
+  }
+
+  const finishPendingAction = (): void => {
+    const action = pendingAction
+    setPendingAction(null)
+    guardRef.current?.close()
+    if (action?.kind === 'preset') applyPreset(action.id)
+    else if (action?.kind === 'close') onClose()
+  }
+
+  const checkTemplateUpdate = (): void => {
+    setFormError(null)
+    setTemplatePreview(null)
+    const preset = SITE_PRESETS.find((p) => p.id === form.templateSource?.presetId)
+    if (!preset) {
+      setTemplateNotice('来源模板当前不可用，已保留现有规则')
+      return
     }
+    const result = validateAndBuildSitePayload(form, editingSite)
+    if (!result.ok) {
+      setFormError(result.error)
+      return
+    }
+    const preview = mergeTemplateUpdate(result.payload, preset)
+    setTemplatePreview(preview)
+    setTemplateNotice(preview.changes.length ? null : `模板版本 ${preset.version ?? 1}：规则无变化`)
+  }
+
+  const applyTemplateUpdate = (): void => {
+    if (!templatePreview || !editingSite) return
+    const current = validateAndBuildSitePayload(form, editingSite)
+    if (!current.ok) {
+      setFormError(current.error)
+      return
+    }
+    const formForPayload = (payload: SiteUpsertInput): DrawerFormState =>
+      buildInitialFormState({
+        ...editingSite,
+        ...payload,
+        id: editingSite.id,
+        accounts: editingSite.accounts
+      })
+    const before = formForPayload(current.payload)
+    const after = formForPayload(templatePreview.merged)
+    // Patch only fields changed by the safe merge, preserving inactive inputs and
+    // all account/password drafts (including hasPassword flags) in memory.
+    const patch: Partial<DrawerFormState> = { templateSource: templatePreview.merged.template }
+    for (const key of Object.keys(after) as Array<keyof DrawerFormState>) {
+      if (JSON.stringify(before[key]) !== JSON.stringify(after[key])) {
+        Object.assign(patch, { [key]: after[key] })
+      }
+    }
+    setForm((prev) => ({ ...prev, ...patch }))
+    setTemplatePreview(null)
+    setTemplateNotice('模板更新已应用到当前表单，请保存站点')
   }
 
   const handleDryRun = async (): Promise<void> => {
@@ -91,38 +204,58 @@ function SiteDrawerForm({
     }
   }
 
-  const handleSubmit = async (e: FormEvent): Promise<void> => {
-    e.preventDefault()
+  const saveForm = async (): Promise<boolean> => {
+    if (saving || dryRunning) return false
     setFormError(null)
 
     const result = validateAndBuildSitePayload(form, editingSite)
     if (!result.ok) {
       setFormError(result.error)
-      return
+      return false
     }
 
     setSaving(true)
     try {
       await onSave(result.payload)
-      onClose()
+      setOriginalForm(form)
+      return true
     } catch (err) {
       setFormError(err instanceof Error ? err.message : String(err))
+      return false
     } finally {
       setSaving(false)
     }
   }
 
-  const dryRunMeta = dryRunResult ? getSiteStatusMeta(dryRunResult.status, dryRunResult.siteFault) : null
+  const handleSubmit = async (e: FormEvent): Promise<void> => {
+    e.preventDefault()
+    if (await saveForm()) onClose()
+  }
+
+  const dryRunMeta = dryRunResult
+    ? getSiteStatusMeta(dryRunResult.status, dryRunResult.siteFault)
+    : null
   const dryRunVerify = dryRunResult ? getVerificationBadge(dryRunResult.verification) : null
   const canDryRun = Boolean(onDryRun) && form.authType !== 'manual'
 
   return (
-    <form className="drawer-panel" onSubmit={handleSubmit} data-testid="site-drawer">
+    <form
+      className="drawer-panel"
+      onSubmit={handleSubmit}
+      data-testid="site-drawer"
+      aria-labelledby="drawer-heading"
+    >
       <div className="drawer-header">
         <h2 id="drawer-heading" className="drawer-title">
           {editingSite ? `编辑站点: ${editingSite.name}` : '添加签到站点'}
         </h2>
-        <button type="button" className="btn-ghost" onClick={onClose} aria-label="关闭抽屉">
+        <button
+          type="button"
+          className="btn-ghost"
+          onClick={requestClose}
+          disabled={saving || dryRunning}
+          aria-label="关闭抽屉"
+        >
           <X size={18} strokeWidth={1.8} />
         </button>
       </div>
@@ -134,6 +267,59 @@ function SiteDrawerForm({
           onPresetChange={handlePresetChange}
           onPatch={patchForm}
         />
+
+        {editingSite && form.templateSource && (
+          <section className="template-update-panel" aria-label="来源模板">
+            <div className="template-update-head">
+              <span>
+                来源模板：
+                {SITE_PRESETS.find((p) => p.id === form.templateSource?.presetId)?.name ??
+                  form.templateSource.presetId}{' '}
+                · 版本 {form.templateSource.version}
+              </span>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={saving || dryRunning}
+                onClick={checkTemplateUpdate}
+              >
+                检查模板更新
+              </button>
+            </div>
+            <p className="field-hint">
+              仅更新未被修改的非敏感规则。名称、站点地址、账号身份、密码、请求头、请求体和含敏感内容的动作链保留。
+            </p>
+            {templateNotice && (
+              <p role="status" className="field-hint">
+                {templateNotice}
+              </p>
+            )}
+            {templatePreview && templatePreview.changes.length > 0 && (
+              <>
+                <ul className="template-diff-list">
+                  {templatePreview.changes.map((change) => (
+                    <li key={change.path}>
+                      <strong>{change.path}</strong>
+                      <span>
+                        当前：{JSON.stringify(change.current) ?? '未设置'}；模板：
+                        {JSON.stringify(change.incoming) ?? '移除'}
+                      </span>
+                      <span>{change.applied ? '将更新（用户未修改）' : '保留用户修改'}</span>
+                    </li>
+                  ))}
+                </ul>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={applyTemplateUpdate}
+                  disabled={saving || dryRunning}
+                >
+                  应用安全更新至版本 {templatePreview.merged.template?.version}
+                </button>
+              </>
+            )}
+          </section>
+        )}
 
         <AuthSection
           form={form}
@@ -165,11 +351,7 @@ function SiteDrawerForm({
                   {dryRunVerify ? ` · ${dryRunVerify.label}` : ''}
                 </span>
               </div>
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => setDryRunResult(null)}
-              >
+              <button type="button" className="btn-ghost" onClick={() => setDryRunResult(null)}>
                 收起
               </button>
             </div>
@@ -194,7 +376,7 @@ function SiteDrawerForm({
         )}
 
         {formError && (
-          <div className="action-banner danger" role="alert">
+          <div ref={formErrorRef} tabIndex={-1} className="action-banner danger" role="alert">
             <span>{formError}</span>
           </div>
         )}
@@ -215,7 +397,12 @@ function SiteDrawerForm({
           </button>
         )}
         <div className="drawer-footer-actions">
-          <button type="button" className="btn-secondary" onClick={onClose} disabled={dryRunning}>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={requestClose}
+            disabled={saving || dryRunning}
+          >
             取消
           </button>
           <button
@@ -228,6 +415,74 @@ function SiteDrawerForm({
           </button>
         </div>
       </div>
+
+      <dialog
+        ref={guardRef}
+        className="draft-guard-dialog"
+        closedby="none"
+        aria-labelledby="draft-guard-heading"
+        aria-describedby="draft-guard-description"
+        onCancel={(e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          if (!saving) setPendingAction(null)
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            guardRef.current?.requestClose()
+          }
+        }}
+      >
+        <h2 id="draft-guard-heading">尚有未保存的修改</h2>
+        <p id="draft-guard-description">
+          {pendingAction?.kind === 'preset'
+            ? '切换预设将替换当前表单。'
+            : '关闭抽屉将丢弃当前修改。'}
+          请选择继续编辑、保存后继续或放弃修改。
+        </p>
+        <div
+          ref={guardErrorRef}
+          tabIndex={-1}
+          role={formError ? 'alert' : undefined}
+          className={`draft-guard-error${formError ? '' : ' is-empty'}`}
+        >
+          {formError ?? '保存失败时将保留当前输入'}
+        </div>
+        <div className="draft-guard-actions">
+          <button
+            type="button"
+            className="btn-danger-outline"
+            disabled={saving}
+            onClick={finishPendingAction}
+            aria-describedby="draft-guard-description"
+          >
+            放弃修改
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            autoFocus
+            disabled={saving}
+            onClick={() => setPendingAction(null)}
+          >
+            继续编辑
+          </button>
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={saving}
+            onClick={() =>
+              void saveForm().then((saved) => {
+                if (saved) finishPendingAction()
+              })
+            }
+          >
+            {saving ? '保存中...' : '保存后继续'}
+          </button>
+        </div>
+      </dialog>
     </form>
   )
 }
@@ -243,6 +498,8 @@ export function SiteDrawer({
   onDryRun
 }: SiteDrawerProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
+  const closeRequestRef = useRef<(() => void) | null>(null)
+  const pressedOutsideRef = useRef(false)
 
   useEffect(() => {
     const dialog = dialogRef.current
@@ -260,24 +517,51 @@ export function SiteDrawer({
     <dialog
       ref={dialogRef}
       className="drawer-dialog"
+      closedby="none"
       aria-labelledby="drawer-heading"
       onCancel={(e) => {
         e.preventDefault()
-        onClose()
+        closeRequestRef.current?.()
       }}
-      onClick={(e) => {
-        if (e.target === dialogRef.current) onClose()
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && !e.defaultPrevented) {
+          e.preventDefault()
+          dialogRef.current?.requestClose()
+        }
+      }}
+      onPointerDown={(e) => {
+        if (e.target instanceof Element && e.target.closest('dialog') !== e.currentTarget) return
+        const bounds = e.currentTarget.getBoundingClientRect()
+        pressedOutsideRef.current =
+          e.clientX < bounds.left ||
+          e.clientX > bounds.right ||
+          e.clientY < bounds.top ||
+          e.clientY > bounds.bottom
+      }}
+      onPointerUp={(e) => {
+        if (e.target instanceof Element && e.target.closest('dialog') !== e.currentTarget) return
+        const bounds = e.currentTarget.getBoundingClientRect()
+        const outside =
+          e.clientX < bounds.left ||
+          e.clientX > bounds.right ||
+          e.clientY < bounds.top ||
+          e.clientY > bounds.bottom
+        if (pressedOutsideRef.current && outside) dialogRef.current?.requestClose()
+        pressedOutsideRef.current = false
       }}
     >
-      <SiteDrawerForm
-        key={formKey}
-        editingSite={editingSite}
-        initialPreset={initialPreset}
-        isAnyRunActive={isAnyRunActive}
-        onClose={onClose}
-        onSave={onSave}
-        onDryRun={onDryRun}
-      />
+      {open && (
+        <SiteDrawerForm
+          key={formKey}
+          closeRequestRef={closeRequestRef}
+          editingSite={editingSite}
+          initialPreset={initialPreset}
+          isAnyRunActive={isAnyRunActive}
+          onClose={onClose}
+          onSave={onSave}
+          onDryRun={onDryRun}
+        />
+      )}
     </dialog>
   )
 }

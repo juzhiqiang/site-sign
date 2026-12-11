@@ -6,6 +6,7 @@ import type {
   EmbeddedBrowserBounds,
   IdentityProvider,
   LiveProgressEvent,
+  SiteRunStatus,
   SiteUpsertInput,
   StepLogEntry
 } from '../../shared/types'
@@ -24,10 +25,41 @@ export function useAppStore() {
   const [liveLogs, setLiveLogs] = useState<LiveLogItem[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-
+  const [stateMessage, setStateMessage] = useState<{
+    message: string
+    status?: SiteRunStatus
+  } | null>(null)
+  const [runPending, setRunPending] = useState(false)
+  const runPendingRef = useRef(false)
   const snapshotRef = useRef<AppSnapshot | null>(null)
   const lastRunIdRef = useRef<string | undefined>(undefined)
   const logSeqRef = useRef(0)
+
+  const performAction = useCallback(async (action: () => Promise<unknown>) => {
+    setError(null)
+    try {
+      await action()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }, [])
+
+  const requestRun = useCallback(
+    async (action: () => Promise<void>) => {
+      if (runPendingRef.current || snapshotRef.current?.activeRun.running) return
+      runPendingRef.current = true
+      setRunPending(true)
+      setLiveLogs([])
+      setStateMessage(null)
+      try {
+        await performAction(action)
+      } finally {
+        runPendingRef.current = false
+        setRunPending(false)
+      }
+    },
+    [performAction]
+  )
 
   useEffect(() => {
     snapshotRef.current = snapshot
@@ -63,6 +95,12 @@ export function useAppStore() {
       })
 
     const unsubscribe = window.siteSignApi.onProgress((event: LiveProgressEvent) => {
+      if (event.type === 'state' && event.message) {
+        setStateMessage({
+          message: event.message,
+          status: event.status ?? event.activeRun?.currentStatus
+        })
+      }
       if (event.activeRun?.runId && event.activeRun.runId !== lastRunIdRef.current) {
         lastRunIdRef.current = event.activeRun.runId
         setLiveLogs([])
@@ -176,28 +214,44 @@ export function useAppStore() {
     }
   }, [refreshSnapshot])
 
-  const upsertSite = useCallback(
-    async (input: SiteUpsertInput) => {
-      await window.siteSignApi.upsertSite(input)
-      await refreshSnapshot()
-    },
-    [refreshSnapshot]
-  )
+  const upsertSite = useCallback(async (input: SiteUpsertInput) => {
+    setError(null)
+    try {
+      const site = await window.siteSignApi.upsertSite(input)
+      setSnapshot((prev) =>
+        prev
+          ? {
+              ...prev,
+              sites: prev.sites.some((s) => s.id === site.id)
+                ? prev.sites.map((s) => (s.id === site.id ? site : s))
+                : [...prev.sites, site]
+            }
+          : prev
+      )
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      throw err
+    }
+  }, [])
 
   const deleteSite = useCallback(
     async (siteId: string) => {
-      await window.siteSignApi.deleteSite(siteId)
-      await refreshSnapshot()
+      await performAction(async () => {
+        await window.siteSignApi.deleteSite(siteId)
+        await refreshSnapshot()
+      })
     },
-    [refreshSnapshot]
+    [refreshSnapshot, performAction]
   )
 
   const toggleSite = useCallback(
     async (siteId: string, enabled: boolean) => {
-      await window.siteSignApi.toggleSite(siteId, enabled)
-      await refreshSnapshot()
+      await performAction(async () => {
+        await window.siteSignApi.toggleSite(siteId, enabled)
+        await refreshSnapshot()
+      })
     },
-    [refreshSnapshot]
+    [refreshSnapshot, performAction]
   )
 
   const updateSettings = useCallback(async (patch: Partial<AppSettings>) => {
@@ -225,50 +279,52 @@ export function useAppStore() {
   }, [])
 
   const runAll = useCallback(async () => {
-    setLiveLogs([])
-    setSnapshot((prev) =>
-      prev && !prev.activeRun.running
-        ? {
-            ...prev,
-            activeRun: {
-              ...prev.activeRun,
-              running: true,
-              currentStatus: 'navigating',
-              currentSiteName: '正在启动批量签到...'
-            }
-          }
-        : prev
-    )
-    await window.siteSignApi.runAll()
-  }, [])
+    await requestRun(() => window.siteSignApi.runAll())
+  }, [requestRun])
 
-  const runSingle = useCallback(async (siteId: string) => {
-    setLiveLogs([])
-    setSnapshot((prev) => {
-      if (!prev || prev.activeRun.running) return prev
-      const target = prev.sites.find((s) => s.id === siteId)
-      return {
-        ...prev,
-        activeRun: {
-          ...prev.activeRun,
-          running: true,
-          currentSiteId: siteId,
-          currentSiteName: target?.name,
-          currentStatus: 'navigating'
-        }
-      }
-    })
-    await window.siteSignApi.runSingle(siteId)
-  }, [])
+  const runSingle = useCallback(
+    async (siteId: string) => {
+      await requestRun(() => window.siteSignApi.runSingle(siteId))
+    },
+    [requestRun]
+  )
+
+  const runSelected = useCallback(
+    async (siteIds: string[], failedOnly = false) => {
+      if (!siteIds.length) return
+      await requestRun(() => window.siteSignApi.runSelected(siteIds, failedOnly))
+    },
+    [requestRun]
+  )
+
+  const runAccount = useCallback(
+    async (siteId: string, accountId: string) => {
+      await requestRun(() => window.siteSignApi.runAccount(siteId, accountId))
+    },
+    [requestRun]
+  )
+
+  const toggleSelected = useCallback(
+    async (siteIds: string[], enabled: boolean) => {
+      if (!siteIds.length) return
+      await performAction(async () => {
+        await window.siteSignApi.toggleSelected(siteIds, enabled)
+        await refreshSnapshot()
+      })
+    },
+    [performAction, refreshSnapshot]
+  )
 
   const dryRunSite = useCallback(async (input: SiteUpsertInput) => {
     return await window.siteSignApi.dryRunSite(input)
   }, [])
 
-  const resumeSkipped = useCallback(async (provider?: IdentityProvider) => {
-    setLiveLogs([])
-    await window.siteSignApi.resumeSkipped(provider)
-  }, [])
+  const resumeSkipped = useCallback(
+    async (provider?: IdentityProvider) => {
+      await requestRun(() => window.siteSignApi.resumeSkipped(provider))
+    },
+    [requestRun]
+  )
 
   const openManualQueueItem = useCallback(async (siteId: string, accountId?: string) => {
     await window.siteSignApi.openManualQueueItem(siteId, accountId)
@@ -279,8 +335,8 @@ export function useAppStore() {
   }, [])
 
   const cancelRun = useCallback(async () => {
-    await window.siteSignApi.cancelRun()
-  }, [])
+    await performAction(() => window.siteSignApi.cancelRun())
+  }, [performAction])
 
   const focusRunnerWindow = useCallback(async () => {
     await window.siteSignApi.focusRunnerWindow()
@@ -339,6 +395,8 @@ export function useAppStore() {
     liveLogs,
     loading,
     error,
+    stateMessage,
+    runPending,
     refreshSnapshot,
     upsertSite,
     deleteSite,
@@ -348,6 +406,9 @@ export function useAppStore() {
     openIdentityLogin,
     runAll,
     runSingle,
+    runSelected,
+    runAccount,
+    toggleSelected,
     dryRunSite,
     resumeSkipped,
     openManualQueueItem,

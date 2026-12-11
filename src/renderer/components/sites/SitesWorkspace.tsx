@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Plus, Search, X } from 'lucide-react'
 import { computeSiteHealthSummaries } from '../../../shared/health-utils'
 import { matchesSiteSearch } from '../../../shared/site-utils'
@@ -26,6 +26,9 @@ interface SitesWorkspaceProps {
   onDeleteSite: (site: SiteConfig) => void
   onToggleSite: (siteId: string, enabled: boolean) => void
   onRunSingle: (siteId: string) => void
+  onRunSelected: (siteIds: string[], failedOnly: boolean) => void
+  onRunAccount: (siteId: string, accountId: string) => void
+  onToggleSelected: (siteIds: string[], enabled: boolean) => void
   onOpenSite: (siteId: string) => void
   onOpenManualSite: (siteId: string) => void
   onMarkManualSigned: (siteId: string) => void
@@ -50,6 +53,9 @@ export function SitesWorkspace({
   onDeleteSite,
   onToggleSite,
   onRunSingle,
+  onRunSelected,
+  onRunAccount,
+  onToggleSelected,
   onOpenSite,
   onOpenManualSite,
   onMarkManualSigned
@@ -57,6 +63,16 @@ export function SitesWorkspace({
   const [filter, setFilter] = useState<FilterKey>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const searchInputRef = useRef<HTMLInputElement>(null)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
+  const selectAllRef = useRef<HTMLInputElement>(null)
+  const onSelectSite = useCallback((siteId: string, selected: boolean) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (selected) next.add(siteId)
+      else next.delete(siteId)
+      return next
+    })
+  }, [])
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
@@ -75,13 +91,20 @@ export function SitesWorkspace({
     [sites, searchQuery]
   )
   const filteredSites =
-    filter === 'all'
-      ? searchMatchedSites
-      : searchMatchedSites.filter((s) => s.authType === filter)
+    filter === 'all' ? searchMatchedSites : searchMatchedSites.filter((s) => s.authType === filter)
   const healthBySiteId = useMemo(
     () => new Map(computeSiteHealthSummaries(sites, runs, today, 7).map((h) => [h.siteId, h])),
     [sites, runs, today]
   )
+  const selectedSites = sites.filter((site) => selectedIds.has(site.id))
+  const selectedSiteIds = selectedSites.map((site) => site.id)
+  const visibleSelectedCount = filteredSites.filter((site) => selectedIds.has(site.id)).length
+  const allVisibleSelected =
+    filteredSites.length > 0 && visibleSelectedCount === filteredSites.length
+  useEffect(() => {
+    if (selectAllRef.current)
+      selectAllRef.current.indeterminate = visibleSelectedCount > 0 && !allVisibleSelected
+  }, [visibleSelectedCount, allVisibleSelected])
 
   return (
     <main className="workspace">
@@ -156,6 +179,66 @@ export function SitesWorkspace({
         </div>
       </div>
 
+      <div className="bulk-actions" aria-label="选中站点批量操作">
+        <div className="bulk-scope" role="status">
+          <strong>已选 {selectedSites.length} 个站点</strong>
+          <span>
+            {selectedSites.length
+              ? `范围：${selectedSites.map((s) => s.name).join('、')}`
+              : '勾选站点后操作；表头仅选择当前筛选结果'}
+          </span>
+          {selectedSites.length > visibleSelectedCount && (
+            <span>含 {selectedSites.length - visibleSelectedCount} 个当前筛选隐藏的站点</span>
+          )}
+        </div>
+        <div className="bulk-action-buttons">
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={!selectedSites.length || activeRun.running}
+            onClick={() => onRunSelected(selectedSiteIds, false)}
+          >
+            运行选中站点
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={!selectedSites.length || activeRun.running}
+            title="仅重试选中站点中失败、未验证、中断或取消的启用账号，成功账号不重跑"
+            onClick={() => onRunSelected(selectedSiteIds, true)}
+          >
+            仅重试失败账号
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={!selectedSites.length || activeRun.running}
+            onClick={() => onToggleSelected(selectedSiteIds, true)}
+          >
+            启用选中
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={!selectedSites.length || activeRun.running}
+            onClick={() => onToggleSelected(selectedSiteIds, false)}
+          >
+            停用选中
+          </button>
+          <button
+            type="button"
+            className="btn-ghost"
+            disabled={!selectedSites.length}
+            onClick={() => setSelectedIds(new Set())}
+          >
+            清空选择
+          </button>
+        </div>
+        <span className="field-hint">
+          执行仅包含选中站点中的启用自动账号；仅失败模式排除成功账号。启停操作仅修改选中站点开关。
+        </span>
+      </div>
+
       <div className="table-shell" tabIndex={0} role="region" aria-label="站点签到列表">
         {filteredSites.length === 0 ? (
           <SitesEmptyState
@@ -171,12 +254,44 @@ export function SitesWorkspace({
           <table className="sites-table">
             <thead>
               <tr>
-                <th className="col-toggle">启用</th>
-                <th className="col-name">站点名称</th>
-                <th className="col-auth">认证方式</th>
-                <th className="col-status">今日状态</th>
-                <th className="col-result">最近执行与结果</th>
-                <th className="col-actions">操作</th>
+                <th scope="col" className="col-select">
+                  <input
+                    ref={selectAllRef}
+                    type="checkbox"
+                    className="site-checkbox"
+                    checked={allVisibleSelected}
+                    aria-label="选择当前筛选的全部站点"
+                    onChange={(e) => {
+                      const checked = e.target.checked
+                      setSelectedIds((prev) => {
+                        const next = new Set(prev)
+                        for (const site of filteredSites) {
+                          if (checked) next.add(site.id)
+                          else next.delete(site.id)
+                        }
+                        return next
+                      })
+                    }}
+                  />
+                </th>
+                <th scope="col" className="col-toggle">
+                  启用
+                </th>
+                <th scope="col" className="col-name">
+                  站点名称
+                </th>
+                <th scope="col" className="col-auth">
+                  认证方式
+                </th>
+                <th scope="col" className="col-status">
+                  今日状态
+                </th>
+                <th scope="col" className="col-result">
+                  最近执行与结果
+                </th>
+                <th scope="col" className="col-actions">
+                  操作
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -184,11 +299,14 @@ export function SitesWorkspace({
                 <SiteTableRow
                   key={site.id}
                   site={site}
+                  selected={selectedIds.has(site.id)}
+                  onSelectSite={onSelectSite}
                   dailyStatus={dailyStatus}
                   activeRun={activeRun}
                   health={healthBySiteId.get(site.id)}
                   onToggleSite={onToggleSite}
                   onRunSingle={onRunSingle}
+                  onRunAccount={onRunAccount}
                   onOpenSite={onOpenSite}
                   onOpenManualSite={onOpenManualSite}
                   onMarkManualSigned={onMarkManualSigned}

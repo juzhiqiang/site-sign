@@ -227,7 +227,9 @@
   height: 16px;
   border-radius: 50%;
   background-color: #ffffff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.26), 0 0.5px 1px rgba(0, 0, 0, 0.12);
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.26),
+    0 0.5px 1px rgba(0, 0, 0, 0.12);
   transition: transform var(--dur-base) var(--ease-out);
 }
 
@@ -237,6 +239,19 @@
 
 .spin {
   animation: sitesign-spin 0.9s linear infinite;
+}
+
+.site-checkbox {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent-primary);
+  vertical-align: middle;
+}
+
+.site-checkbox:focus-visible {
+  outline: 2px solid var(--accent-focus);
+  outline-offset: 3px;
 }
 
 @keyframes sitesign-spin {

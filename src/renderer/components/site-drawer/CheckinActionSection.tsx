@@ -161,6 +161,42 @@ export function CheckinActionSection({ form, onPatch }: CheckinActionSectionProp
 
       <div className="field-row">
         <div className="field">
+          <label className="field-label" htmlFor="response-json-path">
+            响应 JSON 路径（可选）
+          </label>
+          <input
+            id="response-json-path"
+            name="responseJsonPath"
+            className="text-input mono-input"
+            value={form.responseJsonPath}
+            onChange={(e) => onPatch({ responseJsonPath: e.target.value })}
+            placeholder="data.success"
+            aria-describedby="response-assertion-hint"
+            spellCheck={false}
+          />
+        </div>
+        <div className="field">
+          <label className="field-label" htmlFor="response-equals-json">
+            期望值（JSON 标量，可选）
+          </label>
+          <input
+            id="response-equals-json"
+            name="responseEqualsJson"
+            className="text-input mono-input"
+            value={form.responseEqualsJson}
+            onChange={(e) => onPatch({ responseEqualsJson: e.target.value })}
+            placeholder={'true / 0 / "成功" / null'}
+            aria-describedby="response-assertion-hint"
+            spellCheck={false}
+          />
+        </div>
+      </div>
+      <span id="response-assertion-hint" className="field-hint">
+        两项同时填写启用响应断言，字符串需加双引号；两项均留空时不使用断言。
+      </span>
+
+      <div className="field-row">
+        <div className="field">
           <label className="field-label" htmlFor="logged-in-sel">
             已登录校验选择器（可选）
           </label>

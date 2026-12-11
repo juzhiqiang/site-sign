@@ -123,6 +123,59 @@
   width: 60px;
 }
 
+.sites-table .col-select {
+  width: 44px;
+}
+
+.sites-table th.col-select,
+.sites-table td:first-child {
+  padding-inline: 12px;
+  text-align: center;
+}
+
+.bulk-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-elevated);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+}
+
+.bulk-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  overflow-wrap: anywhere;
+}
+
+.bulk-action-buttons {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.account-status-chip {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.account-retry {
+  height: 26px;
+  flex-shrink: 0;
+}
+
+.app-notice {
+  margin: 12px clamp(16px, 2.2vw, 32px) 0;
+  overflow-wrap: anywhere;
+}
+
 .sites-table .col-name {
   width: 24%;
 }

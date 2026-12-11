@@ -34,6 +34,10 @@ export function getSiteStatusMeta(
       return { label: '待登录已跳过', tone: 'danger' }
     case 'failed':
       return { label: '签到失败', tone: 'danger' }
+    case 'unverified':
+      return { label: '结果未验证', tone: 'warn' }
+    case 'interrupted':
+      return { label: '执行已中断', tone: 'warn' }
     case 'cancelled':
       return { label: '已取消', tone: 'neutral' }
     default:
@@ -66,6 +70,10 @@ export function getTriggerLabel(trigger: string): string {
       return '每日定时执行'
     case 'catchup':
       return '启动漏签补跑'
+    case 'selected':
+      return '选中站点批量执行'
+    case 'recovery':
+      return '未完成目标恢复'
     default:
       return trigger
   }

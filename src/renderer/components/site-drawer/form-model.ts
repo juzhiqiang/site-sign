@@ -1,15 +1,18 @@
 import { SITE_PRESETS } from '../../../shared/presets'
 import { parseRecipeStepsJson, validateRecipeSteps } from '../../../shared/recipe-utils'
 import { isHttpOrHttpsUrl } from '../../../shared/site-utils'
+import { createTemplateSource, sanitizeTemplateSource } from '../../../shared/template-utils'
 import type {
   AuthType,
   BalanceVerifyRule,
   CheckinActionMode,
+  JsonResponseAssertion,
   RecipeStep,
   SessionScope,
   SiteAccountInput,
   SiteConfig,
   SitePreset,
+  SiteTemplateSource,
   SiteUpsertInput
 } from '../../../shared/types'
 
@@ -21,6 +24,7 @@ export type IdempotentOverride = 'default' | 'skip' | 'always_run'
 
 export interface DrawerFormState {
   presetId: string
+  templateSource?: SiteTemplateSource
   name: string
   siteUrl: string
   loginUrl: string
@@ -48,6 +52,8 @@ export interface DrawerFormState {
   fetchMethod: 'GET' | 'POST'
   fetchHeadersJson: string
   fetchBody: string
+  responseJsonPath: string
+  responseEqualsJson: string
   extractNewApiUserHeader: boolean
   successKeywords: string
   alreadySignedKeywords: string
@@ -98,12 +104,18 @@ export function buildFormFromTemplate(
   presetId: string,
   blankIdentityFields = false
 ): DrawerFormState {
+  const preset = SITE_PRESETS.find((p) => p.id === presetId)
   return {
     presetId,
+    templateSource: tpl.template
+      ? sanitizeTemplateSource(tpl.template)
+      : preset
+        ? createTemplateSource(preset)
+        : undefined,
     name: blankIdentityFields ? '' : tpl.name,
     siteUrl: blankIdentityFields ? '' : tpl.siteUrl,
-    loginUrl: blankIdentityFields ? '' : tpl.loginUrl ?? '',
-    checkinUrl: blankIdentityFields ? '' : tpl.checkinUrl ?? '',
+    loginUrl: blankIdentityFields ? '' : (tpl.loginUrl ?? ''),
+    checkinUrl: blankIdentityFields ? '' : (tpl.checkinUrl ?? ''),
     authType: tpl.authType,
     enabled: tpl.enabled,
     sessionScope: tpl.sessionScope ?? 'shared',
@@ -133,6 +145,10 @@ export function buildFormFromTemplate(
         ? JSON.stringify(tpl.checkinRule.fetchHeaders, null, 2)
         : '',
     fetchBody: tpl.checkinRule.fetchBody ?? '',
+    responseJsonPath: tpl.checkinRule.responseAssertion?.jsonPath ?? '',
+    responseEqualsJson: tpl.checkinRule.responseAssertion
+      ? JSON.stringify(tpl.checkinRule.responseAssertion.equals)
+      : '',
     extractNewApiUserHeader: Boolean(tpl.checkinRule.extractNewApiUserHeader),
     successKeywords: joinKeywords(tpl.checkinRule.successKeywords),
     alreadySignedKeywords: joinKeywords(tpl.checkinRule.alreadySignedKeywords),
@@ -179,7 +195,10 @@ export function buildInitialFormState(
 ): DrawerFormState {
   if (editingSite) {
     return {
-      presetId: '',
+      presetId: editingSite.template?.presetId ?? '',
+      templateSource: editingSite.template
+        ? sanitizeTemplateSource(editingSite.template)
+        : undefined,
       name: editingSite.name,
       siteUrl: editingSite.siteUrl,
       loginUrl: editingSite.loginUrl ?? '',
@@ -211,6 +230,10 @@ export function buildInitialFormState(
           ? JSON.stringify(editingSite.checkinRule.fetchHeaders, null, 2)
           : '',
       fetchBody: editingSite.checkinRule.fetchBody ?? '',
+      responseJsonPath: editingSite.checkinRule.responseAssertion?.jsonPath ?? '',
+      responseEqualsJson: editingSite.checkinRule.responseAssertion
+        ? JSON.stringify(editingSite.checkinRule.responseAssertion.equals)
+        : '',
       extractNewApiUserHeader: Boolean(editingSite.checkinRule.extractNewApiUserHeader),
       successKeywords: joinKeywords(editingSite.checkinRule.successKeywords),
       alreadySignedKeywords: joinKeywords(editingSite.checkinRule.alreadySignedKeywords),
@@ -268,7 +291,10 @@ export function buildInitialFormState(
     }
   }
   if (initialPreset) {
-    return buildFormFromTemplate(initialPreset.template, initialPreset.id, false)
+    return {
+      ...buildFormFromTemplate(initialPreset.template, initialPreset.id, false),
+      templateSource: createTemplateSource(initialPreset)
+    }
   }
   return buildFormFromTemplate(SITE_PRESETS[0].template, SITE_PRESETS[0].id, true)
 }
@@ -335,6 +361,36 @@ export function validateAndBuildSitePayload(
       }
     } catch {
       return { ok: false, error: '自定义请求头 (fetchHeaders) JSON 格式有误，请检查语法' }
+    }
+  }
+
+  let responseAssertion: JsonResponseAssertion | undefined
+  if (form.responseJsonPath.trim() || form.responseEqualsJson.trim()) {
+    if (!form.responseJsonPath.trim() || !form.responseEqualsJson.trim()) {
+      return {
+        ok: false,
+        error: '响应断言需同时填写 JSON 路径和 JSON 标量期望值；不使用时请清空两项'
+      }
+    }
+    try {
+      const equals: unknown = JSON.parse(form.responseEqualsJson)
+      if (
+        equals !== null &&
+        typeof equals !== 'string' &&
+        typeof equals !== 'boolean' &&
+        !(typeof equals === 'number' && Number.isFinite(equals))
+      ) {
+        return {
+          ok: false,
+          error: '响应断言期望值必须是 JSON 标量（字符串、有限数字、布尔值或 null）'
+        }
+      }
+      responseAssertion = {
+        jsonPath: form.responseJsonPath.trim(),
+        equals: equals as JsonResponseAssertion['equals']
+      }
+    } catch {
+      return { ok: false, error: '响应断言期望值 JSON 格式有误；字符串请使用双引号' }
     }
   }
 
@@ -407,6 +463,7 @@ export function validateAndBuildSitePayload(
     partition: form.sitePartition.trim() || undefined,
     cfAutoWaitSeconds: parsedCfWait && parsedCfWait > 0 ? parsedCfWait : undefined,
     notes: form.notes.trim() || undefined,
+    template: form.templateSource ? sanitizeTemplateSource(form.templateSource) : undefined,
     loginRule: {
       oauthButtonText:
         form.authType === 'linuxdo' || form.authType === 'github'
@@ -432,6 +489,7 @@ export function validateAndBuildSitePayload(
       loginRedirectPatterns: splitKeywords(form.loginRedirectPatterns)
     },
     checkinRule: {
+      responseAssertion,
       mode: form.authType === 'manual' ? 'click' : form.mode,
       buttonText: form.mode === 'click' ? form.buttonText.trim() || undefined : undefined,
       buttonSelector: form.mode === 'click' ? form.buttonSelector.trim() || undefined : undefined,
