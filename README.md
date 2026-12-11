@@ -20,6 +20,21 @@
 - **本地安全与持久化**
   - 渲染进程严格开启 `contextIsolation` + `sandbox` + 禁用 `nodeIntegration`。
   - 密码优先通过 Electron `safeStorage` 加密存储（不可用时降级为每机独立随机密钥 `aes-256-gcm`），前端与导出 JSON 永不包含明文或密文密码。
+  - 新凭证采用异步系统存储接口，兼容已有 `safe:`/`aes:`/`aes2:` 密文；随机本机密钥创建失败会明确报错，不用固定密钥创建新密文。
+  - JSON 原子替换、有限重试与最近有效 `.bak`；损坏主文件或错误数据形状隔离保留，恢复和写入失败在界面提示，退出等待全部待写入完成。
+
+## 可靠结果、批量操作与安全迁移（1.1.0）
+
+- **业务确认**：HTTP 200 或 Recipe 步骤完成不再等同于签到成功。失败关键词和 JSON `success:false` 优先；可在编辑抽屉配置响应 JSON 路径与标量期望值，例如 `data.success` / `true`。没有业务确认信号显示“结果未验证”。
+- **严格验账**：“余额必须增加”要求签到前后余额都可读取且差值大于零。首次登录无法取得基线时，不会因后余额存在而误报已验账。
+- **多账号真实状态**：健康趋势先取每个启用账号当天最新结果，连败独立计算；A 失败不会被 B 成功掩盖。工作台支持勾选站点执行、批量启停，以及仅重试失败账号或指定账号。
+- **中断恢复**：定时时刻忙碌时，启用漏签补跑后在空闲轮询中补跑；重启恢复未开始目标和人工队列。已开始但结果未知的目标只通过配置的只读余额接口核对，无法确认则转人工，不自动重复提交。后续重试未知结果也先核对。
+- **模板与草稿**：记录模板来源、版本和安全基线；编辑时检查更新并预览字段差异，只更新未被用户修改的非敏感字段。关闭、Escape、背景点击和切换预设均保护未保存修改，可继续编辑、保存后继续或明确放弃。
+- **预览后迁移**：设置页可备份站点与设置；选择导入文件只预览，不写入。确认后可更新或保留已有站点，失败回滚，支持恢复迁移前本机检查点。
+
+> 可移植备份不含密码、登录态、URL 中的凭证、请求体、固定填写值和非白名单请求头；Recipe 变量引用保留。迁移后请补充必要配置并重新登录。迁移检查点仅保存在本机，可能保留原有密码密文，不能当作可移植备份分享。
+
+> 未验证结果不是已签到。没有只读验账接口或历史基线时，请通过内置浏览器人工确认，而不是反复提交。
 
 ## 环境要求
 
@@ -65,6 +80,9 @@ pnpm run test:e2e
 # 仅生成免打包目录（用于本地冒烟验证）
 pnpm run package:dir
 
+# 实际启动未安装程序，核查资源、React 界面、IPC 和正常退出
+node scripts/package-smoke.mjs
+
 # 构建 Windows 安装包（NSIS Setup）与绿色便携版（Portable）
 pnpm run package:win
 
@@ -80,6 +98,8 @@ pnpm run package:linux
 ## GitHub Actions 自动打包与发布 Releases
 
 仓库已配置自动化发布工作流 [`.github/workflows/release.yml`](.github/workflows/release.yml)，在推送至 `main` 分支（或手动触发 `workflow_dispatch`）时自动执行：
+
+普通提交与 PR 另由 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 独立执行 `verify`，并在 Windows 执行 E2E、未安装目录构建与真实启动冒烟，不受版本发布门禁控制。发布流程在 `verify` 后执行 E2E，每个平台安装包生成后再执行原生启动冒烟；Linux 保持 Chromium 沙箱开启。
 
 1. **新版本号门禁检查**：自动读取 `package.json` 的 `version` 并与仓库已有 Git Tag 对比，仅当版本号为合法 SemVer、对应标签 `v<version>` 尚未存在且严格高于仓库最新历史版本标签时，才触发后续构建与打包；若未升级版本号，将直接跳过打包。
 2. **代码校验与跨平台免签名构建**：通过 `pnpm run verify`（类型检查、Lint、单元测试、生产构建）后，免签名并行打包 Windows（NSIS 安装包 + 绿色便携版）、macOS（arm64 / x64 DMG）与 Linux（x64 AppImage + deb）安装包，并生成 `SHA256SUMS.txt`。
@@ -115,3 +135,8 @@ tests/
 - `settings.json`：定时、Cloudflare、托盘与通知设置
 - `daily-status.json`：按自然日记录的签到状态账本
 - `runs.json`：历史执行批次与步骤日志
+- `recovery.json`：账号级未完成目标、执行阶段与人工队列
+- `migration-checkpoint.json`：本机迁移前恢复检查点（可能含本机密码密文，不导出）
+- `*.bak` / `*.corrupt-*`：最近有效备份与隔离保留的损坏文件
+
+本轮验收矩阵与限制见 [`docs/testing/2026-12-11-reliability.md`](docs/testing/2026-12-11-reliability.md)。
