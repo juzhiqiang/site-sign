@@ -17,6 +17,8 @@ export type SiteRunStatus =
   | 'success'
   | 'already_signed'
   | 'failed'
+  | 'unverified'
+  | 'interrupted'
   | 'cancelled'
 
 export type IdentityAuthStatus = 'unknown' | 'checking' | 'authenticated' | 'unauthenticated'
@@ -141,6 +143,17 @@ export type RecipeStep =
   | { type: 'login' }
   | { type: 'assert_text'; keywords: string[] }
 
+export interface JsonResponseAssertion {
+  jsonPath: string
+  equals: string | number | boolean | null
+}
+
+export interface SiteTemplateSource {
+  presetId: string
+  version: number
+  baseline: Record<string, unknown>
+}
+
 export interface CheckinRule {
   mode: CheckinActionMode
   buttonSelector?: string
@@ -149,6 +162,7 @@ export interface CheckinRule {
   fetchMethod?: 'GET' | 'POST'
   fetchHeaders?: Record<string, string>
   fetchBody?: string
+  responseAssertion?: JsonResponseAssertion
   /** Optional header extracted from localStorage, e.g. New-Api-User from user.id */
   extractNewApiUserHeader?: boolean
   successKeywords: string[]
@@ -171,6 +185,7 @@ export interface SiteConfig {
   partition?: string
   cfAutoWaitSeconds?: number
   notes?: string
+  template?: SiteTemplateSource
   loginRule: LoginRule
   checkinRule: CheckinRule
   /** Optional multi-account list; empty/omitted uses site-level default account */
@@ -200,6 +215,7 @@ export interface SiteUpsertInput {
   partition?: string
   cfAutoWaitSeconds?: number
   notes?: string
+  template?: SiteTemplateSource
   loginRule: Omit<LoginRule, 'encryptedPassword' | 'hasPassword'> & {
     /** Plaintext password provided only on create/update; omitted or empty keeps existing password */
     password?: string
@@ -290,7 +306,7 @@ export interface SiteRunResult {
 
 export interface RunRecord {
   id: string
-  trigger: 'manual_all' | 'manual_single' | 'resume_skipped' | 'scheduled' | 'catchup'
+  trigger: 'manual_all' | 'manual_single' | 'resume_skipped' | 'scheduled' | 'catchup' | 'selected' | 'recovery'
   date: string
   startedAt: string
   finishedAt?: string
@@ -306,7 +322,27 @@ export interface ManualQueueItem {
   url: string
   reason: string
   queuedAt: string
+  stage?: 'before_submit' | 'after_submit' | 'unknown'
 }
+
+export interface RunRecoveryState {
+  runId: string
+  trigger: RunRecord['trigger']
+  date: string
+  startedAt: string
+  targets: Array<{ siteId: string; accountId?: string }>
+  completedKeys: string[]
+  manualQueue: ManualQueueItem[]
+}
+
+export interface BackupPreview {
+  version: number
+  entries: Array<{ name: string; siteUrl: string; action: 'add' | 'update' }>
+  settingsChanged: boolean
+  errors: string[]
+}
+
+export type BackupConflictPolicy = 'update' | 'skip'
 
 export interface AppSettings {
   scheduleEnabled: boolean
@@ -413,6 +449,8 @@ export interface AppSnapshot {
   runs: RunRecord[]
   nextScheduledTime?: string
   embeddedBrowser: EmbeddedBrowserState
+  recovery?: RunRecoveryState
+  storageWarnings?: string[]
 }
 
 export interface SitePreset {
@@ -421,6 +459,7 @@ export interface SitePreset {
   summary: string
   authType: AuthType
   template: Omit<SiteUpsertInput, 'id'>
+  version?: number
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {

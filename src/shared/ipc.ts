@@ -1,6 +1,8 @@
 import type {
   AppSettings,
   AppSnapshot,
+  BackupConflictPolicy,
+  BackupPreview,
   EmbeddedBrowserBounds,
   EmbeddedBrowserState,
   IdentityProvider,
@@ -22,6 +24,13 @@ export const IPC_CHANNELS = {
   OPEN_IDENTITY_LOGIN: 'sitesign:open-identity-login',
   RUN_ALL: 'sitesign:run-all',
   RUN_SINGLE: 'sitesign:run-single',
+  RUN_SELECTED: 'sitesign:run-selected',
+  RUN_ACCOUNT: 'sitesign:run-account',
+  TOGGLE_SELECTED: 'sitesign:toggle-selected',
+  EXPORT_BACKUP: 'sitesign:export-backup',
+  PREVIEW_BACKUP: 'sitesign:preview-backup',
+  IMPORT_BACKUP: 'sitesign:import-backup',
+  RESTORE_CHECKPOINT: 'sitesign:restore-checkpoint',
   DRY_RUN_SITE: 'sitesign:dry-run-site',
   RESUME_SKIPPED: 'sitesign:resume-skipped',
   OPEN_MANUAL_QUEUE_ITEM: 'sitesign:open-manual-queue-item',
@@ -56,6 +65,9 @@ export interface SiteSignApi {
   openIdentityLogin(provider: IdentityProvider): Promise<IdentityState>
   runAll(): Promise<void>
   runSingle(siteId: string): Promise<void>
+  runSelected(siteIds: string[], failedOnly?: boolean): Promise<void>
+  runAccount(siteId: string, accountId: string): Promise<void>
+  toggleSelected(siteIds: string[], enabled: boolean): Promise<void>
   dryRunSite(input: SiteUpsertInput): Promise<SiteRunResult>
   resumeSkipped(provider?: IdentityProvider): Promise<void>
   openManualQueueItem(siteId: string, accountId?: string): Promise<void>
@@ -75,6 +87,10 @@ export interface SiteSignApi {
   clearLogs(): Promise<void>
   readEvidenceImage(fileName: string): Promise<string | null>
   exportSites(): Promise<string>
+  exportBackup(): Promise<string>
+  previewBackup(jsonText: string): Promise<BackupPreview>
+  importBackup(jsonText: string, policy: BackupConflictPolicy): Promise<{ imported: number; updated: number }>
+  restoreBackupCheckpoint(): Promise<void>
   importSites(jsonText: string): Promise<{ imported: number; updated?: number }>
   onProgress(listener: (event: LiveProgressEvent) => void): () => void
 }
