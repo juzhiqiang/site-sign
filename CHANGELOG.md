@@ -2,6 +2,17 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.2.0] - 2026-12-12
+
+### Added
+- **登录前自定义动作链（`loginRule.preLoginSteps`）**：
+  - 在站点编辑抽屉的 OAuth（Linux.do / GitHub）与账号密码配置区新增可折叠的「登录前动作链」可视化编辑器（支持可视化步骤与 JSON 源码双向切换，内置「展开登录模板」），支持 `click`（含 `optional` 跳过）、`wait`、`fill`、`extract_text`、`goto` 五类步骤；
+  - 仅在未登录、会话失效或退登重进时于登录页按顺序执行，可先关闭公告弹窗、展开折叠登录面板或切换登录方式 Tab，再无缝衔接内置 OAuth 自动授权或本地加密账号密码提交（密码仍全程走加密凭证，不进入动作链或导出备份）；
+  - 与所有签到模式（`click`、`fetch`、`visit`、`steps`、`manual`）正交组合，并在导入导出与主进程 IPC 深层校验中复用 URL 协议白名单与敏感值脱敏边界。
+
+### Fixed
+- 修复全流程动作链（`steps`）仅在第一步为 `login` / `logout` 时才交出鉴权控制权的限制：现在只要 `steps` 中任意位置包含 `login` 或 `logout` 步骤，引擎均不再提前抢跑内置登录，允许先执行前置点击/等待步骤再触发登录。
+
 ## [1.1.0] - 2026-12-11
 
 ### Added
