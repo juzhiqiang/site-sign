@@ -45,6 +45,40 @@ function headers(value: unknown): void {
   )
     throw new Error('请求头必须为文本对象')
 }
+function validateStepsArray(
+  steps: unknown,
+  allowedTypes: readonly string[],
+  maxLength: number,
+  label: string
+): void {
+  if (steps === undefined) return
+  if (!Array.isArray(steps) || steps.length > maxLength) throw new Error(label + '无效')
+  for (const step of steps) {
+    if (!isRecord(step) || !allowedTypes.includes(String(step.type)))
+      throw new Error(label + '步骤类型无效')
+    for (const key of ['selector', 'text', 'value', 'body', 'saveAs', 'regex']) text(step[key], key)
+    if (step.type === 'goto' || step.type === 'fetch') reference(step.url, '步骤地址')
+    if (step.type === 'goto' || step.type === 'fetch') text(step.url, '步骤地址', true)
+    if (step.type === 'fetch') {
+      enumField(step, 'method', ['GET', 'POST'])
+      headers(step.headers)
+    }
+    booleanFields(step, ['waitCf', 'optional', 'copyToClipboard', 'extractNewApiUserHeader'])
+    if (
+      step.type === 'wait' &&
+      (typeof step.ms !== 'number' ||
+        !Number.isFinite(step.ms) ||
+        step.ms < 0 ||
+        step.ms > 3_600_000)
+    )
+      throw new Error('等待时间无效')
+    if (
+      step.type === 'assert_text' &&
+      (!Array.isArray(step.keywords) || step.keywords.some((k) => typeof k !== 'string'))
+    )
+      throw new Error('步骤关键词无效')
+  }
+}
 export function validateSiteInput(value: unknown): asserts value is SiteUpsertInput {
   if (!isRecord(value)) throw new Error('站点配置必须为对象')
   for (const key of ['id', 'partition', 'notes']) text(value[key], key)
@@ -80,6 +114,12 @@ export function validateSiteInput(value: unknown): asserts value is SiteUpsertIn
     (!Array.isArray(redirects) || redirects.some((item) => typeof item !== 'string'))
   )
     throw new Error('登录跳转规则无效')
+  validateStepsArray(
+    value.loginRule.preLoginSteps,
+    ['goto', 'wait', 'click', 'fill', 'extract_text'],
+    100,
+    '登录前动作链'
+  )
   if (!['click', 'visit', 'fetch', 'steps', 'manual'].includes(String(value.checkinRule.mode)))
     throw new Error('签到模式无效')
   for (const key of ['successKeywords', 'alreadySignedKeywords', 'failureKeywords']) {
@@ -169,48 +209,12 @@ export function validateSiteInput(value: unknown): asserts value is SiteUpsertIn
     )
       throw new Error('模板来源版本或基线无效')
   }
-  if (value.steps !== undefined) {
-    if (!Array.isArray(value.steps) || value.steps.length > 500) throw new Error('动作链无效')
-    for (const step of value.steps) {
-      if (
-        !isRecord(step) ||
-        ![
-          'goto',
-          'wait',
-          'click',
-          'fill',
-          'fetch',
-          'logout',
-          'login',
-          'assert_text',
-          'extract_text'
-        ].includes(String(step.type))
-      )
-        throw new Error('动作链步骤类型无效')
-      for (const key of ['selector', 'text', 'value', 'body', 'saveAs', 'regex'])
-        text(step[key], key)
-      if (step.type === 'goto' || step.type === 'fetch') reference(step.url, '步骤地址')
-      if (step.type === 'goto' || step.type === 'fetch') text(step.url, '步骤地址', true)
-      if (step.type === 'fetch') {
-        enumField(step, 'method', ['GET', 'POST'])
-        headers(step.headers)
-      }
-      booleanFields(step, ['waitCf', 'optional', 'copyToClipboard', 'extractNewApiUserHeader'])
-      if (
-        step.type === 'wait' &&
-        (typeof step.ms !== 'number' ||
-          !Number.isFinite(step.ms) ||
-          step.ms < 0 ||
-          step.ms > 3_600_000)
-      )
-        throw new Error('等待时间无效')
-      if (
-        step.type === 'assert_text' &&
-        (!Array.isArray(step.keywords) || step.keywords.some((k) => typeof k !== 'string'))
-      )
-        throw new Error('步骤关键词无效')
-    }
-  }
+  validateStepsArray(
+    value.steps,
+    ['goto', 'wait', 'click', 'fill', 'fetch', 'logout', 'login', 'assert_text', 'extract_text'],
+    500,
+    '动作链'
+  )
 }
 export function validateSettingsPatch(value: unknown): asserts value is Partial<AppSettings> {
   if (!isRecord(value)) throw new Error('设置必须为对象')

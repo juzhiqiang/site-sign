@@ -319,15 +319,17 @@
   accent-color: var(--accent-primary);
 }
 
-/* Collapsible advanced closed-loop rules inside drawer */
-.advanced-disclosure {
+/* Collapsible advanced closed-loop rules & pre-login steps inside drawer */
+.advanced-disclosure,
+.pre-login-disclosure {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background-color: var(--surface-subtle);
   padding: 12px 14px;
 }
 
-.advanced-summary {
+.advanced-summary,
+.pre-login-summary {
   cursor: pointer;
   font-size: var(--text-sm);
   font-weight: 600;
@@ -338,22 +340,26 @@
   justify-content: space-between;
 }
 
-.advanced-summary::-webkit-details-marker {
+.advanced-summary::-webkit-details-marker,
+.pre-login-summary::-webkit-details-marker {
   display: none;
 }
 
-.advanced-summary::after {
+.advanced-summary::after,
+.pre-login-summary::after {
   content: '展开';
   font-size: var(--text-sm);
   font-weight: 400;
   color: var(--accent-link);
 }
 
-.advanced-disclosure[open] .advanced-summary::after {
+.advanced-disclosure[open] .advanced-summary::after,
+.pre-login-disclosure[open] .pre-login-summary::after {
   content: '收起';
 }
 
-.advanced-body {
+.advanced-body,
+.pre-login-body {
   margin-top: 14px;
   padding-top: 14px;
   border-top: 1px solid var(--border-subtle);

@@ -1,6 +1,7 @@
-import type { RecipeStep } from './types'
+import type { PreLoginStep, RecipeStep } from './types'
 
 export type RecipeStepType = RecipeStep['type']
+export type PreLoginStepType = PreLoginStep['type']
 
 export interface RecipeStepMeta {
   type: RecipeStepType
@@ -20,7 +21,44 @@ export const RECIPE_STEP_METAS: RecipeStepMeta[] = [
   { type: 'login', label: '执行登录 (login)', summary: '按站点认证模式触发自动登录' }
 ]
 
+const PRE_LOGIN_TYPE_ORDER: PreLoginStepType[] = ['click', 'wait', 'fill', 'extract_text', 'goto']
+
+export const PRE_LOGIN_STEP_METAS: Array<{
+  type: PreLoginStepType
+  label: string
+  summary: string
+}> = PRE_LOGIN_TYPE_ORDER.map((type) => {
+  const found = RECIPE_STEP_METAS.find((m) => m.type === type)!
+  return { type, label: found.label, summary: found.summary }
+})
+
 const VALID_STEP_TYPES = new Set<string>(RECIPE_STEP_METAS.map((m) => m.type))
+const VALID_PRE_LOGIN_STEP_TYPES = new Set<string>(PRE_LOGIN_TYPE_ORDER)
+
+export const PRE_LOGIN_COLLAPSIBLE_TEMPLATE: PreLoginStep[] = [
+  { type: 'click', text: '展开登录方式', optional: true },
+  { type: 'wait', ms: 300 }
+]
+
+export function createDefaultPreLoginStep(type: PreLoginStepType): PreLoginStep {
+  switch (type) {
+    case 'click':
+      return { type: 'click', text: '展开登录方式', optional: true }
+    case 'wait':
+      return { type: 'wait', ms: 300 }
+    case 'fill':
+      return { type: 'fill', selector: 'input[name="domain"]', value: '' }
+    case 'extract_text':
+      return { type: 'extract_text', selector: '.notice', saveAs: 'copied' }
+    case 'goto':
+      return { type: 'goto', url: '/login', waitCf: true }
+  }
+}
+
+export function recipeStepsManageAuth(steps?: RecipeStep[]): boolean {
+  if (!steps || steps.length === 0) return false
+  return steps.some((step) => step.type === 'login' || step.type === 'logout')
+}
 
 export const PHRASE_MODAL_RECIPE_TEMPLATE: RecipeStep[] = [
   { type: 'click', text: '立即签到' },
@@ -110,6 +148,51 @@ export function parseRecipeStepsJson(
     steps.push(item as RecipeStep)
   }
   return { ok: true, steps }
+}
+
+export function parsePreLoginStepsJson(
+  jsonText: string
+): { ok: true; steps: PreLoginStep[] } | { ok: false; error: string } {
+  const trimmed = jsonText.trim()
+  if (!trimmed) {
+    return { ok: true, steps: [] }
+  }
+  let raw: unknown
+  try {
+    raw = JSON.parse(trimmed)
+  } catch {
+    return { ok: false, error: '登录前动作链 (preLoginSteps) JSON 格式有误，请检查语法' }
+  }
+  if (!Array.isArray(raw)) {
+    return { ok: false, error: '登录前动作链 (preLoginSteps) 必须是合法 JSON 数组' }
+  }
+  const steps: PreLoginStep[] = []
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i]
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return { ok: false, error: `登录前第 ${i + 1} 步必须是对象` }
+    }
+    const type = (item as { type?: unknown }).type
+    if (typeof type !== 'string' || !VALID_PRE_LOGIN_STEP_TYPES.has(type)) {
+      return {
+        ok: false,
+        error: `登录前第 ${i + 1} 步不支持类型 "${String(type ?? '')}"（仅允许 click / wait / fill / extract_text / goto）`
+      }
+    }
+    steps.push(item as PreLoginStep)
+  }
+  return { ok: true, steps }
+}
+
+export function validatePreLoginSteps(steps: PreLoginStep[]): string | null {
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i]
+    if (!VALID_PRE_LOGIN_STEP_TYPES.has(step.type)) {
+      return `登录前第 ${i + 1} 步不支持类型 "${step.type}"`
+    }
+  }
+  const err = validateRecipeSteps(steps)
+  return err ? `登录前动作链：${err}` : null
 }
 
 export function validateRecipeSteps(steps: RecipeStep[]): string | null {

@@ -2,11 +2,16 @@ import { useState } from 'react'
 import { ArrowDown, ArrowUp, Code2, Copy, ListOrdered, Plus, Sparkles, Trash2 } from 'lucide-react'
 import {
   PHRASE_MODAL_RECIPE_TEMPLATE,
+  PRE_LOGIN_COLLAPSIBLE_TEMPLATE,
+  PRE_LOGIN_STEP_METAS,
   RECIPE_STEP_METAS,
+  createDefaultPreLoginStep,
   createDefaultRecipeStep,
   moveRecipeStep,
+  parsePreLoginStepsJson,
   parseRecipeStepsJson,
   serializeRecipeSteps,
+  type PreLoginStepType,
   type RecipeStepType
 } from '../../../shared/recipe-utils'
 import type { RecipeStep } from '../../../shared/types'
@@ -15,29 +20,42 @@ import { joinKeywords, splitKeywords } from './form-model'
 interface RecipeStepsEditorProps {
   stepsJson: string
   onChange: (nextJson: string) => void
+  variant?: 'checkin' | 'pre_login'
 }
 
-export function RecipeStepsEditor({ stepsJson, onChange }: RecipeStepsEditorProps) {
+export function RecipeStepsEditor({
+  stepsJson,
+  onChange,
+  variant = 'checkin'
+}: RecipeStepsEditorProps) {
+  const isPreLogin = variant === 'pre_login'
   const [editorMode, setEditorMode] = useState<'visual' | 'json'>('visual')
   const [newStepType, setNewStepType] = useState<RecipeStepType>('click')
 
-  const parsed = parseRecipeStepsJson(stepsJson)
-  const steps = parsed.ok ? parsed.steps : []
+  const availableMetas = isPreLogin ? PRE_LOGIN_STEP_METAS : RECIPE_STEP_METAS
+  const parsed = isPreLogin ? parsePreLoginStepsJson(stepsJson) : parseRecipeStepsJson(stepsJson)
+  const steps: RecipeStep[] = parsed.ok ? parsed.steps : []
+  const prefix = isPreLogin ? 'pre-login' : 'recipe'
 
   const commitSteps = (next: RecipeStep[]): void => {
     onChange(serializeRecipeSteps(next))
   }
+
+  const makeDefaultStep = (type: RecipeStepType): RecipeStep =>
+    isPreLogin
+      ? createDefaultPreLoginStep(type as PreLoginStepType)
+      : createDefaultRecipeStep(type)
 
   const updateStepAt = (index: number, nextStep: RecipeStep): void => {
     commitSteps(steps.map((step, i) => (i === index ? nextStep : step)))
   }
 
   const handleTypeChange = (index: number, nextType: RecipeStepType): void => {
-    updateStepAt(index, createDefaultRecipeStep(nextType))
+    updateStepAt(index, makeDefaultStep(nextType))
   }
 
   const handleAddStep = (): void => {
-    commitSteps([...steps, createDefaultRecipeStep(newStepType)])
+    commitSteps([...steps, makeDefaultStep(newStepType)])
   }
 
   const handleDuplicateStep = (index: number): void => {
@@ -47,27 +65,37 @@ export function RecipeStepsEditor({ stepsJson, onChange }: RecipeStepsEditorProp
     commitSteps(next)
   }
 
-  const handleInsertPhraseTemplate = (): void => {
-    const clone = PHRASE_MODAL_RECIPE_TEMPLATE.map((s) => JSON.parse(JSON.stringify(s)) as RecipeStep)
+  const handleInsertTemplate = (): void => {
+    const source = isPreLogin ? PRE_LOGIN_COLLAPSIBLE_TEMPLATE : PHRASE_MODAL_RECIPE_TEMPLATE
+    const clone = source.map((s) => JSON.parse(JSON.stringify(s)) as RecipeStep)
     commitSteps(clone)
   }
 
   return (
-    <div className="recipe-editor" data-testid="recipe-steps-editor">
+    <div
+      className="recipe-editor"
+      data-testid={isPreLogin ? 'pre-login-steps-editor' : 'recipe-steps-editor'}
+    >
       <div className="recipe-editor-head">
         <div className="recipe-editor-title">
-          <span className="field-label">自定义动作链 (Recipe DSL)</span>
+          <span className="field-label">
+            {isPreLogin ? '登录前动作链 (preLoginSteps)' : '自定义动作链 (Recipe DSL)'}
+          </span>
           {parsed.ok && steps.length > 0 && (
             <span className="field-hint tabular">共 {steps.length} 步</span>
           )}
         </div>
 
-        <div className="recipe-mode-switch" role="group" aria-label="动作链编辑模式">
+        <div
+          className="recipe-mode-switch"
+          role="group"
+          aria-label={isPreLogin ? '登录前动作链编辑模式' : '动作链编辑模式'}
+        >
           <button
             type="button"
             className={`recipe-mode-btn${editorMode === 'visual' ? ' active' : ''}`}
             onClick={() => setEditorMode('visual')}
-            data-testid="btn-recipe-mode-visual"
+            data-testid={`btn-${prefix}-mode-visual`}
           >
             <ListOrdered size={14} strokeWidth={2} />
             可视化步骤
@@ -76,7 +104,7 @@ export function RecipeStepsEditor({ stepsJson, onChange }: RecipeStepsEditorProp
             type="button"
             className={`recipe-mode-btn${editorMode === 'json' ? ' active' : ''}`}
             onClick={() => setEditorMode('json')}
-            data-testid="btn-recipe-mode-json"
+            data-testid={`btn-${prefix}-mode-json`}
           >
             <Code2 size={14} strokeWidth={2} />
             JSON 源码
@@ -87,13 +115,17 @@ export function RecipeStepsEditor({ stepsJson, onChange }: RecipeStepsEditorProp
       {editorMode === 'json' ? (
         <div className="field">
           <textarea
-            id="steps-json"
+            id={isPreLogin ? 'pre-login-steps-json' : 'steps-json'}
             className="textarea-input mono-input"
-            rows={8}
+            rows={isPreLogin ? 5 : 8}
             value={stepsJson}
             onChange={(e) => onChange(e.target.value)}
-            placeholder='[{"type":"click","text":"签到"},{"type":"wait","ms":600},{"type":"extract_text","selector":".modal code","saveAs":"copied"},{"type":"fill","selector":".modal input","value":"{{copied}}"},{"type":"click","text":"确认"},{"type":"assert_text","keywords":["签到成功","已签到"]}]'
-            data-testid="textarea-steps-json"
+            placeholder={
+              isPreLogin
+                ? '[{"type":"click","text":"展开登录方式","optional":true},{"type":"wait","ms":300}]'
+                : '[{"type":"click","text":"签到"},{"type":"wait","ms":600},{"type":"extract_text","selector":".modal code","saveAs":"copied"},{"type":"fill","selector":".modal input","value":"{{copied}}"},{"type":"click","text":"确认"},{"type":"assert_text","keywords":["签到成功","已签到"]}]'
+            }
+            data-testid={isPreLogin ? 'textarea-pre-login-steps-json' : 'textarea-steps-json'}
           />
           {!parsed.ok && (
             <span className="field-hint recipe-error-text">{parsed.error}</span>
@@ -115,16 +147,20 @@ export function RecipeStepsEditor({ stepsJson, onChange }: RecipeStepsEditorProp
           {steps.length === 0 ? (
             <div className="recipe-empty-box">
               <span className="field-hint">
-                尚未添加动作步骤。可逐条添加点击、提取文本、填表与断言，或一键载入口令弹窗模板。
+                {isPreLogin
+                  ? '仅在未登录、掉登或退登重进时在登录页执行，适合先点展开折叠区、切换登录 Tab 或关闭公告弹窗；完成后自动继续 OAuth 或账密登录。'
+                  : '尚未添加动作步骤。可逐条添加点击、提取文本、填表与断言，或一键载入口令弹窗模板。'}
               </span>
               <button
                 type="button"
                 className="btn-secondary"
-                onClick={handleInsertPhraseTemplate}
-                data-testid="btn-insert-phrase-template"
+                onClick={handleInsertTemplate}
+                data-testid={
+                  isPreLogin ? 'btn-insert-pre-login-template' : 'btn-insert-phrase-template'
+                }
               >
                 <Sparkles size={14} strokeWidth={2} />
-                插入口令弹窗模板
+                {isPreLogin ? '插入展开登录模板' : '插入口令弹窗模板'}
               </button>
             </div>
           ) : (
@@ -133,20 +169,20 @@ export function RecipeStepsEditor({ stepsJson, onChange }: RecipeStepsEditorProp
                 <div
                   key={idx}
                   className="recipe-step-card"
-                  data-testid="recipe-step-card"
+                  data-testid={`${prefix}-step-card`}
                 >
                   <div className="recipe-step-head">
                     <div className="recipe-step-head-left">
                       <span className="recipe-step-index tabular">#{idx + 1}</span>
                       <select
                         className="select-input recipe-step-type-select"
-                        aria-label={`第 ${idx + 1} 步操作类型`}
+                        aria-label={`${isPreLogin ? '登录前' : ''}第 ${idx + 1} 步操作类型`}
                         value={step.type}
                         onChange={(e) =>
                           handleTypeChange(idx, e.target.value as RecipeStepType)
                         }
                       >
-                        {RECIPE_STEP_METAS.map((meta) => (
+                        {availableMetas.map((meta) => (
                           <option key={meta.type} value={meta.type}>
                             {meta.label}
                           </option>
@@ -441,12 +477,12 @@ export function RecipeStepsEditor({ stepsJson, onChange }: RecipeStepsEditorProp
           <div className="recipe-add-bar">
             <select
               className="select-input recipe-add-select"
-              aria-label="选择要添加的步骤类型"
+              aria-label={isPreLogin ? '选择要添加的登录前步骤类型' : '选择要添加的步骤类型'}
               value={newStepType}
               onChange={(e) => setNewStepType(e.target.value as RecipeStepType)}
-              data-testid="select-new-recipe-step"
+              data-testid={`select-new-${prefix}-step`}
             >
-              {RECIPE_STEP_METAS.map((meta) => (
+              {availableMetas.map((meta) => (
                 <option key={meta.type} value={meta.type}>
                   {meta.label}
                 </option>
@@ -456,7 +492,7 @@ export function RecipeStepsEditor({ stepsJson, onChange }: RecipeStepsEditorProp
               type="button"
               className="btn-secondary recipe-add-btn"
               onClick={handleAddStep}
-              data-testid="btn-add-recipe-step"
+              data-testid={`btn-add-${prefix}-step`}
             >
               <Plus size={14} strokeWidth={2} />
               添加步骤
@@ -465,10 +501,12 @@ export function RecipeStepsEditor({ stepsJson, onChange }: RecipeStepsEditorProp
               <button
                 type="button"
                 className="btn-ghost"
-                onClick={handleInsertPhraseTemplate}
-                title="替换为口令确认弹窗常用步骤链"
+                onClick={handleInsertTemplate}
+                title={
+                  isPreLogin ? '替换为展开折叠登录区常用步骤' : '替换为口令确认弹窗常用步骤链'
+                }
               >
-                口令模板
+                {isPreLogin ? '展开模板' : '口令模板'}
               </button>
             )}
           </div>

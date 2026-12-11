@@ -27,6 +27,9 @@ describe('deep runtime site validation', () => {
     { template: { presetId: 'preset', version: -1, baseline: {} } },
     { steps: [{ type: 'goto', url: 42 }] },
     { steps: [{ type: 'fetch', url: '/checkin', method: 'PUT' }] },
+    { loginRule: { preLoginSteps: [{ type: 'login' }] } },
+    { loginRule: { preLoginSteps: [{ type: 'goto', url: 'javascript:alert(1)' }] } },
+    { loginRule: { preLoginSteps: [{ type: 'wait', ms: -5 }] } },
     {
       accounts: [
         { id: 'same', label: 'A', authType: 'password', enabled: true },
@@ -35,5 +38,20 @@ describe('deep runtime site validation', () => {
     }
   ])('rejects malformed nested fields %#', (patch) => {
     expect(() => validateSiteInput({ ...site, ...patch })).toThrow()
+  })
+
+  it('accepts valid loginRule.preLoginSteps', () => {
+    expect(() =>
+      validateSiteInput({
+        ...site,
+        loginRule: {
+          preLoginSteps: [
+            { type: 'click', text: '展开登录', optional: true },
+            { type: 'wait', ms: 300 },
+            { type: 'goto', url: '/auth/custom', waitCf: true }
+          ]
+        }
+      })
+    ).not.toThrow()
   })
 })

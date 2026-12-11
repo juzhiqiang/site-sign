@@ -15,6 +15,7 @@ export interface MockSitesStats {
   recipeCheckins: number
   modalTermsCheckins: number
   accordionPwdCheckins: number
+  customPreloginCheckins: number
 }
 
 export interface MockSitesHarness {
@@ -102,7 +103,8 @@ export async function startMockSitesServer(): Promise<MockSitesHarness> {
     directHttpCheckins: 0,
     recipeCheckins: 0,
     modalTermsCheckins: 0,
-    accordionPwdCheckins: 0
+    accordionPwdCheckins: 0,
+    customPreloginCheckins: 0
   }
   let freshRewardQuota = 1_000_000 // $2.00 initial quota (unitDivisor 500000)
 
@@ -881,6 +883,76 @@ export async function startMockSitesServer(): Promise<MockSitesHarness> {
       return
     }
 
+    // --- Site M: Custom non-standard pre-login toggle (requires loginRule.preLoginSteps) ---
+    if (url.pathname === '/custom-prelogin/checkin') {
+      if (!cookies['custom_prelogin_authed']) {
+        redirect(res, '/custom-prelogin/sign-in')
+        return
+      }
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>自定义前置登录签到页</title></head>
+<body>
+  <h1>自定义前置登录控制台</h1>
+  <button type="button" id="cp-checkin-btn">立即签到</button>
+  <div id="cp-result"></div>
+  <script>
+    document.getElementById('cp-checkin-btn').addEventListener('click', async () => {
+      await fetch('/custom-prelogin/api/checkin', { method: 'POST' });
+      document.getElementById('cp-result').textContent = '签到成功（自定义前置动作链）';
+    });
+  </script>
+</body>
+</html>`
+      )
+      return
+    }
+
+    if (url.pathname === '/custom-prelogin/sign-in' && req.method === 'GET') {
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>自定义前置登录页</title></head>
+<body>
+  <div id="promo-banner">
+    <button type="button" id="close-promo-btn">知道了</button>
+  </div>
+  <div role="button" tabindex="0" id="custom-entry-tab" style="padding:8px;cursor:pointer;">切换到高级入口</div>
+  <form method="POST" action="/custom-prelogin/sign-in" id="custom-pwd-form" style="display: none;">
+    <input name="account" placeholder="Account" />
+    <input type="password" name="password" placeholder="Password" />
+    <button type="submit">进入控制台</button>
+  </form>
+  <script>
+    document.getElementById('close-promo-btn').addEventListener('click', () => {
+      document.getElementById('promo-banner').style.display = 'none';
+    });
+    document.getElementById('custom-entry-tab').addEventListener('click', () => {
+      document.getElementById('custom-pwd-form').style.display = 'block';
+    });
+  </script>
+</body>
+</html>`
+      )
+      return
+    }
+
+    if (url.pathname === '/custom-prelogin/sign-in' && req.method === 'POST') {
+      redirect(res, '/custom-prelogin/checkin', 'custom_prelogin_authed=1; Path=/custom-prelogin')
+      return
+    }
+
+    if (url.pathname === '/custom-prelogin/api/checkin' && req.method === 'POST') {
+      stats.customPreloginCheckins += 1
+      sendJson(res, 200, { ok: true })
+      return
+    }
+
     // --- Site L: Site-side revoked OAuth client (unauthorized_client) ---
     if (url.pathname === '/faulty-oauth/checkin') {
       redirect(res, '/faulty-oauth/login')
@@ -930,6 +1002,7 @@ export async function startMockSitesServer(): Promise<MockSitesHarness> {
       stats.recipeCheckins = 0
       stats.modalTermsCheckins = 0
       stats.accordionPwdCheckins = 0
+      stats.customPreloginCheckins = 0
       freshRewardQuota = 1_000_000
     },
     close: async () => {

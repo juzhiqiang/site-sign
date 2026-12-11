@@ -172,4 +172,36 @@ describe('site-drawer form-model', () => {
       expect(ok.payload.steps).toHaveLength(4)
     }
   })
+
+  it('validates and round-trips loginRule.preLoginSteps across OAuth and password forms', () => {
+    const form = buildInitialFormState(null)
+    form.name = '折叠登录站'
+    form.siteUrl = 'https://fold.example.com'
+    form.authType = 'linuxdo'
+
+    // Reject disallowed step type inside preLoginStepsJson
+    form.preLoginStepsJson = JSON.stringify([{ type: 'login' }])
+    expect(validateAndBuildSitePayload(form, null).ok).toBe(false)
+
+    // Accept valid click + wait pre-login steps
+    form.preLoginStepsJson = JSON.stringify([
+      { type: 'click', text: '切换登录方式', optional: true },
+      { type: 'wait', ms: 300 }
+    ])
+    const saved = validateAndBuildSitePayload(form, null)
+    expect(saved.ok).toBe(true)
+    if (saved.ok) {
+      expect(saved.payload.loginRule.preLoginSteps).toHaveLength(2)
+      const restored = buildFormFromTemplate(saved.payload, form.presetId)
+      expect(JSON.parse(restored.preLoginStepsJson)).toEqual(saved.payload.loginRule.preLoginSteps)
+    }
+
+    // Manual auth omits preLoginSteps cleanly
+    form.authType = 'manual'
+    const manualRes = validateAndBuildSitePayload(form, null)
+    expect(manualRes.ok).toBe(true)
+    if (manualRes.ok) {
+      expect(manualRes.payload.loginRule.preLoginSteps).toBeUndefined()
+    }
+  })
 })

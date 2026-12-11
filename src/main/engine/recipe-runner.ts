@@ -1,5 +1,6 @@
 import type {
   JsonResponseAssertion,
+  PreLoginStep,
   RecipeStep,
   SiteRunStatus,
   StepLogEntry,
@@ -243,4 +244,102 @@ export async function runRecipeSteps(
   return confirmed
     ? { status: 'success', message: lastMessage, verification: 'action_verified' }
     : final
+}
+
+export type PreLoginRuntimePort = Pick<
+  RecipeRuntimePort,
+  'goto' | 'wait' | 'click' | 'extractText' | 'writeClipboard' | 'fill' | 'log'
+>
+
+export async function runPreLoginSteps(
+  steps: PreLoginStep[],
+  runtime: PreLoginRuntimePort,
+  options: { signal?: AbortSignal } = {}
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (options.signal?.aborted) throw new Error('CANCELLED')
+  if (steps.length === 0) return { ok: true }
+
+  const vars: Record<string, string> = {}
+  const interpolate = (template: string): string =>
+    template.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (match, key: string) =>
+      Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : match
+    )
+
+  for (let i = 0; i < steps.length; i += 1) {
+    if (options.signal?.aborted) throw new Error('CANCELLED')
+    const step = steps[i]
+    const label = `[登录前步骤 ${i + 1}/${steps.length}]`
+
+    switch (step.type) {
+      case 'goto': {
+        runtime.log('info', 'logging_in', `${label} 访问 ${step.url}`)
+        await runtime.goto(step.url, step.waitCf !== false)
+        break
+      }
+      case 'wait': {
+        const ms = Math.min(Math.max(0, step.ms), 15_000)
+        runtime.log('info', 'logging_in', `${label} 等待 ${ms}ms`)
+        await runtime.wait(ms)
+        break
+      }
+      case 'click': {
+        const res = await runtime.click(step.selector, step.text)
+        if (!res.clicked) {
+          if (step.optional) {
+            runtime.log('info', 'logging_in', `${label} 可选元素未出现，已跳过`)
+            break
+          }
+          return {
+            ok: false,
+            error: `${label} 未找到点击目标 (${step.selector || step.text || 'unknown'})`
+          }
+        }
+        runtime.log(
+          'info',
+          'logging_in',
+          `${label} 已点击「${res.matchedLabel || step.text || step.selector}」`
+        )
+        break
+      }
+      case 'extract_text': {
+        if (!runtime.extractText) {
+          return { ok: false, error: `${label} 当前运行环境不支持 extract_text` }
+        }
+        const res = await runtime.extractText(step.selector, step.regex)
+        if (!res.found || !res.text) {
+          return {
+            ok: false,
+            error: `${label} 提取文案失败 (${step.selector}): ${res.error || '未找到文本'}`
+          }
+        }
+        const varName = step.saveAs?.trim() || 'copied'
+        vars[varName] = res.text
+        if (step.copyToClipboard && runtime.writeClipboard) {
+          runtime.writeClipboard(res.text)
+        }
+        runtime.log(
+          'info',
+          'logging_in',
+          `${label} 已提取文案存入 {{${varName}}}: ${res.text.slice(0, 48)}${res.text.length > 48 ? '…' : ''}`
+        )
+        break
+      }
+      case 'fill': {
+        const resolvedValue = interpolate(step.value)
+        const res = await runtime.fill(step.selector, resolvedValue)
+        if (!res.filled) {
+          return {
+            ok: false,
+            error: `${label} 填充输入框失败 (${step.selector}): ${res.error || '未找到元素'}`
+          }
+        }
+        runtime.log('info', 'logging_in', `${label} 已填充字段 ${step.selector}`)
+        break
+      }
+    }
+
+    if (options.signal?.aborted) throw new Error('CANCELLED')
+  }
+
+  return { ok: true }
 }

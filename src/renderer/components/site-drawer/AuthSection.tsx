@@ -1,10 +1,43 @@
+import { useState } from 'react'
+import { parsePreLoginStepsJson } from '../../../shared/recipe-utils'
 import type { SessionScope } from '../../../shared/types'
 import type { DrawerFormState } from './form-model'
+import { RecipeStepsEditor } from './RecipeStepsEditor'
 
 interface AuthSectionProps {
   form: DrawerFormState
   hasSavedPassword: boolean
   onPatch: (patch: Partial<DrawerFormState>) => void
+}
+
+function PreLoginStepsDisclosure({
+  preLoginStepsJson,
+  onChange
+}: {
+  preLoginStepsJson: string
+  onChange: (nextJson: string) => void
+}) {
+  const [initialOpen] = useState(() => Boolean(preLoginStepsJson.trim()))
+  const parsed = parsePreLoginStepsJson(preLoginStepsJson)
+  const stepCount = parsed.ok ? parsed.steps.length : 0
+
+  return (
+    <details
+      className="pre-login-disclosure"
+      open={initialOpen || undefined}
+      data-testid="pre-login-steps-disclosure"
+    >
+      <summary className="pre-login-summary" data-testid="pre-login-steps-summary">
+        <span>
+          登录前动作链（可选 · 展开折叠登录区 / 切 Tab / 关弹窗）
+          {stepCount > 0 ? ` · 已配置 ${stepCount} 步` : ''}
+        </span>
+      </summary>
+      <div className="pre-login-body">
+        <RecipeStepsEditor variant="pre_login" stepsJson={preLoginStepsJson} onChange={onChange} />
+      </div>
+    </details>
+  )
 }
 
 export function AuthSection({ form, hasSavedPassword, onPatch }: AuthSectionProps) {
@@ -53,6 +86,11 @@ export function AuthSection({ form, hasSavedPassword, onPatch }: AuthSectionProp
           />
           <span>遇到 OAuth 授权确认页时自动点击允许授权</span>
         </label>
+
+        <PreLoginStepsDisclosure
+          preLoginStepsJson={form.preLoginStepsJson}
+          onChange={(preLoginStepsJson) => onPatch({ preLoginStepsJson })}
+        />
       </div>
     )
   }
@@ -154,6 +192,11 @@ export function AuthSection({ form, hasSavedPassword, onPatch }: AuthSectionProp
             </select>
           </div>
         </div>
+
+        <PreLoginStepsDisclosure
+          preLoginStepsJson={form.preLoginStepsJson}
+          onChange={(preLoginStepsJson) => onPatch({ preLoginStepsJson })}
+        />
       </div>
     )
   }

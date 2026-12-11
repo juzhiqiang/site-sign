@@ -246,6 +246,11 @@ function isStoredSite(value: unknown): boolean {
       'loggedInSelector'
     ]) &&
     optional(value.loginRule, 'loginRedirectPatterns', isTextList) &&
+    optional(
+      value.loginRule,
+      'preLoginSteps',
+      (steps) => Array.isArray(steps) && steps.every((step) => isRecord(step) && isText(step.type))
+    ) &&
     ['click', 'visit', 'fetch', 'steps', 'manual'].includes(String(value.checkinRule.mode)) &&
     ['successKeywords', 'alreadySignedKeywords', 'failureKeywords'].every((key) =>
       optional(value.checkinRule as Record<string, unknown>, key, isTextList)
@@ -478,7 +483,12 @@ export class AppRepository {
   getSitesRaw(): SiteConfig[] {
     return this.sites.map((s) => ({
       ...s,
-      loginRule: { ...s.loginRule },
+      loginRule: {
+        ...s.loginRule,
+        preLoginSteps: s.loginRule.preLoginSteps
+          ? s.loginRule.preLoginSteps.map((st) => ({ ...st }))
+          : undefined
+      },
       checkinRule: { ...s.checkinRule },
       accounts: s.accounts?.map((a) => ({ ...a })),
       rules: s.rules ? { ...s.rules } : undefined,
@@ -497,7 +507,12 @@ export class AppRepository {
     if (!found) return undefined
     return {
       ...found,
-      loginRule: { ...found.loginRule },
+      loginRule: {
+        ...found.loginRule,
+        preLoginSteps: found.loginRule.preLoginSteps
+          ? found.loginRule.preLoginSteps.map((st) => ({ ...st }))
+          : undefined
+      },
       checkinRule: { ...found.checkinRule },
       accounts: found.accounts?.map((a) => ({ ...a })),
       rules: found.rules ? { ...found.rules } : undefined,
@@ -605,6 +620,10 @@ export class AppRepository {
       template,
       loginRule: {
         ...restLoginRule,
+        preLoginSteps:
+          restLoginRule.preLoginSteps && restLoginRule.preLoginSteps.length > 0
+            ? restLoginRule.preLoginSteps.map((st) => ({ ...st }))
+            : undefined,
         encryptedPassword
       },
       checkinRule: {

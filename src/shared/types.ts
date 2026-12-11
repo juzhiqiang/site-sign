@@ -37,6 +37,8 @@ export interface LoginRule {
   submitSelector?: string
   loggedInSelector?: string
   loginRedirectPatterns?: string[]
+  /** Optional ordered UI actions executed on the login page before clicking OAuth or filling credentials */
+  preLoginSteps?: PreLoginStep[]
 }
 
 /** Per-account entry for multi-account execution on a single site (sites x accounts) */
@@ -142,6 +144,12 @@ export type RecipeStep =
   | { type: 'logout' }
   | { type: 'login' }
   | { type: 'assert_text'; keywords: string[] }
+
+/** Allowed UI steps executed before OAuth/password login (excludes recursive login/logout/check-in steps) */
+export type PreLoginStep = Extract<
+  RecipeStep,
+  { type: 'goto' | 'wait' | 'click' | 'extract_text' | 'fill' }
+>
 
 export interface JsonResponseAssertion {
   jsonPath: string

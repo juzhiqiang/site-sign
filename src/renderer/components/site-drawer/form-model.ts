@@ -1,5 +1,10 @@
 import { SITE_PRESETS } from '../../../shared/presets'
-import { parseRecipeStepsJson, validateRecipeSteps } from '../../../shared/recipe-utils'
+import {
+  parsePreLoginStepsJson,
+  parseRecipeStepsJson,
+  validatePreLoginSteps,
+  validateRecipeSteps
+} from '../../../shared/recipe-utils'
 import { isHttpOrHttpsUrl } from '../../../shared/site-utils'
 import { createTemplateSource, sanitizeTemplateSource } from '../../../shared/template-utils'
 import type {
@@ -7,6 +12,7 @@ import type {
   BalanceVerifyRule,
   CheckinActionMode,
   JsonResponseAssertion,
+  PreLoginStep,
   RecipeStep,
   SessionScope,
   SiteAccountInput,
@@ -45,6 +51,7 @@ export interface DrawerFormState {
   submitSelector: string
   loggedInSelector: string
   loginRedirectPatterns: string
+  preLoginStepsJson: string
   mode: CheckinActionMode
   buttonText: string
   buttonSelector: string
@@ -135,6 +142,10 @@ export function buildFormFromTemplate(
     loginRedirectPatterns: joinKeywords(
       tpl.loginRule.loginRedirectPatterns ?? ['/login', '/signin']
     ),
+    preLoginStepsJson:
+      tpl.loginRule.preLoginSteps && tpl.loginRule.preLoginSteps.length > 0
+        ? JSON.stringify(tpl.loginRule.preLoginSteps, null, 2)
+        : '',
     mode: tpl.checkinRule.mode,
     buttonText: tpl.checkinRule.buttonText ?? '签到',
     buttonSelector: tpl.checkinRule.buttonSelector ?? '',
@@ -219,6 +230,10 @@ export function buildInitialFormState(
       submitSelector: editingSite.loginRule.submitSelector ?? '',
       loggedInSelector: editingSite.loginRule.loggedInSelector ?? '',
       loginRedirectPatterns: joinKeywords(editingSite.loginRule.loginRedirectPatterns),
+      preLoginStepsJson:
+        editingSite.loginRule.preLoginSteps && editingSite.loginRule.preLoginSteps.length > 0
+          ? JSON.stringify(editingSite.loginRule.preLoginSteps, null, 2)
+          : '',
       mode: editingSite.checkinRule.mode,
       buttonText: editingSite.checkinRule.buttonText ?? '',
       buttonSelector: editingSite.checkinRule.buttonSelector ?? '',
@@ -394,6 +409,21 @@ export function validateAndBuildSitePayload(
     }
   }
 
+  let parsedPreLoginSteps: PreLoginStep[] | undefined
+  if (form.authType !== 'manual' && form.preLoginStepsJson.trim()) {
+    const preParsed = parsePreLoginStepsJson(form.preLoginStepsJson)
+    if (!preParsed.ok) {
+      return { ok: false, error: preParsed.error }
+    }
+    const preErr = validatePreLoginSteps(preParsed.steps)
+    if (preErr) {
+      return { ok: false, error: preErr }
+    }
+    if (preParsed.steps.length > 0) {
+      parsedPreLoginSteps = preParsed.steps
+    }
+  }
+
   let parsedSteps: RecipeStep[] | undefined
   if (form.stepsJson.trim()) {
     const stepParsed = parseRecipeStepsJson(form.stepsJson)
@@ -486,7 +516,8 @@ export function validateAndBuildSitePayload(
       submitSelector:
         form.authType === 'password' ? form.submitSelector.trim() || undefined : undefined,
       loggedInSelector: form.loggedInSelector.trim() || undefined,
-      loginRedirectPatterns: splitKeywords(form.loginRedirectPatterns)
+      loginRedirectPatterns: splitKeywords(form.loginRedirectPatterns),
+      preLoginSteps: form.authType !== 'manual' ? parsedPreLoginSteps : undefined
     },
     checkinRule: {
       responseAssertion,

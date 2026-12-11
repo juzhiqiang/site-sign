@@ -851,6 +851,48 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     })
     expect(mock.stats.accordionPwdCheckins).toBe(1)
 
+    // 7b-2: Custom non-standard pre-login toggle configured via visual PreLoginSteps editor in SiteDrawer
+    await mainPage.getByTestId('btn-add-site').click()
+    await expect(mainPage.getByTestId('site-drawer')).toBeVisible()
+    await mainPage.getByTestId('select-auth-type').selectOption('password')
+    await mainPage.getByTestId('input-site-name').fill('自定义前置动作链站')
+    await mainPage
+      .getByTestId('input-site-url')
+      .fill(`${mock.sitesBaseUrl}/custom-prelogin/checkin`)
+    await mainPage
+      .getByTestId('input-login-url')
+      .fill(`${mock.sitesBaseUrl}/custom-prelogin/sign-in`)
+    await mainPage
+      .getByTestId('input-checkin-url')
+      .fill(`${mock.sitesBaseUrl}/custom-prelogin/checkin`)
+    await mainPage.getByTestId('input-username').fill('prelogin-user')
+    await mainPage.getByTestId('input-password').fill('prelogin-pass')
+
+    await mainPage.getByTestId('pre-login-steps-summary').click()
+    await expect(mainPage.getByTestId('pre-login-steps-editor')).toBeVisible()
+    await mainPage.getByTestId('btn-insert-pre-login-template').click()
+    await expect(mainPage.getByTestId('pre-login-step-card')).toHaveCount(2)
+    await mainPage.getByTestId('btn-pre-login-mode-json').click()
+    await mainPage.getByTestId('textarea-pre-login-steps-json').fill(
+      JSON.stringify([
+        { type: 'click', selector: '#close-promo-btn', optional: true },
+        { type: 'click', selector: '#custom-entry-tab' },
+        { type: 'wait', ms: 150 }
+      ])
+    )
+    await mainPage.getByTestId('btn-pre-login-mode-visual').click()
+    await expect(mainPage.getByTestId('pre-login-step-card')).toHaveCount(3)
+
+    await mainPage.getByTestId('btn-dry-run-site').click()
+    await expect(mainPage.getByTestId('dry-run-result')).toBeVisible({ timeout: 20_000 })
+    await expect(mainPage.getByTestId('dry-run-status')).toHaveText('已签到')
+    expect(mock.stats.customPreloginCheckins).toBe(1)
+
+    await mainPage.getByRole('button', { name: '关闭抽屉' }).click()
+    await expect(mainPage.getByRole('heading', { name: '尚有未保存的修改' })).toBeVisible()
+    await mainPage.getByRole('button', { name: '放弃修改', exact: true }).click()
+    await expect(mainPage.getByTestId('site-drawer')).toBeHidden()
+
     // Run 7c: site-side OAuth fault fails fast, shows 站点侧故障, and records failure screenshot evidence
     await mainPage.getByTestId(`btn-run-single-${faultyOAuthSite.id}`).click()
     await expect(mainPage.getByTestId(`site-status-${faultyOAuthSite.id}`)).toHaveText(

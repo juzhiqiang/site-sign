@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
   PHRASE_MODAL_RECIPE_TEMPLATE,
+  PRE_LOGIN_COLLAPSIBLE_TEMPLATE,
+  PRE_LOGIN_STEP_METAS,
   RECIPE_STEP_METAS,
   createDefaultRecipeStep,
   moveRecipeStep,
+  parsePreLoginStepsJson,
   parseRecipeStepsJson,
+  recipeStepsManageAuth,
   serializeRecipeSteps,
+  validatePreLoginSteps,
   validateRecipeSteps
 } from '../../src/shared/recipe-utils'
 
@@ -66,5 +71,43 @@ describe('recipe-utils', () => {
     // Out-of-bounds move returns original reference
     expect(moveRecipeStep(original, 0, -1)).toBe(original)
     expect(moveRecipeStep(original, 2, 1)).toBe(original)
+  })
+
+  it('parses and validates preLoginSteps strictly (rejecting login/logout/fetch/assert_text)', () => {
+    expect(PRE_LOGIN_STEP_METAS.map((m) => m.type)).toEqual([
+      'click',
+      'wait',
+      'fill',
+      'extract_text',
+      'goto'
+    ])
+    expect(validatePreLoginSteps(PRE_LOGIN_COLLAPSIBLE_TEMPLATE)).toBeNull()
+
+    const ok = parsePreLoginStepsJson(JSON.stringify(PRE_LOGIN_COLLAPSIBLE_TEMPLATE))
+    expect(ok.ok).toBe(true)
+
+    const forbidden = parsePreLoginStepsJson(JSON.stringify([{ type: 'login' }]))
+    expect(forbidden.ok).toBe(false)
+
+    const forbiddenFetch = parsePreLoginStepsJson(
+      JSON.stringify([{ type: 'fetch', url: '/api/checkin' }])
+    )
+    expect(forbiddenFetch.ok).toBe(false)
+  })
+
+  it('detects when a recipe steps chain manages auth at any position', () => {
+    expect(recipeStepsManageAuth(undefined)).toBe(false)
+    expect(recipeStepsManageAuth([])).toBe(false)
+    expect(recipeStepsManageAuth([{ type: 'click', text: '签到' }])).toBe(false)
+    expect(recipeStepsManageAuth([{ type: 'login' }, { type: 'click', text: '签到' }])).toBe(true)
+    expect(
+      recipeStepsManageAuth([
+        { type: 'click', text: '展开登录' },
+        { type: 'wait', ms: 300 },
+        { type: 'login' },
+        { type: 'click', text: '签到' }
+      ])
+    ).toBe(true)
+    expect(recipeStepsManageAuth([{ type: 'goto', url: '/login' }, { type: 'logout' }])).toBe(true)
   })
 })

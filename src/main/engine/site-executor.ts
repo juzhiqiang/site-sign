@@ -2,6 +2,7 @@ import fsPromises from 'fs/promises'
 import path from 'path'
 import { type BrowserWindow, clipboard } from 'electron'
 import { classifySiteSideFault, hasInvalidOAuthClientId } from '../../shared/site-utils'
+import { recipeStepsManageAuth } from '../../shared/recipe-utils'
 import { evaluateCheckinResponse } from '../../shared/result-utils'
 import type {
   AppSettings,
@@ -42,7 +43,7 @@ import {
   submitLoginForm,
   tryAutoApproveOAuthConsent
 } from './dom-helpers'
-import { runRecipeSteps } from './recipe-runner'
+import { runPreLoginSteps, runRecipeSteps } from './recipe-runner'
 import { RunnerWindowManager } from './runner-window'
 import {
   clearTargetSiteAuthCookies,
@@ -695,8 +696,7 @@ export class SiteExecutor {
           updateStatus('unverified', message)
           return finish('unverified', message, { verification: 'passive_unverified' })
         }
-        const firstStepType = effectiveSite.steps[0]?.type
-        const recipeManagesAuth = firstStepType === 'logout' || firstStepType === 'login'
+        const recipeManagesAuth = recipeStepsManageAuth(effectiveSite.steps)
         if (
           !recipeManagesAuth &&
           (this.detectNeedsLogin(effectiveSite, page) || effectiveSite.rules?.requireFreshLogin)
@@ -1073,6 +1073,23 @@ export class SiteExecutor {
               `今日已签到 (页面提示: ${page.matchedAlready})`,
               'passive_unverified'
             )
+          }
+          if (
+            clickAttempt === 0 &&
+            !hasLoggedInThisRun &&
+            effectiveSite.loginRule.preLoginSteps?.length &&
+            (effectiveSite.authType === 'linuxdo' ||
+              effectiveSite.authType === 'github' ||
+              effectiveSite.authType === 'password')
+          ) {
+            pushLog(
+              'info',
+              'logging_in',
+              '未找到签到按钮，尝试按登录前动作链执行登录后重试签到'
+            )
+            const loginErrResult = await runLoginAndReturn()
+            if (loginErrResult) return loginErrResult
+            continue
           }
           const msg = `未找到签到按钮 (${effectiveSite.checkinRule.buttonSelector || effectiveSite.checkinRule.buttonText || '签到'})`
           updateStatus('failed', msg)
@@ -1452,6 +1469,37 @@ export class SiteExecutor {
     }
   }
 
+  private async executePreLoginSteps(
+    win: BrowserWindow,
+    site: SiteConfig,
+    waitCf: (targetWin: BrowserWindow, stage: string) => Promise<void>,
+    pushLog: (level: StepLogEntry['level'], phase: SiteRunStatus, message: string) => void,
+    signal: AbortSignal
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    const steps = site.loginRule.preLoginSteps
+    if (!steps || steps.length === 0) return { ok: true }
+    return await runPreLoginSteps(
+      steps,
+      {
+        goto: async (u, doWaitCf) => {
+          const full = resolveTargetUrl(site.siteUrl, u)
+          await this.runner.navigate(win, full)
+          if (doWaitCf) await waitCf(win, `登录前访问 ${sanitizeUrlForLog(full)}`)
+        },
+        wait: (ms) => sleep(ms, signal),
+        click: async (sel, text) => {
+          if (signal.aborted) throw new Error('CANCELLED')
+          return await clickBySelectorOrText(win, sel, text)
+        },
+        extractText: (sel, regex) => extractTextFromSelector(win, sel, regex),
+        writeClipboard: (text) => clipboard.writeText(text),
+        fill: (sel, val) => fillSingleInput(win, sel, val),
+        log: pushLog
+      },
+      { signal }
+    )
+  }
+
   private detectNeedsLogin(
     site: SiteConfig,
     page: { url: string; hasLoggedInSelector: boolean; hasPasswordInput: boolean }
@@ -1557,6 +1605,19 @@ export class SiteExecutor {
             // ignore URL parse error
           }
         }
+      }
+    }
+
+    if (!alreadyOnOAuthFlow && site.loginRule.preLoginSteps?.length) {
+      const preRes = await this.executePreLoginSteps(win, site, waitCf, pushLog, signal)
+      if (!preRes.ok) return preRes.error
+      const postPreUrl = win.webContents.getURL()
+      if (isRedirectedToProviderLogin(postPreUrl, provider)) {
+        return 'provider_auth_required'
+      }
+      if (isOAuthProviderAuthorizeUrl(postPreUrl) || Boolean(this.runner.getActivePopupFor(win))) {
+        alreadyOnOAuthFlow = true
+        pushLog('info', 'logging_in', `登录前动作链已触发 ${label} OAuth 授权跳转`)
       }
     }
 
@@ -1855,6 +1916,11 @@ export class SiteExecutor {
     if (site.loginUrl && !win.webContents.getURL().startsWith(site.loginUrl)) {
       await this.runner.navigate(win, site.loginUrl)
       await waitCf(win, '加载登录页')
+    }
+
+    if (site.loginRule.preLoginSteps?.length) {
+      const preRes = await this.executePreLoginSteps(win, site, waitCf, pushLog, signal)
+      if (!preRes.ok) return preRes.error
     }
 
     let filled = await fillPasswordLoginForm(win, {

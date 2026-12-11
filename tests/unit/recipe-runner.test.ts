@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { runRecipeSteps, type RecipeRuntimePort } from '../../src/main/engine/recipe-runner'
-import type { RecipeStep } from '../../src/shared/types'
+import {
+  runPreLoginSteps,
+  runRecipeSteps,
+  type RecipeRuntimePort
+} from '../../src/main/engine/recipe-runner'
+import type { PreLoginStep, RecipeStep } from '../../src/shared/types'
 
 function createMockRuntime(overrides?: Partial<RecipeRuntimePort>): {
   runtime: RecipeRuntimePort
@@ -244,5 +248,36 @@ describe('Recipe DSL runner', () => {
       'fill:.modal input=今日签到确认口令',
       'click:确认'
     ])
+  })
+
+  it('executes preLoginSteps in order, skips optional misses, and returns clear errors on required misses', async () => {
+    const clickMock = vi
+      .fn()
+      .mockResolvedValueOnce({ clicked: false })
+      .mockResolvedValueOnce({ clicked: true, matchedLabel: '展开登录方式' })
+    const { runtime, calls } = createMockRuntime({
+      click: async (sel, text) => {
+        calls.push(`click:${sel || text}`)
+        return await clickMock(sel, text)
+      }
+    })
+    const steps: PreLoginStep[] = [
+      { type: 'click', text: '关闭公告', optional: true },
+      { type: 'click', text: '展开登录方式' },
+      { type: 'wait', ms: 250 }
+    ]
+
+    const ok = await runPreLoginSteps(steps, runtime)
+    expect(ok).toEqual({ ok: true })
+    expect(calls).toEqual(['click:关闭公告', 'click:展开登录方式', 'wait:250'])
+
+    const failRuntime = createMockRuntime({
+      click: vi.fn(async () => ({ clicked: false }))
+    }).runtime
+    const fail = await runPreLoginSteps([{ type: 'click', selector: '#missing-tab' }], failRuntime)
+    expect(fail.ok).toBe(false)
+    if (!fail.ok) {
+      expect(fail.error).toContain('#missing-tab')
+    }
   })
 })
