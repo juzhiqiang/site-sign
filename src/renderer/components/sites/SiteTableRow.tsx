@@ -48,7 +48,12 @@ function isRowRunning(siteId: string, activeRun: ActiveRunState): boolean {
 function areSiteRowPropsEqual(prev: SiteTableRowProps, next: SiteTableRowProps): boolean {
   if (prev.site !== next.site) return false
   if (prev.selected !== next.selected) return false
-  if (prev.health !== next.health) return false
+  if (
+    prev.health?.consecutiveFailures !== next.health?.consecutiveFailures ||
+    prev.health?.lastFailureReason !== next.health?.lastFailureReason
+  ) {
+    return false
+  }
   if (prev.activeRun.running !== next.activeRun.running) return false
 
   const prevRunning = isRowRunning(prev.site.id, prev.activeRun)

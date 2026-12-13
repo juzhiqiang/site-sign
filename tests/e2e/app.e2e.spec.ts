@@ -1157,10 +1157,20 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
 
     await mainPage.getByTestId('btn-filter-health-attention').click()
     await expect(mainPage.getByTestId(`health-row-${faultyOAuthSite.id}`)).toBeVisible()
+
+    // Manually marking a failing site as signed must clear its consecutive failure streak badge
+    // in BOTH the 7-day Site Health Panel and the main Sites Workspace table
+    await mainPage.evaluate(async (siteId: string) => {
+      const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+      await api.markManualSigned(siteId)
+    }, faultyOAuthSite.id)
+    await expect(mainPage.getByTestId(`health-panel-streak-${faultyOAuthSite.id}`)).toHaveCount(0)
     await mainPage.getByTestId('tab-logs-runs').click()
 
     // 7h. Quick site search in SitesWorkspace (name / URL / empty reset)
     await mainPage.getByRole('tab', { name: '站点工作台' }).click()
+    await expect(mainPage.getByTestId(`site-status-${faultyOAuthSite.id}`)).toHaveText('已签到')
+    await expect(mainPage.getByTestId(`health-streak-badge-${faultyOAuthSite.id}`)).toHaveCount(0)
     const searchInput = mainPage.getByTestId('input-site-search')
     await searchInput.fill('折叠账密')
     await expect(mainPage.getByTestId(`site-row-${accordionSite.id}`)).toBeVisible()

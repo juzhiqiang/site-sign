@@ -317,6 +317,7 @@ export interface RunRecord {
   trigger:
     | 'manual_all'
     | 'manual_single'
+    | 'manual_mark'
     | 'resume_skipped'
     | 'scheduled'
     | 'catchup'

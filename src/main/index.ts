@@ -5,6 +5,7 @@ import { IPC_CHANNELS } from '../shared/ipc'
 import type { LiveProgressEvent } from '../shared/types'
 import { CheckinOrchestrator } from './engine/checkin-orchestrator'
 import { EmbeddedBrowserManager } from './engine/embedded-browser'
+import { recordManualCompletion } from './engine/manual-completion'
 import { RunnerWindowManager } from './engine/runner-window'
 import { SiteExecutor } from './engine/site-executor'
 import { registerIpcHandlers } from './ipc/register-handlers'
@@ -131,35 +132,23 @@ if (!gotSingleInstanceLock) {
       onAutoOpenManualItem: (item) => {
         const targetSite = repo.getSiteByIdRaw(item.siteId)
         if (!targetSite) return
-        const ledgerKey = item.accountId ? `${targetSite.id}::${item.accountId}` : targetSite.id
         showMainWindow()
         embeddedBrowser.openSite(targetSite, {
           url: item.url,
           partition: item.partition,
           isManualCheckin: true,
           onManualKeywordDetected: (detectedStatus, message) => {
-            const dailyStatus = repo.setSiteDailyStatus(
-              {
-                siteId: targetSite.id,
-                accountId: item.accountId,
-                accountLabel: item.accountLabel,
-                date: formatLocalDate(),
-                status: detectedStatus,
-                message,
-                updatedAt: new Date().toISOString()
-              },
-              ledgerKey
-            )
-            orchestrator.removeFromManualQueue(item.siteId, item.accountId)
-            broadcast({
-              type: 'site_status',
+            recordManualCompletion({
+              repo,
+              orchestrator,
+              emit: broadcast,
+              onTrayRefresh: refreshTray,
               siteId: targetSite.id,
+              accountId: item.accountId,
+              accountLabel: item.accountLabel,
               status: detectedStatus,
-              message,
-              dailyStatus,
-              activeRun: orchestrator.getActiveRun()
+              message
             })
-            refreshTray()
           },
           onManualClosed: () => {
             refreshTray()

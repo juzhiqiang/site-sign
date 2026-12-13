@@ -493,4 +493,102 @@ describe('health-utils', () => {
     expect(summary.consecutiveFailures).toBe(0)
     expect(summarize([...runs].reverse())).toEqual(summary)
   })
+
+  it('breaks consecutive failure streak from today dailyStatus when manually marked signed without double-counting', () => {
+    const site = makeSite('manual-fixed', '手动标记站')
+    const failedRuns: RunRecord[] = [
+      makeRun(
+        '2026-12-13',
+        makeRes('manual-fixed', 'failed', '登录超时', 4000, '2026-12-13T09:00:00.000Z')
+      ),
+      makeRun(
+        '2026-12-12',
+        makeRes('manual-fixed', 'failed', '按钮未找到', 3000, '2026-12-12T09:00:00.000Z')
+      )
+    ]
+
+    // Legacy manual mark present only in dailyStatus (newer than latest failure)
+    const legacyMarked = computeSiteHealthSummaries([site], failedRuns, '2026-12-13', 7, {
+      'manual-fixed': {
+        siteId: 'manual-fixed',
+        date: '2026-12-13',
+        status: 'success',
+        message: '手动确认已完成今日签到',
+        updatedAt: '2026-12-13T10:00:00.000Z'
+      }
+    })[0]
+
+    expect(legacyMarked.consecutiveFailures).toBe(0)
+    expect(legacyMarked.successRuns).toBe(1)
+    expect(legacyMarked.failedRuns).toBe(2)
+    expect(legacyMarked.lastStatus).toBe('success')
+    expect(legacyMarked.dailyTrend[6].status).toBe('ok')
+
+    // When runs already includes the manual_mark record at the same timestamp, do NOT double-count
+    const runsWithManual = [
+      makeRun(
+        '2026-12-13',
+        makeRes('manual-fixed', 'success', '手动确认已完成今日签到', 0, '2026-12-13T10:00:00.000Z')
+      ),
+      ...failedRuns
+    ]
+    const recorded = computeSiteHealthSummaries([site], runsWithManual, '2026-12-13', 7, {
+      'manual-fixed': {
+        siteId: 'manual-fixed',
+        date: '2026-12-13',
+        status: 'success',
+        message: '手动确认已完成今日签到',
+        updatedAt: '2026-12-13T10:00:00.000Z'
+      }
+    })[0]
+    expect(recorded.consecutiveFailures).toBe(0)
+    expect(recorded.successRuns).toBe(1)
+    expect(recorded.totalRuns).toBe(3)
+
+    // Multi-account site where only account b succeeded must NOT clear account a's failure streak
+    const multi = {
+      ...makeSite('multi-manual', '多账号站'),
+      accounts: [
+        { id: 'a', label: 'A', authType: 'linuxdo' as const, enabled: true },
+        { id: 'b', label: 'B', authType: 'github' as const, enabled: true }
+      ]
+    }
+    const multiRuns: RunRecord[] = [
+      makeRun(
+        '2026-12-13',
+        { ...makeRes('multi-manual', 'failed', 'A 失败', 1000, '2026-12-13T09:00:00.000Z'), accountId: 'a', accountLabel: 'A' },
+        { ...makeRes('multi-manual', 'success', 'B 成功', 1000, '2026-12-13T09:05:00.000Z'), accountId: 'b', accountLabel: 'B' }
+      ),
+      makeRun(
+        '2026-12-12',
+        { ...makeRes('multi-manual', 'failed', 'A 失败', 1000, '2026-12-12T09:00:00.000Z'), accountId: 'a', accountLabel: 'A' }
+      )
+    ]
+    const multiSummary = computeSiteHealthSummaries([multi], multiRuns, '2026-12-13', 7, {
+      'multi-manual::a': {
+        siteId: 'multi-manual',
+        accountId: 'a',
+        date: '2026-12-13',
+        status: 'failed',
+        message: 'A 失败',
+        updatedAt: '2026-12-13T09:00:00.000Z'
+      },
+      'multi-manual::b': {
+        siteId: 'multi-manual',
+        accountId: 'b',
+        date: '2026-12-13',
+        status: 'success',
+        message: 'B 成功',
+        updatedAt: '2026-12-13T09:05:00.000Z'
+      },
+      'multi-manual': {
+        siteId: 'multi-manual',
+        date: '2026-12-13',
+        status: 'failed',
+        message: 'A 失败',
+        updatedAt: '2026-12-13T09:05:00.000Z'
+      }
+    })[0]
+    expect(multiSummary.consecutiveFailures).toBe(2)
+  })
 })

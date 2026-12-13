@@ -395,6 +395,7 @@ export function App() {
             sites={snapshot.sites}
             runs={snapshot.runs}
             today={snapshot.today}
+            dailyStatus={snapshot.dailyStatus}
             activeRun={snapshot.activeRun}
             liveLogs={store.liveLogs}
             onClearLogs={() => void store.clearLogs()}

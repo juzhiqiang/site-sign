@@ -64,6 +64,8 @@ export function getTriggerLabel(trigger: string): string {
       return '一键全部签到'
     case 'manual_single':
       return '单站点签到'
+    case 'manual_mark':
+      return '手动标记已签'
     case 'resume_skipped':
       return '登录后补跑'
     case 'scheduled':

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Activity, HeartPulse, ListChecks, Trash2 } from 'lucide-react'
 import { formatLocalTimeWithSeconds } from '../../../shared/date'
 import { computeSiteHealthSummaries } from '../../../shared/health-utils'
-import type { ActiveRunState, RunRecord, SiteConfig } from '../../../shared/types'
+import type { ActiveRunState, RunRecord, SiteConfig, SiteDailyStatus } from '../../../shared/types'
 import type { LiveLogItem } from '../../hooks/useAppStore'
 import { getSiteStatusMeta, getTriggerLabel } from '../status-meta'
 import { LiveLogsPanel } from './LiveLogsPanel'
@@ -15,6 +15,7 @@ interface LogsViewProps {
   sites: SiteConfig[]
   runs: RunRecord[]
   today: string
+  dailyStatus?: Record<string, SiteDailyStatus>
   activeRun: ActiveRunState
   liveLogs: LiveLogItem[]
   onClearLogs: () => void
@@ -26,6 +27,7 @@ export function LogsView({
   sites,
   runs,
   today,
+  dailyStatus,
   activeRun,
   liveLogs,
   onClearLogs,
@@ -37,8 +39,10 @@ export function LogsView({
   const [userSelectedId, setUserSelectedId] = useState<string | null>(null)
 
   const attentionCount = useMemo(
-    () => computeSiteHealthSummaries(sites, runs, today, 7).filter((s) => s.needsAttention).length,
-    [sites, runs, today]
+    () =>
+      computeSiteHealthSummaries(sites, runs, today, 7, dailyStatus).filter((s) => s.needsAttention)
+        .length,
+    [sites, runs, today, dailyStatus]
   )
 
   const resolveSelectedId = (): string | null => {
@@ -103,6 +107,7 @@ export function LogsView({
           sites={sites}
           runs={runs}
           today={today}
+          dailyStatus={dailyStatus}
           activeRun={activeRun}
           onRunSingle={onRunSingle}
           onEditSite={onEditSite}

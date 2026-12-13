@@ -1,5 +1,11 @@
 import { classifySiteSideFault } from './site-utils'
-import type { RunRecord, SiteConfig, SiteFaultInfo, SiteRunResult } from './types'
+import type {
+  RunRecord,
+  SiteConfig,
+  SiteDailyStatus,
+  SiteFaultInfo,
+  SiteRunResult
+} from './types'
 
 export type DailyTrendStatus = 'ok' | 'fail' | 'warn' | 'none'
 
@@ -190,7 +196,8 @@ export function computeSiteHealthSummaries(
   sites: SiteConfig[],
   runs: RunRecord[],
   referenceDate: string,
-  windowDays: number = 7
+  windowDays: number = 7,
+  dailyStatus?: Record<string, SiteDailyStatus>
 ): SiteHealthSummary[] {
   const dates = buildRecentDateList(referenceDate, windowDays)
   const dateSet = new Set(dates)
@@ -208,12 +215,15 @@ export function computeSiteHealthSummaries(
       bucket.push({ date: run.date, res })
     }
   }
-  for (const bucket of entriesBySite.values()) {
-    bucket.sort((a, b) => {
+  const sortNewestFirst = (list: HealthEntry[]): void => {
+    list.sort((a, b) => {
       const timeA = a.res.finishedAt || a.res.startedAt || a.date
       const timeB = b.res.finishedAt || b.res.startedAt || b.date
       return timeB.localeCompare(timeA)
     })
+  }
+  for (const bucket of entriesBySite.values()) {
+    sortNewestFirst(bucket)
   }
 
   const summaries: SiteHealthSummary[] = sites.map((site) => {
@@ -245,21 +255,77 @@ export function computeSiteHealthSummaries(
               enabled: true
             }
           ]
-    const accounts: AccountHealthSummary[] = accountMetadata.map((account) => ({
-      ...account,
-      ...computeHealthMetrics(entriesByAccount.get(account.accountId) ?? [], dates)
-    }))
+
+    const effectiveEntriesByAccount = new Map<string | undefined, HealthEntry[]>()
+    const accounts: AccountHealthSummary[] = accountMetadata.map((account) => {
+      const accountEntries = [...(entriesByAccount.get(account.accountId) ?? [])]
+      if (dailyStatus) {
+        const ledgerKey = account.accountId ? `${site.id}::${account.accountId}` : site.id
+        const accountDaily = dailyStatus[ledgerKey]
+        const siteDaily = account.accountId ? dailyStatus[site.id] : undefined
+        const isDoneDaily = (entry?: SiteDailyStatus): boolean =>
+          Boolean(
+            entry &&
+              entry.date === referenceDate &&
+              (entry.status === 'success' || entry.status === 'already_signed')
+          )
+        // Prefer per-account daily status; fall back to site-level daily status only when the
+        // aggregate itself is confirmed done (never masking an unresolved/failed sibling account).
+        const candidateDaily =
+          accountDaily && isDoneDaily(accountDaily)
+            ? accountDaily
+            : siteDaily &&
+                isDoneDaily(siteDaily) &&
+                (!accountDaily || accountDaily.updatedAt <= siteDaily.updatedAt)
+              ? siteDaily
+              : undefined
+
+        if (candidateDaily) {
+          const latestRun = accountEntries[0]
+          const latestRunTime = latestRun
+            ? latestRun.res.finishedAt || latestRun.res.startedAt || latestRun.date
+            : ''
+          const dailyTime = candidateDaily.updatedAt || referenceDate
+          // Only synthesize when no run entry at or after dailyTime exists (prevents double-counting).
+          if (!latestRun || latestRunTime < dailyTime) {
+            accountEntries.unshift({
+              date: referenceDate,
+              res: {
+                siteId: site.id,
+                siteName: site.name,
+                accountId: account.accountId,
+                accountLabel: account.accountId ? account.accountLabel : undefined,
+                authType: account.authType,
+                status: candidateDaily.status,
+                message: candidateDaily.message,
+                startedAt: dailyTime,
+                finishedAt: dailyTime,
+                durationMs: candidateDaily.durationMs ?? 0,
+                logs: []
+              }
+            })
+          }
+        }
+      }
+      effectiveEntriesByAccount.set(account.accountId, accountEntries)
+      return {
+        ...account,
+        ...computeHealthMetrics(accountEntries, dates)
+      }
+    })
     const enabledAccounts = accounts.filter((account) => account.enabled)
-    const enabledIds = new Set(enabledAccounts.map((account) => account.accountId))
+    const enabledEntries: HealthEntry[] = []
+    for (const account of enabledAccounts) {
+      const list = effectiveEntriesByAccount.get(account.accountId)
+      if (list) enabledEntries.push(...list)
+    }
+    sortNewestFirst(enabledEntries)
+
     const consecutiveFailures = Math.max(
       0,
       ...enabledAccounts.map((account) => account.consecutiveFailures)
     )
-    const metrics = computeHealthMetrics(
-      entries.filter((entry) => enabledIds.has(entry.res.accountId)),
-      dates,
-      consecutiveFailures
-    )
+    const metrics = computeHealthMetrics(enabledEntries, dates, consecutiveFailures)
     const dailyTrend: DailyTrendPoint[] = dates.map((date, index) => {
       const statuses = enabledAccounts.map((account) => account.dailyTrend[index].status)
       const status: DailyTrendStatus = statuses.every((value) => value === 'none')

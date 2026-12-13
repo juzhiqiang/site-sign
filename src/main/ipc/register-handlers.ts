@@ -12,6 +12,7 @@ import type {
 import { isTrustedSender, validateIpcArguments } from './validation'
 import type { CheckinOrchestrator } from '../engine/checkin-orchestrator'
 import type { EmbeddedBrowserManager } from '../engine/embedded-browser'
+import { recordManualCompletion } from '../engine/manual-completion'
 import type { RunnerWindowManager } from '../engine/runner-window'
 import { clearBrowserSessionData } from '../session/browser-session'
 import type { IdentityManager } from '../session/identity-manager'
@@ -176,34 +177,22 @@ export function registerIpcHandlers(deps: {
       .manualQueue.find((q) => q.siteId === siteId && q.accountId === accountId)
     if (!item) return
 
-    const ledgerKey = accountId ? `${site.id}::${accountId}` : site.id
     embeddedBrowser.openSite(site, {
       url: item.url,
       partition: item.partition,
       isManualCheckin: true,
       onManualKeywordDetected: (detectedStatus, message) => {
-        const dailyStatus = repo.setSiteDailyStatus(
-          {
-            siteId: site.id,
-            accountId,
-            accountLabel: item.accountLabel,
-            date: formatLocalDate(),
-            status: detectedStatus,
-            message,
-            updatedAt: new Date().toISOString()
-          },
-          ledgerKey
-        )
-        orchestrator.removeFromManualQueue(siteId, accountId)
-        emit({
-          type: 'site_status',
+        recordManualCompletion({
+          repo,
+          orchestrator,
+          emit,
+          onTrayRefresh,
           siteId: site.id,
+          accountId,
+          accountLabel: item.accountLabel,
           status: detectedStatus,
-          message,
-          dailyStatus,
-          activeRun: orchestrator.getActiveRun()
+          message
         })
-        onTrayRefresh()
       },
       onManualClosed: () => {
         onTrayRefresh()
@@ -249,21 +238,15 @@ export function registerIpcHandlers(deps: {
     embeddedBrowser.openSite(site, {
       isManualCheckin: true,
       onManualKeywordDetected: (detectedStatus, message) => {
-        const dailyStatus = repo.setSiteDailyStatus({
-          siteId: site.id,
-          date: formatLocalDate(),
-          status: detectedStatus,
-          message,
-          updatedAt: new Date().toISOString()
-        })
-        emit({
-          type: 'site_status',
+        recordManualCompletion({
+          repo,
+          orchestrator,
+          emit,
+          onTrayRefresh,
           siteId: site.id,
           status: detectedStatus,
-          message,
-          dailyStatus
+          message
         })
-        onTrayRefresh()
       },
       onManualClosed: () => {
         const latest = repo.getDailyStatus(formatLocalDate())[site.id]
@@ -323,23 +306,15 @@ export function registerIpcHandlers(deps: {
   handle(IPC_CHANNELS.MARK_MANUAL_SIGNED, async (_e, siteId: string, alreadySigned?: boolean) => {
     const status = alreadySigned ? 'already_signed' : 'success'
     const message = alreadySigned ? '手动确认为今日已签到' : '手动确认已完成今日签到'
-    const dailyStatus = repo.setSiteDailyStatus({
-      siteId,
-      date: formatLocalDate(),
-      status,
-      message,
-      updatedAt: new Date().toISOString()
-    })
-    orchestrator.removeFromManualQueue(siteId)
-    emit({
-      type: 'site_status',
+    recordManualCompletion({
+      repo,
+      orchestrator,
+      emit,
+      onTrayRefresh,
       siteId,
       status,
-      message,
-      dailyStatus,
-      activeRun: orchestrator.getActiveRun()
+      message
     })
-    onTrayRefresh()
   })
 
   handle(IPC_CHANNELS.CLEAR_BROWSER_CACHE, async (_e, scope: 'all' | 'cookies') => {

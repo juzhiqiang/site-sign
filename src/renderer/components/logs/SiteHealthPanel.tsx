@@ -5,13 +5,14 @@ import {
   computeSiteHealthSummaries,
   type SiteHealthSummary
 } from '../../../shared/health-utils'
-import type { ActiveRunState, RunRecord, SiteConfig } from '../../../shared/types'
+import type { ActiveRunState, RunRecord, SiteConfig, SiteDailyStatus } from '../../../shared/types'
 import { getAuthTypeLabel } from '../status-meta'
 
 interface SiteHealthPanelProps {
   sites: SiteConfig[]
   runs: RunRecord[]
   today: string
+  dailyStatus?: Record<string, SiteDailyStatus>
   activeRun: ActiveRunState
   onRunSingle: (siteId: string) => void
   onEditSite: (site: SiteConfig) => void
@@ -46,6 +47,7 @@ export function SiteHealthPanel({
   sites,
   runs,
   today,
+  dailyStatus,
   activeRun,
   onRunSingle,
   onEditSite
@@ -53,8 +55,8 @@ export function SiteHealthPanel({
   const [onlyAttention, setOnlyAttention] = useState(false)
 
   const summaries = useMemo(
-    () => computeSiteHealthSummaries(sites, runs, today, 7),
-    [sites, runs, today]
+    () => computeSiteHealthSummaries(sites, runs, today, 7, dailyStatus),
+    [sites, runs, today, dailyStatus]
   )
   const overview = useMemo(() => computeOverallHealthOverview(summaries), [summaries])
   const siteById = useMemo(() => new Map(sites.map((s) => [s.id, s])), [sites])

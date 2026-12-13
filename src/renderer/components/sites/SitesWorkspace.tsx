@@ -93,8 +93,11 @@ export function SitesWorkspace({
   const filteredSites =
     filter === 'all' ? searchMatchedSites : searchMatchedSites.filter((s) => s.authType === filter)
   const healthBySiteId = useMemo(
-    () => new Map(computeSiteHealthSummaries(sites, runs, today, 7).map((h) => [h.siteId, h])),
-    [sites, runs, today]
+    () =>
+      new Map(
+        computeSiteHealthSummaries(sites, runs, today, 7, dailyStatus).map((h) => [h.siteId, h])
+      ),
+    [sites, runs, today, dailyStatus]
   )
   const selectedSites = sites.filter((site) => selectedIds.has(site.id))
   const selectedSiteIds = selectedSites.map((site) => site.id)
