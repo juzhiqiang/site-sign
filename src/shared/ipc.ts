@@ -33,6 +33,7 @@ export const IPC_CHANNELS = {
   RESTORE_CHECKPOINT: 'sitesign:restore-checkpoint',
   DRY_RUN_SITE: 'sitesign:dry-run-site',
   RESUME_SKIPPED: 'sitesign:resume-skipped',
+  CLEAR_SKIPPED_SITES: 'sitesign:clear-skipped-sites',
   OPEN_MANUAL_QUEUE_ITEM: 'sitesign:open-manual-queue-item',
   CLEAR_MANUAL_QUEUE: 'sitesign:clear-manual-queue',
   CANCEL_RUN: 'sitesign:cancel-run',
@@ -70,6 +71,7 @@ export interface SiteSignApi {
   toggleSelected(siteIds: string[], enabled: boolean): Promise<void>
   dryRunSite(input: SiteUpsertInput): Promise<SiteRunResult>
   resumeSkipped(provider?: IdentityProvider): Promise<void>
+  clearSkippedSites(provider?: IdentityProvider): Promise<void>
   openManualQueueItem(siteId: string, accountId?: string): Promise<void>
   clearManualQueue(): Promise<void>
   cancelRun(): Promise<void>

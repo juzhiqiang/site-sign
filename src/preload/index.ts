@@ -18,6 +18,7 @@ const api: SiteSignApi = {
   toggleSelected: (siteIds, enabled) => ipcRenderer.invoke(IPC_CHANNELS.TOGGLE_SELECTED, siteIds, enabled),
   dryRunSite: (input) => ipcRenderer.invoke(IPC_CHANNELS.DRY_RUN_SITE, input),
   resumeSkipped: (provider) => ipcRenderer.invoke(IPC_CHANNELS.RESUME_SKIPPED, provider),
+  clearSkippedSites: (provider) => ipcRenderer.invoke(IPC_CHANNELS.CLEAR_SKIPPED_SITES, provider),
   openManualQueueItem: (siteId, accountId) =>
     ipcRenderer.invoke(IPC_CHANNELS.OPEN_MANUAL_QUEUE_ITEM, siteId, accountId),
   clearManualQueue: () => ipcRenderer.invoke(IPC_CHANNELS.CLEAR_MANUAL_QUEUE),

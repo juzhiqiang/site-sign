@@ -12,6 +12,7 @@ import type { AppRepository } from '../storage/repository'
 
 export interface ManualCompletionOrchestratorPort {
   removeFromManualQueue(siteId: string, accountId?: string): void
+  removeSkippedSite?(siteId: string): void
   getActiveRun(): ActiveRunState
 }
 
@@ -149,6 +150,7 @@ export function recordManualCompletion({
   }
 
   orchestrator.removeFromManualQueue(site.id, accountId)
+  orchestrator.removeSkippedSite?.(site.id)
 
   const runRecord: RunRecord = {
     id: crypto.randomUUID(),

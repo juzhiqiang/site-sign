@@ -129,8 +129,75 @@ export class CheckinOrchestrator {
     this.emit({ type: 'state', activeRun: this.getActiveRun() })
   }
 
-  onIdentityUpdated(states: Record<IdentityProvider, IdentityState>): void {
+  private pruneSkippedProviders(): boolean {
+    const enabledSiteIds = new Set(
+      this.repo
+        .getSitesRaw()
+        .filter((s) => s.enabled)
+        .map((s) => s.id)
+    )
     let changed = false
+    for (const provider of ['linuxdo', 'github'] as IdentityProvider[]) {
+      const prev = this.activeRun.skippedByProvider[provider]
+      const next = prev.filter((id) => enabledSiteIds.has(id))
+      if (next.length !== prev.length) {
+        this.activeRun.skippedByProvider[provider] = next
+        changed = true
+      }
+      if (next.length === 0 && this.activeRun.readyToResumeProviders.includes(provider)) {
+        this.activeRun.readyToResumeProviders = this.activeRun.readyToResumeProviders.filter(
+          (p) => p !== provider
+        )
+        changed = true
+      }
+    }
+    return changed
+  }
+
+  clearSkipped(provider?: IdentityProvider): void {
+    const targets: IdentityProvider[] = provider ? [provider] : ['linuxdo', 'github']
+    let changed = false
+    for (const p of targets) {
+      if (this.activeRun.skippedByProvider[p].length > 0) {
+        this.activeRun.skippedByProvider[p] = []
+        changed = true
+      }
+      if (this.activeRun.readyToResumeProviders.includes(p)) {
+        this.activeRun.readyToResumeProviders = this.activeRun.readyToResumeProviders.filter(
+          (item) => item !== p
+        )
+        changed = true
+      }
+    }
+    if (changed) {
+      this.emit({ type: 'state', activeRun: this.getActiveRun() })
+    }
+  }
+
+  removeSkippedSite(siteId: string, provider?: IdentityProvider): void {
+    const targets: IdentityProvider[] = provider ? [provider] : ['linuxdo', 'github']
+    let changed = false
+    for (const p of targets) {
+      const prev = this.activeRun.skippedByProvider[p]
+      const next = prev.filter((id) => id !== siteId)
+      if (next.length !== prev.length) {
+        this.activeRun.skippedByProvider[p] = next
+        changed = true
+      }
+      if (next.length === 0 && this.activeRun.readyToResumeProviders.includes(p)) {
+        this.activeRun.readyToResumeProviders = this.activeRun.readyToResumeProviders.filter(
+          (item) => item !== p
+        )
+        changed = true
+      }
+    }
+    if (changed) {
+      this.emit({ type: 'state', activeRun: this.getActiveRun() })
+    }
+  }
+
+  onIdentityUpdated(states: Record<IdentityProvider, IdentityState>): void {
+    let changed = this.pruneSkippedProviders()
     for (const provider of ['linuxdo', 'github'] as IdentityProvider[]) {
       const skipped = this.activeRun.skippedByProvider[provider]
       if (states[provider].status === 'authenticated' && skipped.length > 0) {
@@ -138,7 +205,7 @@ export class CheckinOrchestrator {
           this.activeRun.readyToResumeProviders.push(provider)
           changed = true
         }
-      } else if (states[provider].status !== 'authenticated') {
+      } else if (states[provider].status !== 'authenticated' || skipped.length === 0) {
         const beforeLen = this.activeRun.readyToResumeProviders.length
         this.activeRun.readyToResumeProviders = this.activeRun.readyToResumeProviders.filter(
           (p) => p !== provider
@@ -520,6 +587,7 @@ export class CheckinOrchestrator {
   }
 
   async resumeSkipped(provider?: IdentityProvider): Promise<RunRecord | null> {
+    this.pruneSkippedProviders()
     const providers: IdentityProvider[] = provider
       ? [provider]
       : (['linuxdo', 'github'] as IdentityProvider[]).filter(
@@ -533,8 +601,13 @@ export class CheckinOrchestrator {
       }
     }
 
-    const sites = this.repo.getSitesRaw().filter((s) => targetIds.has(s.id))
-    if (sites.length === 0) return null
+    const sites = this.repo.getSitesRaw().filter((s) => s.enabled && targetIds.has(s.id))
+    if (sites.length === 0 || this.expandTasks(sites).length === 0) {
+      for (const p of providers) {
+        this.clearSkipped(p)
+      }
+      return null
+    }
     return await this.runSites(sites, 'resume_skipped', {
       resetSkipped: false,
       resetManualQueue: false
@@ -652,6 +725,7 @@ export class CheckinOrchestrator {
     this.emit({ type: 'state', activeRun: this.getActiveRun() })
 
     const failedProviders = new Set<IdentityProvider>()
+    const authBlockedSiteProviders = new Set<string>()
     let totalSkippedForAuth = 0
     const newlyQueuedManual: ManualQueueItem[] = []
 
@@ -669,6 +743,12 @@ export class CheckinOrchestrator {
           allowIdempotentSkip &&
           (existing?.status === 'success' || existing?.status === 'already_signed')
         ) {
+          if (task.effectiveAuthType === 'linuxdo' || task.effectiveAuthType === 'github') {
+            this.activeRun.skippedByProvider[task.effectiveAuthType] =
+              this.activeRun.skippedByProvider[task.effectiveAuthType].filter(
+                (id) => id !== task.site.id
+              )
+          }
           const nowIso = new Date().toISOString()
           const msg = '今日已完成签到，按状态账本幂等跳过'
           results.push({
@@ -788,6 +868,7 @@ export class CheckinOrchestrator {
             const reason = `${label} 未登录或已掉登，已跳过自动签到，请先登录 ${label}`
             const nowIso = new Date().toISOString()
 
+            authBlockedSiteProviders.add(`${site.id}::${provider}`)
             if (!this.activeRun.skippedByProvider[provider].includes(site.id)) {
               this.activeRun.skippedByProvider[provider].push(site.id)
             }
@@ -948,6 +1029,7 @@ export class CheckinOrchestrator {
               onProviderSessionInvalidated: (provider, reason) => {
                 providerValidity[provider] = false
                 failedProviders.add(provider)
+                authBlockedSiteProviders.add(`${site.id}::${provider}`)
                 this.identity.markUnauthenticated(provider, reason)
                 if (!this.activeRun.skippedByProvider[provider].includes(site.id)) {
                   this.activeRun.skippedByProvider[provider].push(site.id)
@@ -962,6 +1044,21 @@ export class CheckinOrchestrator {
               this.activeRun.cfManualMessage = undefined
             }
             syncActiveSummary()
+          }
+
+          if (
+            result.status !== 'auth_required' &&
+            result.status !== 'cancelled' &&
+            (effectiveAuthType === 'linuxdo' || effectiveAuthType === 'github') &&
+            !authBlockedSiteProviders.has(`${site.id}::${effectiveAuthType}`)
+          ) {
+            this.activeRun.skippedByProvider[effectiveAuthType] =
+              this.activeRun.skippedByProvider[effectiveAuthType].filter((id) => id !== site.id)
+            if (this.activeRun.skippedByProvider[effectiveAuthType].length === 0) {
+              this.activeRun.readyToResumeProviders = this.activeRun.readyToResumeProviders.filter(
+                (p) => p !== effectiveAuthType
+              )
+            }
           }
 
           if (
@@ -990,10 +1087,6 @@ export class CheckinOrchestrator {
               this.onAutoOpenManualItem?.(item)
             }
           } else if (result.status === 'success' || result.status === 'already_signed') {
-            if (effectiveAuthType === 'linuxdo' || effectiveAuthType === 'github') {
-              this.activeRun.skippedByProvider[effectiveAuthType] =
-                this.activeRun.skippedByProvider[effectiveAuthType].filter((id) => id !== site.id)
-            }
             this.activeRun.manualQueue = this.activeRun.manualQueue.filter(
               (q) => !(q.siteId === site.id && q.accountId === account?.id)
             )
@@ -1117,6 +1210,9 @@ export class CheckinOrchestrator {
       this.activeRun.cfManualSiteId = undefined
       this.activeRun.cfManualSiteName = undefined
       this.activeRun.cfManualMessage = undefined
+      this.activeRun.readyToResumeProviders = this.activeRun.readyToResumeProviders.filter(
+        (p) => this.activeRun.skippedByProvider[p].length > 0 && !failedProviders.has(p)
+      )
       this.abortController = null
       this.repo.flushDailyAsync()
 

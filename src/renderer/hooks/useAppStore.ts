@@ -326,6 +326,10 @@ export function useAppStore() {
     [requestRun]
   )
 
+  const clearSkippedSites = useCallback(async (provider?: IdentityProvider) => {
+    await window.siteSignApi.clearSkippedSites(provider)
+  }, [])
+
   const openManualQueueItem = useCallback(async (siteId: string, accountId?: string) => {
     await window.siteSignApi.openManualQueueItem(siteId, accountId)
   }, [])
@@ -411,6 +415,7 @@ export function useAppStore() {
     toggleSelected,
     dryRunSite,
     resumeSkipped,
+    clearSkippedSites,
     openManualQueueItem,
     clearManualQueue,
     cancelRun,

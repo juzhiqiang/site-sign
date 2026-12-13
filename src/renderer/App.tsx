@@ -343,6 +343,7 @@ export function App() {
             onCancelRun={() => void store.cancelRun()}
             onOpenLogin={(p) => void store.openIdentityLogin(p)}
             onResumeSkipped={(p) => void store.resumeSkipped(p)}
+            onDismissSkipped={(p) => void store.clearSkippedSites(p)}
             onOpenManualQueueItem={(siteId, accountId) =>
               void handleOpenManualQueueEmbedded(siteId, accountId)
             }

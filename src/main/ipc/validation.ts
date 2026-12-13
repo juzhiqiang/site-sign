@@ -38,6 +38,7 @@ export function validateIpcArguments(channel: string, args: unknown[]): void {
       if (first !== 'linuxdo' && first !== 'github') fail()
       break
     case IPC_CHANNELS.RESUME_SKIPPED:
+    case IPC_CHANNELS.CLEAR_SKIPPED_SITES:
       if (first !== undefined && first !== 'linuxdo' && first !== 'github') fail()
       break
     case IPC_CHANNELS.CLEAR_BROWSER_CACHE:

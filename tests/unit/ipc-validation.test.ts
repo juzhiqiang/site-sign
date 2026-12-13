@@ -13,6 +13,9 @@ describe('IPC boundary', () => {
     ).toThrow()
     expect(() => validateIpcArguments(IPC_CHANNELS.RUN_SELECTED, [['ok', 5]])).toThrow()
     expect(() => validateIpcArguments(IPC_CHANNELS.CHECK_IDENTITY, ['other'])).toThrow()
+    expect(() => validateIpcArguments(IPC_CHANNELS.CLEAR_SKIPPED_SITES, ['other'])).toThrow()
+    expect(() => validateIpcArguments(IPC_CHANNELS.CLEAR_SKIPPED_SITES, ['linuxdo'])).not.toThrow()
+    expect(() => validateIpcArguments(IPC_CHANNELS.CLEAR_SKIPPED_SITES, [])).not.toThrow()
     expect(() =>
       validateIpcArguments(IPC_CHANNELS.EMBEDDED_BROWSER_NAVIGATE, ['javascript:alert(1)'])
     ).toThrow()

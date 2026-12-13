@@ -229,6 +229,7 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
       timeout: 20_000
     })
     await expect(mainPage.getByTestId('banner-blocked-linuxdo')).toBeVisible()
+    await expect(mainPage.getByTestId('btn-dismiss-blocked-linuxdo')).toBeVisible()
     await expect(mainPage.getByTestId('identity-status-linuxdo')).toHaveText('未登录')
 
     // Strictly verify the Linux.do-dependent site was NEVER hit during gating
@@ -249,12 +250,16 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
       }
     )
     await expect(mainPage.getByTestId('banner-resume-ready')).toBeVisible({ timeout: 10_000 })
+    await expect(mainPage.getByTestId('btn-dismiss-resume-ready')).toBeVisible()
 
     // Click "立即补跑跳过站点" -> Linux.do site performs OAuth consent + check-in
     await mainPage.getByTestId('btn-resume-skipped').click()
     await expect(mainPage.getByTestId(`site-status-${linuxdoSiteId}`)).toHaveText('已签到', {
       timeout: 20_000
     })
+    await expect(mainPage.getByTestId('banner-resume-ready')).toBeHidden()
+    // Re-checking identity after resume must NOT bring back the resume banner
+    await mainPage.getByTestId('btn-check-linuxdo').click()
     await expect(mainPage.getByTestId('banner-resume-ready')).toBeHidden()
     expect(mock.stats.linuxdoSiteHits).toBeGreaterThanOrEqual(1)
     expect(mock.stats.linuxdoCheckins).toBe(1)

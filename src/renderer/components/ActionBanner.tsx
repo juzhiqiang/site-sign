@@ -1,5 +1,15 @@
 import { useState } from 'react'
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, ExternalLink, LogIn, Play, ShieldAlert } from 'lucide-react'
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  LogIn,
+  Play,
+  ShieldAlert,
+  X
+} from 'lucide-react'
 import type { ActiveRunState, IdentityProvider } from '../../shared/types'
 
 interface ActionBannerProps {
@@ -8,6 +18,7 @@ interface ActionBannerProps {
   onCancelRun: () => void
   onOpenLogin: (provider: IdentityProvider) => void
   onResumeSkipped: (provider?: IdentityProvider) => void
+  onDismissSkipped: (provider?: IdentityProvider) => void
   onOpenManualQueueItem: (siteId: string, accountId?: string) => void
   onClearManualQueue: () => void
 }
@@ -18,6 +29,7 @@ export function ActionBanner({
   onCancelRun,
   onOpenLogin,
   onResumeSkipped,
+  onDismissSkipped,
   onOpenManualQueueItem,
   onClearManualQueue
 }: ActionBannerProps) {
@@ -158,6 +170,16 @@ export function ActionBanner({
               <LogIn size={14} strokeWidth={1.8} />
               <span>去登录 Linux.do</span>
             </button>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => onDismissSkipped('linuxdo')}
+              aria-label="关闭 Linux.do 跳过提醒"
+              data-testid="btn-dismiss-blocked-linuxdo"
+            >
+              <X size={14} strokeWidth={2} />
+              <span>关闭</span>
+            </button>
           </div>
         </div>
       )}
@@ -179,6 +201,16 @@ export function ActionBanner({
             >
               <LogIn size={14} strokeWidth={1.8} />
               <span>去登录 GitHub</span>
+            </button>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => onDismissSkipped('github')}
+              aria-label="关闭 GitHub 跳过提醒"
+              data-testid="btn-dismiss-blocked-github"
+            >
+              <X size={14} strokeWidth={2} />
+              <span>关闭</span>
             </button>
           </div>
         </div>
@@ -206,6 +238,18 @@ export function ActionBanner({
             >
               <Play size={14} strokeWidth={2} />
               <span>立即补跑跳过站点</span>
+            </button>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() =>
+                onDismissSkipped(readyLinuxdo && !readyGithub ? 'linuxdo' : readyGithub && !readyLinuxdo ? 'github' : undefined)
+              }
+              aria-label="关闭补跑提醒"
+              data-testid="btn-dismiss-resume-ready"
+            >
+              <X size={14} strokeWidth={2} />
+              <span>关闭</span>
             </button>
           </div>
         </div>

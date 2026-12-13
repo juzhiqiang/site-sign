@@ -84,11 +84,13 @@ export function registerIpcHandlers(deps: {
 
   handle(IPC_CHANNELS.DELETE_SITE, (_e, siteId: string) => {
     repo.deleteSite(siteId)
+    orchestrator.removeSkippedSite(siteId)
     onTrayRefresh()
   })
 
   handle(IPC_CHANNELS.TOGGLE_SITE, (_e, siteId: string, enabled: boolean) => {
     const updated = repo.toggleSite(siteId, enabled)
+    if (!enabled) orchestrator.removeSkippedSite(siteId)
     onTrayRefresh()
     return updated
   })
@@ -145,6 +147,11 @@ export function registerIpcHandlers(deps: {
   })
   handle(IPC_CHANNELS.TOGGLE_SELECTED, (_e, siteIds: string[], enabled: boolean) => {
     repo.toggleSelected(siteIds, enabled)
+    if (!enabled) {
+      for (const siteId of siteIds) {
+        orchestrator.removeSkippedSite(siteId)
+      }
+    }
     onTrayRefresh()
   })
   handle(IPC_CHANNELS.EXPORT_BACKUP, () => repo.exportBackupJson())
@@ -167,6 +174,10 @@ export function registerIpcHandlers(deps: {
 
   handle(IPC_CHANNELS.RESUME_SKIPPED, async (_e, provider?: IdentityProvider) => {
     void orchestrator.resumeSkipped(provider).catch(reportRunError)
+  })
+
+  handle(IPC_CHANNELS.CLEAR_SKIPPED_SITES, async (_e, provider?: IdentityProvider) => {
+    orchestrator.clearSkipped(provider)
   })
 
   handle(IPC_CHANNELS.OPEN_MANUAL_QUEUE_ITEM, async (_e, siteId: string, accountId?: string) => {

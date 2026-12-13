@@ -462,4 +462,121 @@ describe('CheckinOrchestrator pre-flight auth gating', () => {
       overlapped.some((pair) => pair.includes(ldSite.id) && pair.includes(sameHostPwd.id))
     ).toBe(false)
   })
+
+  it('clears skipped sites after resumeSkipped even when resumed sites end as failed or need_manual, and supports clearSkipped dismiss', async () => {
+    const repo = makeRepo()
+    const ldOk = repo.upsertSite({
+      name: 'LD-成功',
+      siteUrl: 'https://ld-ok.example.com',
+      authType: 'linuxdo',
+      enabled: true,
+      loginRule: {},
+      checkinRule: { mode: 'click', successKeywords: ['签到成功'], alreadySignedKeywords: [] }
+    })
+    const ldFail = repo.upsertSite({
+      name: 'LD-失败',
+      siteUrl: 'https://ld-fail.example.com',
+      authType: 'linuxdo',
+      enabled: true,
+      loginRule: {},
+      checkinRule: { mode: 'click', successKeywords: ['签到成功'], alreadySignedKeywords: [] }
+    })
+    const ldManual = repo.upsertSite({
+      name: 'LD-人工',
+      siteUrl: 'https://ld-manual.example.com',
+      authType: 'linuxdo',
+      enabled: true,
+      loginRule: {},
+      checkinRule: { mode: 'manual', successKeywords: [], alreadySignedKeywords: [] }
+    })
+
+    let ldAuthed = false
+    const identity: IdentityCheckerPort = {
+      getStates: () => ({
+        linuxdo: { provider: 'linuxdo', status: ldAuthed ? 'authenticated' : 'unauthenticated' },
+        github: { provider: 'github', status: 'unauthenticated' }
+      }),
+      checkProvider: vi.fn(async (provider: IdentityProvider): Promise<IdentityState> => ({
+        provider,
+        status: provider === 'linuxdo' && ldAuthed ? 'authenticated' : 'unauthenticated'
+      })),
+      markUnauthenticated: vi.fn()
+    }
+    const runner: SiteRunnerPort = {
+      executeAutoSite: vi.fn(async (ctx: SiteExecutionContext): Promise<SiteRunResult> => {
+        const now = new Date().toISOString()
+        const status =
+          ctx.site.id === ldOk.id
+            ? 'success'
+            : ctx.site.id === ldFail.id
+              ? 'failed'
+              : 'need_manual'
+        return {
+          siteId: ctx.site.id,
+          siteName: ctx.site.name,
+          authType: ctx.site.authType,
+          status,
+          message: status,
+          startedAt: now,
+          finishedAt: now,
+          durationMs: 20,
+          logs: []
+        }
+      })
+    }
+
+    const orchestrator = new CheckinOrchestrator({
+      repo,
+      identity,
+      runner,
+      emit: () => {}
+    })
+
+    // 1. All 3 Linux.do sites skipped because Linux.do is unauthenticated
+    await orchestrator.runAll('manual_all')
+    expect(orchestrator.getActiveRun().skippedByProvider.linuxdo).toHaveLength(3)
+
+    // 2. Linux.do recovers -> banner becomes ready
+    ldAuthed = true
+    orchestrator.onIdentityUpdated({
+      linuxdo: { provider: 'linuxdo', status: 'authenticated' },
+      github: { provider: 'github', status: 'unauthenticated' }
+    })
+    expect(orchestrator.getActiveRun().readyToResumeProviders).toEqual(['linuxdo'])
+
+    // 3. Resume runs all 3 sites (1 success, 1 failed, 1 need_manual) -> none are auth-skipped anymore!
+    await orchestrator.resumeSkipped('linuxdo')
+    expect(orchestrator.getActiveRun().skippedByProvider.linuxdo).toEqual([])
+    expect(orchestrator.getActiveRun().readyToResumeProviders).toEqual([])
+    expect(orchestrator.getActiveRun().manualQueue.map((item) => item.siteId)).toContain(
+      ldManual.id
+    )
+
+    // 4. Subsequent keep-alive identity update MUST NOT resurrect the resume banner
+    orchestrator.onIdentityUpdated({
+      linuxdo: { provider: 'linuxdo', status: 'authenticated' },
+      github: { provider: 'github', status: 'unauthenticated' }
+    })
+    expect(orchestrator.getActiveRun().readyToResumeProviders).toEqual([])
+
+    // 5. Explicit dismiss via clearSkipped clears banner permanently for that provider
+    ldAuthed = false
+    await orchestrator.runAll('manual_all')
+    expect(orchestrator.getActiveRun().skippedByProvider.linuxdo.length).toBeGreaterThan(0)
+    ldAuthed = true
+    orchestrator.onIdentityUpdated({
+      linuxdo: { provider: 'linuxdo', status: 'authenticated' },
+      github: { provider: 'github', status: 'unauthenticated' }
+    })
+    expect(orchestrator.getActiveRun().readyToResumeProviders).toEqual(['linuxdo'])
+
+    orchestrator.clearSkipped('linuxdo')
+    expect(orchestrator.getActiveRun().skippedByProvider.linuxdo).toEqual([])
+    expect(orchestrator.getActiveRun().readyToResumeProviders).toEqual([])
+    orchestrator.onIdentityUpdated({
+      linuxdo: { provider: 'linuxdo', status: 'authenticated' },
+      github: { provider: 'github', status: 'unauthenticated' }
+    })
+    expect(orchestrator.getActiveRun().readyToResumeProviders).toEqual([])
+  })
 })
