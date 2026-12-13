@@ -2,6 +2,13 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.3.2] - 2026-12-13
+
+### Fixed
+- 修复补跑先前因 OAuth 掉登跳过的站点后，顶部仍残留「Linux.do / GitHub 已恢复登录，可立即补跑先前跳过的 N 个站点」且无法关闭的问题：
+  - `CheckinOrchestrator` 在站点实际执行完毕（无论最终状态为 `success`、`already_signed`、`failed`、`need_manual`、`unverified` 还是 `interrupted`，只要不再是 `auth_required` / `cancelled`）、当日已幂等跳过、手动标记已签、停用或删除时，均自动将其移出 `skippedByProvider` 并同步清理 `readyToResumeProviders`，后续保活检查不会再把已补跑的提醒条复活；
+  - 新增 `CLEAR_SKIPPED_SITES` IPC 及参数校验，为顶部「已恢复登录可补跑」与「未登录已跳过」提醒条补充「关闭」按钮，点击后在主进程彻底清空对应平台的跳过提醒状态。
+
 ## [1.3.1] - 2026-12-13
 
 ### Fixed
