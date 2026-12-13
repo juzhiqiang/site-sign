@@ -2,6 +2,13 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.3.1] - 2026-12-13
+
+### Fixed
+- 修复站点在连续失败后通过「标记已签」或内置浏览器手动签到自动识别完成当日签到，工作台与 7 天健康面板仍提示「连败 N 次」的问题：
+  - 新增统一手动签到落账辅助 [manual-completion.ts](src/main/engine/manual-completion.ts)，手动标记或关键词自动识别已签时同步写入今日状态账本与 `manual_mark` 历史执行记录并实时推送给前端（多账号站点按启用子账号分别记录，确保跨日与重启后连败计数均保持清零）；
+  - `computeSiteHealthSummaries` 兼容结合当日已确认的 `dailyStatus`（防重复计数，且不掩盖多账号站点中的其他失败子账号），对更新前今日已手动标记的旧记录也能立即消除残留的「连败 N 次」提示。
+
 ## [1.3.0] - 2026-12-12
 
 ### Added
