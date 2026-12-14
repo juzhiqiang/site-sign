@@ -40,8 +40,8 @@ describe('recordManualCompletion', () => {
     })
 
     const today = formatLocalDate()
-    const failAt1 = `${today}T01:00:00.000Z`
-    const failAt2 = `${today}T02:00:00.000Z`
+    const failAt1 = new Date(Date.now() - 120_000).toISOString()
+    const failAt2 = new Date(Date.now() - 60_000).toISOString()
     repo.addRun({
       id: 'fail-1',
       trigger: 'manual_single',
@@ -164,7 +164,7 @@ describe('recordManualCompletion', () => {
 
     const today = formatLocalDate()
     for (const i of [1, 2]) {
-      const ts = `${today}T0${i}:00:00.000Z`
+      const ts = new Date(Date.now() - (3 - i) * 60_000).toISOString()
       repo.addRun({
         id: `multi-fail-${i}`,
         trigger: 'manual_single',
