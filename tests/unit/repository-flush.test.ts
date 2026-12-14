@@ -96,4 +96,48 @@ describe('repository flush state', () => {
     expect(() => repo.clearLogs()).toThrow('disk full')
     expect(repo.getRuns()).toHaveLength(1)
   })
+
+  it('persists bulk site imports in a single atomic sites.json write', () => {
+    const { dir, repo } = setup()
+    const sitesPath = path.join(dir, 'sites.json')
+    const rename = vi.spyOn(fs, 'renameSync')
+    const batch = Array.from({ length: 10 }, (_, idx) => ({
+      name: `批量站点 ${idx + 1}`,
+      siteUrl: `https://bulk-${idx + 1}.example.com`,
+      authType: 'password' as const,
+      enabled: true,
+      loginRule: {},
+      checkinRule: { mode: 'click' as const, successKeywords: ['成功'], alreadySignedKeywords: [] }
+    }))
+    const res = repo.importSitesWithSummary(JSON.stringify({ version: 1, sites: batch }))
+    expect(res).toEqual({ imported: 10, updated: 0 })
+    const siteWrites = rename.mock.calls.filter(([, target]) => String(target) === sitesPath)
+    expect(siteWrites).toHaveLength(1)
+    expect(repo.getSitesReadonly()).toHaveLength(10)
+  })
+
+  it('reads evidence images asynchronously and flushes daily + recovery state asynchronously', async () => {
+    const { repo } = setup()
+    fs.mkdirSync(repo.getEvidenceDir(), { recursive: true })
+    fs.writeFileSync(path.join(repo.getEvidenceDir(), 'sample.png'), Buffer.from([137, 80, 78, 71]))
+    expect(await repo.readEvidenceImageDataUrlAsync('sample.png')).toMatch(/^data:image\/png;base64,/)
+    expect(await repo.readEvidenceImageDataUrlAsync('../secret.png')).toBeNull()
+
+    repo.setSiteDailyStatusPatch(status('async-ok'), undefined, { deferFlush: true })
+    await repo.flushDailyOnlyAsync()
+    await repo.setRecoveryStateAsync({
+      runId: 'run-async',
+      trigger: 'manual_all',
+      date: formatLocalDate(),
+      startedAt: new Date().toISOString(),
+      targets: [{ siteId: 's', phase: 'pending' }],
+      completedKeys: [],
+      manualQueue: []
+    })
+    await repo.updateRecoveryStateAsync('run-async', (cur) => ({
+      ...cur,
+      completedKeys: ['s']
+    }))
+    expect(repo.getRecoveryState()?.completedKeys).toEqual(['s'])
+  })
 })

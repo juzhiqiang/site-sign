@@ -609,4 +609,23 @@ describe('JSON atomic storage', () => {
     expect(jsonStore.getJsonStoreWarnings()).toHaveLength(100)
     expect(corruptFiles()).toHaveLength(105)
   })
+
+  it('skips redundant previous-file validation for trusted unmodified writes while still catching external corruption', async () => {
+    const validator = vi.fn(stringList)
+    jsonStore.readJsonFile(file, [] as string[], validator)
+    jsonStore.writeJsonAtomic(file, ['v1'], true, true)
+    await jsonStore.writeJsonAtomicAsync(file, ['v2'], true, true)
+    await jsonStore.writeJsonAtomicAsync(file, ['v3'], true, true)
+    expect(validator).not.toHaveBeenCalled()
+    expect(jsonStore.readJsonFile(`${file}.bak`, [] as string[], validator)).toEqual(['v2'])
+
+    // External corruption must bypass the validated raw cache and trigger full validation + isolation
+    validator.mockClear()
+    fs.writeFileSync(file, '{"corrupted":true}')
+    await jsonStore.writeJsonAtomicAsync(file, ['v4'], true, true)
+    expect(validator).toHaveBeenCalledTimes(1)
+    expect(corruptFiles()).toHaveLength(1)
+    expect(jsonStore.readJsonFile(`${file}.bak`, null)).toEqual(['v2'])
+    expect(jsonStore.readJsonFile(file, null)).toEqual(['v4'])
+  })
 })

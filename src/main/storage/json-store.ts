@@ -10,6 +10,8 @@ interface WriteQueue {
 const writeQueues = new Map<string, WriteQueue>()
 type JsonValidator = (value: unknown) => boolean
 const fileValidators = new Map<string, JsonValidator>()
+/** Caches the exact last validated raw JSON string per path to skip redundant JSON.parse + recursive schema validation on unmodified files. */
+const validatedRawCache = new Map<string, string>()
 const pendingAsyncWrites = new Set<Promise<void>>()
 const activeFlushes = new Set<unknown[]>()
 const warnings: string[] = []
@@ -94,6 +96,7 @@ function isolateCorrupt(filePath: string): boolean {
   const isolated = corruptPath(filePath)
   try {
     invalidateQueuedWrites(filePath)
+    validatedRawCache.delete(queueKey(filePath))
     fs.renameSync(filePath, isolated)
   } catch (error) {
     warn(`JSON 损坏文件隔离失败：${filePath}（${errorCode(error)}）`)
@@ -121,7 +124,7 @@ function restoreBackup<T>(filePath: string, fallback: T, validator?: JsonValidat
   }
   try {
     invalidateQueuedWrites(filePath)
-    writeSerializedSync(filePath, raw)
+    writeSerializedSync(filePath, raw, true)
     warn(`JSON 文件已从备份恢复：${filePath}`)
     return recovered
   } catch (error) {
@@ -144,7 +147,9 @@ export function readJsonFile<T>(filePath: string, fallback: T, validate?: JsonVa
     return fallback
   }
   try {
-    return parseValidatedJson<T>(raw, validator)
+    const parsed = parseValidatedJson<T>(raw, validator)
+    validatedRawCache.set(key, raw)
+    return parsed
   } catch {
     if (!isolateCorrupt(absolute)) return fallback
     return restoreBackup(absolute, fallback, validator)
@@ -160,8 +165,11 @@ function serialize<T>(data: T, compact: boolean): string {
 /** Undefined means absent, null means corrupt; valid JSON is kept verbatim for backup. */
 function validPrevious(filePath: string, raw: string | undefined): string | null | undefined {
   if (raw === undefined) return undefined
+  const key = queueKey(filePath)
+  if (validatedRawCache.get(key) === raw) return raw
   try {
-    parseValidatedJson(raw, fileValidators.get(queueKey(filePath)))
+    parseValidatedJson(raw, fileValidators.get(key))
+    validatedRawCache.set(key, raw)
     return raw
   } catch {
     return null
@@ -173,7 +181,8 @@ function commitPrepared(
   filePath: string,
   tmpPath: string,
   backupTmpPath: string | undefined,
-  corrupt: boolean
+  corrupt: boolean,
+  committedSerialized?: string
 ): void {
   let isolated: string | undefined
   try {
@@ -184,12 +193,22 @@ function commitPrepared(
       isolated = target
     }
     fs.renameSync(tmpPath, filePath)
+    const key = queueKey(filePath)
+    if (committedSerialized !== undefined) {
+      validatedRawCache.set(key, committedSerialized)
+    } else {
+      validatedRawCache.delete(key)
+    }
   } finally {
     if (isolated) warn(`JSON 损坏文件已隔离保留：${isolated}`)
   }
 }
 
-function writeSerializedSync(filePath: string, serialized: string): void {
+function writeSerializedSync(
+  filePath: string,
+  serialized: string,
+  trustedSchema: boolean = false
+): void {
   const tmpPath = temporaryPath(filePath)
   let backupTmpPath: string | undefined
   try {
@@ -206,19 +225,25 @@ function writeSerializedSync(filePath: string, serialized: string): void {
       backupTmpPath = temporaryPath(`${filePath}.bak`)
       fs.writeFileSync(backupTmpPath, valid, 'utf-8')
     }
-    commitPrepared(filePath, tmpPath, backupTmpPath, valid === null)
+    const cacheable = trustedSchema || !fileValidators.has(queueKey(filePath))
+    commitPrepared(filePath, tmpPath, backupTmpPath, valid === null, cacheable ? serialized : undefined)
   } finally {
     cleanTemporarySync(tmpPath)
     if (backupTmpPath) cleanTemporarySync(backupTmpPath)
   }
 }
 
-export function writeJsonAtomic<T>(filePath: string, data: T, compact: boolean = false): void {
+export function writeJsonAtomic<T>(
+  filePath: string,
+  data: T,
+  compact: boolean = false,
+  trustedSchema: boolean = false
+): void {
   const absolute = path.resolve(filePath)
   try {
     const serialized = serialize(data, compact)
     invalidateQueuedWrites(absolute)
-    writeSerializedSync(absolute, serialized)
+    writeSerializedSync(absolute, serialized, trustedSchema)
   } catch (error) {
     warn(`JSON 文件写入失败：${absolute}（${errorCode(error)}）`)
     throw error
@@ -228,7 +253,8 @@ export function writeJsonAtomic<T>(filePath: string, data: T, compact: boolean =
 async function writePreparedAsync(
   filePath: string,
   serialized: string,
-  isCurrent: () => boolean
+  isCurrent: () => boolean,
+  trustedSchema: boolean = false
 ): Promise<void> {
   const tmpPath = temporaryPath(filePath)
   let backupTmpPath: string | undefined
@@ -252,7 +278,14 @@ async function writePreparedAsync(
     // Async filesystem rename can still be in flight when a later sync write runs.
     // Stage all bytes asynchronously, then check and rename synchronously as one commit.
     if (!isCurrent()) return
-    commitPrepared(filePath, tmpPath, backupTmpPath, valid === null)
+    const cacheable = trustedSchema || !fileValidators.has(queueKey(filePath))
+    commitPrepared(
+      filePath,
+      tmpPath,
+      backupTmpPath,
+      valid === null,
+      cacheable ? serialized : undefined
+    )
   } finally {
     await cleanTemporary(tmpPath)
     if (backupTmpPath) await cleanTemporary(backupTmpPath)
@@ -262,12 +295,13 @@ async function writePreparedAsync(
 async function writeWithRetries(
   filePath: string,
   serialized: string,
-  isCurrent: () => boolean
+  isCurrent: () => boolean,
+  trustedSchema: boolean = false
 ): Promise<void> {
   for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
     if (!isCurrent()) return
     try {
-      await writePreparedAsync(filePath, serialized, isCurrent)
+      await writePreparedAsync(filePath, serialized, isCurrent, trustedSchema)
       return
     } catch (error) {
       if (isCurrent() && attempt < retryDelays.length) {
@@ -285,7 +319,8 @@ async function writeWithRetries(
 export function writeJsonAtomicAsync<T>(
   filePath: string,
   data: T,
-  compact: boolean = false
+  compact: boolean = false,
+  trustedSchema: boolean = false
 ): Promise<void> {
   const absolute = path.resolve(filePath)
   let serialized: string
@@ -306,7 +341,12 @@ export function writeJsonAtomicAsync<T>(
   const next = queue.tail
     .catch(() => {})
     .then(() =>
-      writeWithRetries(absolute, serialized, () => currentQueue.generation === generation)
+      writeWithRetries(
+        absolute,
+        serialized,
+        () => currentQueue.generation === generation,
+        trustedSchema
+      )
     )
   queue.tail = next
   pendingAsyncWrites.add(next)

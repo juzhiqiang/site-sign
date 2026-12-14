@@ -349,7 +349,7 @@ export function registerIpcHandlers(deps: {
   })
 
   handle(IPC_CHANNELS.READ_EVIDENCE_IMAGE, async (_e, fileName: string) => {
-    return repo.readEvidenceImageDataUrl(fileName)
+    return await repo.readEvidenceImageDataUrlAsync(fileName)
   })
 
   handle(IPC_CHANNELS.EXPORT_SITES, async () => {

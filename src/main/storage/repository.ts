@@ -1,5 +1,6 @@
 import crypto from 'crypto'
 import fs from 'fs'
+import fsPromises from 'fs/promises'
 import path from 'path'
 import { formatLocalDate } from '../../shared/date'
 import {
@@ -406,6 +407,8 @@ export class AppRepository {
   private dailyFlushTimer: NodeJS.Timeout | null = null
   private dailyDirty = false
   private runsDirty = false
+  private dailyRevision = 0
+  private runsRevision = 0
   private recovery?: RunRecoveryState
   private storageWarnings: string[] = []
 
@@ -450,15 +453,22 @@ export class AppRepository {
     if (checkpoint?.pending) {
       this.sites = checkpoint.sites
       this.settings = { ...DEFAULT_SETTINGS, ...checkpoint.settings }
-      writeJsonAtomic(this.sitesPath, this.sites)
-      writeJsonAtomic(this.settingsPath, this.settings)
-      writeJsonAtomic(path.join(this.dataDir, 'migration-checkpoint.json'), {
-        ...checkpoint,
-        pending: false
-      })
+      writeJsonAtomic(this.sitesPath, this.sites, false, true)
+      writeJsonAtomic(this.settingsPath, this.settings, false, true)
+      writeJsonAtomic(
+        path.join(this.dataDir, 'migration-checkpoint.json'),
+        {
+          ...checkpoint,
+          pending: false
+        },
+        false,
+        true
+      )
       this.storageWarnings.push('上次配置迁移未完成，已恢复迁移前检查点')
     }
-    this.pruneOldRecords()
+    this.pruneOldRecords(false)
+    // Defer orphaned evidence cleanup on startup so cold boot never blocks on readdirSync.
+    void this.pruneOrphanedEvidenceAsync()
   }
 
   private sanitizeSiteForRenderer(site: SiteConfig): SiteConfig {
@@ -478,6 +488,10 @@ export class AppRepository {
         }
       })
     }
+  }
+
+  getSitesReadonly(): readonly SiteConfig[] {
+    return this.sites
   }
 
   getSitesRaw(): SiteConfig[] {
@@ -542,8 +556,9 @@ export class AppRepository {
     }
   }
 
-  upsertSite(
+  private buildSiteRecord(
     input: SiteUpsertInput,
+    existing: SiteConfig | undefined,
     preparedPasswords?: { site?: string; accounts: Array<string | undefined> }
   ): SiteConfig {
     validateSiteInput(input)
@@ -562,9 +577,6 @@ export class AppRepository {
     }
 
     const now = new Date().toISOString()
-    const existingIndex = input.id ? this.sites.findIndex((s) => s.id === input.id) : -1
-    const existing = existingIndex >= 0 ? this.sites[existingIndex] : undefined
-
     const { password, clearPassword, ...restLoginRule } = input.loginRule
     let encryptedPassword = existing?.loginRule.encryptedPassword
     if (clearPassword || input.authType !== 'password') {
@@ -605,7 +617,7 @@ export class AppRepository {
           })
       : undefined
 
-    const record: SiteConfig = {
+    return {
       id: existing?.id ?? crypto.randomUUID(),
       name: input.name.trim(),
       siteUrl: trimmedSiteUrl,
@@ -648,6 +660,15 @@ export class AppRepository {
       createdAt: existing?.createdAt ?? now,
       updatedAt: now
     }
+  }
+
+  upsertSite(
+    input: SiteUpsertInput,
+    preparedPasswords?: { site?: string; accounts: Array<string | undefined> }
+  ): SiteConfig {
+    const existingIndex = input.id ? this.sites.findIndex((s) => s.id === input.id) : -1
+    const existing = existingIndex >= 0 ? this.sites[existingIndex] : undefined
+    const record = this.buildSiteRecord(input, existing, preparedPasswords)
 
     const nextSites = [...this.sites]
     if (existingIndex >= 0) {
@@ -656,7 +677,7 @@ export class AppRepository {
       nextSites.push(record)
     }
 
-    writeJsonAtomic(this.sitesPath, nextSites)
+    writeJsonAtomic(this.sitesPath, nextSites, false, true)
     this.sites = nextSites
     return this.sanitizeSiteForRenderer(record)
   }
@@ -695,7 +716,7 @@ export class AppRepository {
 
   deleteSite(siteId: string): void {
     const next = this.sites.filter((s) => s.id !== siteId)
-    writeJsonAtomic(this.sitesPath, next)
+    writeJsonAtomic(this.sitesPath, next, false, true)
     this.sites = next
   }
 
@@ -705,7 +726,7 @@ export class AppRepository {
     const next = this.sites.map((site, index) =>
       index === idx ? { ...site, enabled, updatedAt: new Date().toISOString() } : site
     )
-    writeJsonAtomic(this.sitesPath, next)
+    writeJsonAtomic(this.sitesPath, next, false, true)
     this.sites = next
     return this.sanitizeSiteForRenderer(this.sites[idx])
   }
@@ -716,12 +737,13 @@ export class AppRepository {
 
   toggleSelected(siteIds: string[], enabled: boolean): void {
     const ids = new Set(siteIds)
-    if (siteIds.some((id) => !this.sites.some((site) => site.id === id)))
+    const existingIds = new Set(this.sites.map((site) => site.id))
+    if (siteIds.some((id) => !existingIds.has(id)))
       throw new Error('部分站点已不存在，请刷新列表')
     const next = this.sites.map((site) =>
       ids.has(site.id) ? { ...site, enabled, updatedAt: new Date().toISOString() } : site
     )
-    writeJsonAtomic(this.sitesPath, next)
+    writeJsonAtomic(this.sitesPath, next, false, true)
     this.sites = next
   }
 
@@ -740,7 +762,7 @@ export class AppRepository {
         ? [...new Set(patch.scheduleTimes.map((t) => t.trim()).filter(Boolean))].sort()
         : this.settings.scheduleTimes
     }
-    writeJsonAtomic(this.settingsPath, next)
+    writeJsonAtomic(this.settingsPath, next, false, true)
     this.settings = next
   }
 
@@ -750,15 +772,16 @@ export class AppRepository {
 
   private scheduleDailyFlush(immediate: boolean): void {
     this.dailyDirty = true
+    this.dailyRevision += 1
     if (this.dailyFlushTimer) {
       clearTimeout(this.dailyFlushTimer)
       this.dailyFlushTimer = null
     }
     const flushNow = (): void => {
-      const snapshot = JSON.stringify(this.dailyStore)
-      void writeJsonAtomicAsync(this.dailyPath, this.dailyStore, true)
+      const rev = this.dailyRevision
+      void writeJsonAtomicAsync(this.dailyPath, this.dailyStore, true, true)
         .then(() => {
-          if (JSON.stringify(this.dailyStore) === snapshot) this.dailyDirty = false
+          if (this.dailyRevision === rev) this.dailyDirty = false
         })
         .catch(() => {
           this.dailyDirty = true
@@ -781,17 +804,29 @@ export class AppRepository {
     }
   }
 
+  async flushDailyOnlyAsync(): Promise<void> {
+    while (this.dailyDirty) {
+      if (this.dailyFlushTimer) {
+        clearTimeout(this.dailyFlushTimer)
+        this.dailyFlushTimer = null
+      }
+      const rev = this.dailyRevision
+      await writeJsonAtomicAsync(this.dailyPath, this.dailyStore, true, true)
+      if (this.dailyRevision === rev) this.dailyDirty = false
+    }
+  }
+
   flushSync(): void {
     if (this.dailyFlushTimer) {
       clearTimeout(this.dailyFlushTimer)
       this.dailyFlushTimer = null
     }
     if (this.dailyDirty) {
-      writeJsonAtomic(this.dailyPath, this.dailyStore, true)
+      writeJsonAtomic(this.dailyPath, this.dailyStore, true, true)
       this.dailyDirty = false
     }
     if (this.runsDirty) {
-      writeJsonAtomic(this.runsPath, this.runs, true)
+      writeJsonAtomic(this.runsPath, this.runs, true, true)
       this.runsDirty = false
     }
   }
@@ -804,18 +839,18 @@ export class AppRepository {
       }
       const writes: Promise<void>[] = []
       if (this.dailyDirty) {
-        const snapshot = JSON.stringify(this.dailyStore)
+        const rev = this.dailyRevision
         writes.push(
-          writeJsonAtomicAsync(this.dailyPath, this.dailyStore, true).then(() => {
-            if (JSON.stringify(this.dailyStore) === snapshot) this.dailyDirty = false
+          writeJsonAtomicAsync(this.dailyPath, this.dailyStore, true, true).then(() => {
+            if (this.dailyRevision === rev) this.dailyDirty = false
           })
         )
       }
       if (this.runsDirty) {
-        const snapshot = JSON.stringify(this.runs)
+        const rev = this.runsRevision
         writes.push(
-          writeJsonAtomicAsync(this.runsPath, this.runs, true).then(() => {
-            if (JSON.stringify(this.runs) === snapshot) this.runsDirty = false
+          writeJsonAtomicAsync(this.runsPath, this.runs, true, true).then(() => {
+            if (this.runsRevision === rev) this.runsDirty = false
           })
         )
       }
@@ -907,12 +942,13 @@ export class AppRepository {
 
   addRun(run: RunRecord): void {
     this.runs.unshift(run)
-    this.pruneOldRecords()
+    this.pruneOldRecords(false)
     this.runsDirty = true
-    const snapshot = JSON.stringify(this.runs)
-    void writeJsonAtomicAsync(this.runsPath, this.runs, true)
+    this.runsRevision += 1
+    const rev = this.runsRevision
+    void writeJsonAtomicAsync(this.runsPath, this.runs, true, true)
       .then(() => {
-        if (JSON.stringify(this.runs) === snapshot) this.runsDirty = false
+        if (this.runsRevision === rev) this.runsDirty = false
       })
       .catch(() => {
         this.runsDirty = true
@@ -937,10 +973,23 @@ export class AppRepository {
     }
   }
 
+  async readEvidenceImageDataUrlAsync(fileName: string): Promise<string | null> {
+    if (!fileName || fileName !== path.basename(fileName)) return null
+    if (!/^[a-zA-Z0-9._-]+\.png$/.test(fileName)) return null
+    const fullPath = path.join(this.evidenceDir, fileName)
+    try {
+      const buf = await fsPromises.readFile(fullPath)
+      return `data:image/png;base64,${buf.toString('base64')}`
+    } catch {
+      return null
+    }
+  }
+
   clearLogs(): void {
-    writeJsonAtomic(this.runsPath, [], true)
+    writeJsonAtomic(this.runsPath, [], true, true)
     this.runs = []
     this.runsDirty = false
+    this.runsRevision += 1
     this.pruneOrphanedEvidence()
   }
 
@@ -1001,6 +1050,15 @@ export class AppRepository {
   ): { imported: number; updated: number } {
     let imported = 0
     let updated = 0
+    const nextSites = [...this.sites]
+    const dedupKey = (authType: string, name: string, siteUrl: string): string =>
+      `${authType}\0${name.trim()}\0${normalizeUrlForDedup(siteUrl)}`
+    const indexByDedup = new Map<string, number>()
+    for (let i = 0; i < nextSites.length; i += 1) {
+      const s = nextSites[i]
+      indexByDedup.set(dedupKey(s.authType, s.name, s.siteUrl), i)
+    }
+
     for (const item of list) {
       if (!item || typeof item.name !== 'string' || typeof item.siteUrl !== 'string') continue
       if (!['linuxdo', 'github', 'password', 'manual'].includes(item.authType)) continue
@@ -1008,46 +1066,53 @@ export class AppRepository {
       if (item.loginUrl && !isHttpOrHttpsUrl(item.loginUrl)) continue
       if (item.checkinUrl && !isHttpOrHttpsUrl(item.checkinUrl)) continue
 
-      const normalizedUrl = normalizeUrlForDedup(item.siteUrl)
       const trimmedName = item.name.trim()
-      const existing = this.sites.find(
-        (s) =>
-          s.authType === item.authType &&
-          s.name.trim() === trimmedName &&
-          normalizeUrlForDedup(s.siteUrl) === normalizedUrl
-      )
+      const key = dedupKey(item.authType, trimmedName, item.siteUrl)
+      const existingIndex = indexByDedup.get(key)
+      const existing = existingIndex !== undefined ? nextSites[existingIndex] : undefined
       if (existing && policy === 'skip') continue
 
-      this.upsertSite({
-        id: existing?.id,
-        name: trimmedName,
-        siteUrl: item.siteUrl,
-        loginUrl: item.loginUrl,
-        checkinUrl: item.checkinUrl,
-        authType: item.authType,
-        enabled: item.enabled ?? true,
-        sessionScope: item.sessionScope,
-        partition: item.partition,
-        cfAutoWaitSeconds: item.cfAutoWaitSeconds,
-        notes: item.notes,
-        template: item.template,
-        loginRule: item.loginRule ?? {},
-        checkinRule: item.checkinRule ?? {
-          mode: 'click',
-          successKeywords: ['签到成功'],
-          alreadySignedKeywords: ['已签到']
+      const record = this.buildSiteRecord(
+        {
+          id: existing?.id,
+          name: trimmedName,
+          siteUrl: item.siteUrl,
+          loginUrl: item.loginUrl,
+          checkinUrl: item.checkinUrl,
+          authType: item.authType,
+          enabled: item.enabled ?? true,
+          sessionScope: item.sessionScope,
+          partition: item.partition,
+          cfAutoWaitSeconds: item.cfAutoWaitSeconds,
+          notes: item.notes,
+          template: item.template,
+          loginRule: item.loginRule ?? {},
+          checkinRule: item.checkinRule ?? {
+            mode: 'click',
+            successKeywords: ['签到成功'],
+            alreadySignedKeywords: ['已签到']
+          },
+          accounts: item.accounts,
+          rules: item.rules,
+          verify: item.verify,
+          challenge: item.challenge,
+          steps: item.steps
         },
-        accounts: item.accounts,
-        rules: item.rules,
-        verify: item.verify,
-        challenge: item.challenge,
-        steps: item.steps
-      })
-      if (existing) {
+        existing
+      )
+      if (existingIndex !== undefined) {
+        nextSites[existingIndex] = record
         updated += 1
       } else {
+        indexByDedup.set(key, nextSites.length)
+        nextSites.push(record)
         imported += 1
       }
+    }
+
+    if (imported > 0 || updated > 0) {
+      writeJsonAtomic(this.sitesPath, nextSites, false, true)
+      this.sites = nextSites
     }
     return { imported, updated }
   }
@@ -1061,8 +1126,24 @@ export class AppRepository {
   }
 
   setRecoveryState(state?: RunRecoveryState): void {
-    writeJsonAtomic(path.join(this.dataDir, 'recovery.json'), state ?? null, true)
+    writeJsonAtomic(path.join(this.dataDir, 'recovery.json'), state ?? null, true, true)
     this.recovery = state ? structuredClone(state) : undefined
+  }
+
+  async setRecoveryStateAsync(state?: RunRecoveryState): Promise<void> {
+    const cloned = state ? structuredClone(state) : undefined
+    this.recovery = cloned
+    await writeJsonAtomicAsync(path.join(this.dataDir, 'recovery.json'), cloned ?? null, true, true)
+  }
+
+  async updateRecoveryStateAsync(
+    runId: string,
+    updater: (current: RunRecoveryState) => RunRecoveryState
+  ): Promise<void> {
+    if (!this.recovery || this.recovery.runId !== runId) return
+    const next = updater(this.recovery)
+    this.recovery = next
+    await writeJsonAtomicAsync(path.join(this.dataDir, 'recovery.json'), next, true, true)
   }
 
   exportBackupJson(): string {
@@ -1115,19 +1196,19 @@ export class AppRepository {
       pending: true
     }
     const checkpointPath = path.join(this.dataDir, 'migration-checkpoint.json')
-    writeJsonAtomic(checkpointPath, previous)
+    writeJsonAtomic(checkpointPath, previous, false, true)
     let result: { imported: number; updated: number }
     try {
       result = this.importValidatedSites(parsed.sites, policy)
       if (parsed.settings) this.saveSettings(parsed.settings)
-      writeJsonAtomic(checkpointPath, { ...previous, pending: false })
+      writeJsonAtomic(checkpointPath, { ...previous, pending: false }, false, true)
     } catch (error) {
       this.sites = previous.sites
       this.settings = previous.settings
       try {
-        writeJsonAtomic(this.sitesPath, this.sites)
-        writeJsonAtomic(this.settingsPath, this.settings)
-        writeJsonAtomic(checkpointPath, { ...previous, pending: false })
+        writeJsonAtomic(this.sitesPath, this.sites, false, true)
+        writeJsonAtomic(this.settingsPath, this.settings, false, true)
+        writeJsonAtomic(checkpointPath, { ...previous, pending: false }, false, true)
       } catch {
         this.storageWarnings.push('迁移回滚尚未落盘，下次启动将从检查点恢复')
       }
@@ -1149,11 +1230,11 @@ export class AppRepository {
       isMigrationCheckpoint
     )
     if (!checkpoint) throw new Error('没有可恢复的迁移检查点')
-    writeJsonAtomic(checkpointPath, { ...checkpoint, pending: true })
-    writeJsonAtomic(this.sitesPath, checkpoint.sites)
+    writeJsonAtomic(checkpointPath, { ...checkpoint, pending: true }, false, true)
+    writeJsonAtomic(this.sitesPath, checkpoint.sites, false, true)
     const restoredSettings = { ...DEFAULT_SETTINGS, ...checkpoint.settings }
-    writeJsonAtomic(this.settingsPath, restoredSettings)
-    writeJsonAtomic(checkpointPath, { ...checkpoint, pending: false })
+    writeJsonAtomic(this.settingsPath, restoredSettings, false, true)
+    writeJsonAtomic(checkpointPath, { ...checkpoint, pending: false }, false, true)
     this.sites = structuredClone(checkpoint.sites)
     this.settings = restoredSettings
   }
@@ -1163,15 +1244,17 @@ export class AppRepository {
     return res.imported + res.updated
   }
 
-  private pruneOldRecords(): void {
+  private pruneOldRecords(forceEvidenceScan: boolean = false): void {
     const retentionDays = Math.max(1, this.settings.logRetentionDays || 30)
     const cutoff = Date.now() - retentionDays * 86_400_000
     const nextRuns = this.runs
       .filter((r) => new Date(r.startedAt).getTime() >= cutoff)
       .slice(0, MAX_RUNS)
-    if (nextRuns.length !== this.runs.length) {
-      writeJsonAtomic(this.runsPath, nextRuns)
+    const runsPruned = nextRuns.length !== this.runs.length
+    if (runsPruned) {
+      writeJsonAtomic(this.runsPath, nextRuns, true, true)
       this.runs = nextRuns
+      this.runsRevision += 1
     }
 
     const cutoffDate = formatLocalDate(new Date(cutoff))
@@ -1180,23 +1263,31 @@ export class AppRepository {
     )
     if (Object.keys(byDate).length !== Object.keys(this.dailyStore.byDate).length) {
       const nextDaily = { ...this.dailyStore, byDate }
-      writeJsonAtomic(this.dailyPath, nextDaily)
+      writeJsonAtomic(this.dailyPath, nextDaily, true, true)
       this.dailyStore = nextDaily
+      this.dailyRevision += 1
     }
-    this.pruneOrphanedEvidence()
+    if (runsPruned || forceEvidenceScan) {
+      this.pruneOrphanedEvidence()
+    }
+  }
+
+  private collectReferencedEvidence(): Set<string> {
+    const referenced = new Set<string>()
+    for (const run of this.runs) {
+      for (const res of run.results) {
+        if (res.evidence?.screenshotFile) {
+          referenced.add(res.evidence.screenshotFile)
+        }
+      }
+    }
+    return referenced
   }
 
   private pruneOrphanedEvidence(): void {
     try {
       if (!fs.existsSync(this.evidenceDir)) return
-      const referenced = new Set<string>()
-      for (const run of this.runs) {
-        for (const res of run.results) {
-          if (res.evidence?.screenshotFile) {
-            referenced.add(res.evidence.screenshotFile)
-          }
-        }
-      }
+      const referenced = this.collectReferencedEvidence()
       const files = fs.readdirSync(this.evidenceDir)
       for (const file of files) {
         if (!file.endsWith('.png') || referenced.has(file)) continue
@@ -1205,6 +1296,23 @@ export class AppRepository {
         } catch {
           // ignore cleanup failure
         }
+      }
+    } catch {
+      // ignore missing evidence directory
+    }
+  }
+
+  private async pruneOrphanedEvidenceAsync(): Promise<void> {
+    try {
+      const files = await fsPromises.readdir(this.evidenceDir)
+      const referenced = this.collectReferencedEvidence()
+      const removals: Promise<void>[] = []
+      for (const file of files) {
+        if (!file.endsWith('.png') || referenced.has(file)) continue
+        removals.push(fsPromises.unlink(path.join(this.evidenceDir, file)).catch(() => {}))
+      }
+      if (removals.length > 0) {
+        await Promise.all(removals)
       }
     } catch {
       // ignore missing evidence directory

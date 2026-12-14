@@ -45,7 +45,7 @@ export class TrayManager {
   }
 
   updateMenu(params: {
-    sites: SiteConfig[]
+    sites: readonly SiteConfig[]
     dailyStatus: Record<string, SiteDailyStatus>
     identities: Record<IdentityProvider, IdentityState>
     running: boolean

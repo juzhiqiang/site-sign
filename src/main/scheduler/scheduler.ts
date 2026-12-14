@@ -5,7 +5,7 @@ import type { AppSettings, SiteConfig, SiteDailyStatus } from '../../shared/type
 export interface ScheduleEvaluationInput {
   now: Date
   settings: AppSettings
-  sites: SiteConfig[]
+  sites: readonly SiteConfig[]
   dailyStatus: Record<string, SiteDailyStatus>
   hasTriggeredKey: (key: string) => boolean
   allowCatchUp: boolean
@@ -72,7 +72,7 @@ export class CheckinScheduler {
   private failures = new Map<string, { count: number; retryAfter: number }>()
   private readonly getContext: () => {
     settings: AppSettings
-    sites: SiteConfig[]
+    sites: readonly SiteConfig[]
     dailyStatus: Record<string, SiteDailyStatus>
     isRunning: boolean
   }
@@ -83,7 +83,7 @@ export class CheckinScheduler {
   constructor(params: {
     getContext: () => {
       settings: AppSettings
-      sites: SiteConfig[]
+      sites: readonly SiteConfig[]
       dailyStatus: Record<string, SiteDailyStatus>
       isRunning: boolean
     }

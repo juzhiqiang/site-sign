@@ -13,14 +13,24 @@ export function getEffectiveAppUserModelId(): string {
   return app.isPackaged ? APP_USER_MODEL_ID : `${APP_USER_MODEL_ID}.dev`
 }
 
+const resourceFileCache = new Map<string, string | undefined>()
+let cachedAppWindowIcon: NativeImage | undefined
+let hasLoadedAppWindowIcon = false
+let cachedTrayIcon: NativeImage | undefined
+
 function resolveResourceFile(fileName: string): string | undefined {
+  if (resourceFileCache.has(fileName)) {
+    return resourceFileCache.get(fileName)
+  }
   const candidates = [
     path.join(process.resourcesPath || '', 'resources', fileName),
     path.join(process.resourcesPath || '', fileName),
     path.join(app.getAppPath(), 'resources', fileName),
     path.join(__dirname, '../../resources', fileName)
   ]
-  return candidates.find((p) => p && fs.existsSync(p))
+  const resolved = candidates.find((p) => p && fs.existsSync(p))
+  resourceFileCache.set(fileName, resolved)
+  return resolved
 }
 
 /**
@@ -45,15 +55,19 @@ export function resolveTrayIconPath(): string | undefined {
  * Load a NativeImage strictly <= 256x256 for Windows HICON compatibility.
  */
 export function createAppWindowIcon(): NativeImage | undefined {
+  if (hasLoadedAppWindowIcon) return cachedAppWindowIcon
+  hasLoadedAppWindowIcon = true
   if (process.platform === 'win32') {
     const icoPath = resolveResourceFile('icon.ico')
     if (icoPath) {
       const icoImg = nativeImage.createFromPath(icoPath)
       if (!icoImg.isEmpty()) {
         const { width, height } = icoImg.getSize()
-        return width > 256 || height > 256
-          ? icoImg.resize({ width: 256, height: 256, quality: 'best' })
-          : icoImg
+        cachedAppWindowIcon =
+          width > 256 || height > 256
+            ? icoImg.resize({ width: 256, height: 256, quality: 'best' })
+            : icoImg
+        return cachedAppWindowIcon
       }
     }
   }
@@ -62,11 +76,14 @@ export function createAppWindowIcon(): NativeImage | undefined {
     const img = nativeImage.createFromPath(pngPath)
     if (!img.isEmpty()) {
       const { width, height } = img.getSize()
-      return width > 256 || height > 256
-        ? img.resize({ width: 256, height: 256, quality: 'best' })
-        : img
+      cachedAppWindowIcon =
+        width > 256 || height > 256
+          ? img.resize({ width: 256, height: 256, quality: 'best' })
+          : img
+      return cachedAppWindowIcon
     }
   }
+  cachedAppWindowIcon = undefined
   return undefined
 }
 
@@ -168,12 +185,12 @@ export function applyWindowIcon(win: BrowserWindow): void {
 }
 
 export function createTrayIconImage(): NativeImage {
+  if (cachedTrayIcon) return cachedTrayIcon
   const iconPath = resolveTrayIconPath()
   if (!iconPath) return nativeImage.createEmpty()
   const img = nativeImage.createFromPath(iconPath)
   if (img.isEmpty()) return img
-  if (process.platform === 'darwin') {
-    return img.resize({ width: 18, height: 18, quality: 'best' })
-  }
-  return img
+  cachedTrayIcon =
+    process.platform === 'darwin' ? img.resize({ width: 18, height: 18, quality: 'best' }) : img
+  return cachedTrayIcon
 }
