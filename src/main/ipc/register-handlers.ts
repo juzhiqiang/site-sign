@@ -120,7 +120,13 @@ export function registerIpcHandlers(deps: {
   })
 
   handle(IPC_CHANNELS.CHECK_ALL_IDENTITIES, async () => {
-    const states = await identity.checkAll(true)
+    const settings = repo.getSettings()
+    const states = await identity.checkAll(true, {
+      cfAutoWaitSeconds: settings.cfAutoWaitSeconds,
+      cfManualTimeoutSeconds: settings.cfManualTimeoutSeconds,
+      autoHideAfterCf: settings.autoHideAfterCf,
+      alwaysShowWindow: settings.showRunnerWindowAlways
+    })
     onTrayRefresh()
     return states
   })

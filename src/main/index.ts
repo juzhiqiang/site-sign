@@ -190,7 +190,10 @@ if (!gotSingleInstanceLock) {
     })
 
     scheduler.start()
-    identity.startKeepAlive(() => repo.getSettings().identityKeepAliveMinutes)
+    identity.startKeepAlive(() => repo.getSettings().identityKeepAliveMinutes, {
+      canUseBackgroundWindow: () => !orchestrator.isRunning(),
+      getCfAutoWaitSeconds: () => repo.getSettings().cfAutoWaitSeconds
+    })
     powerMonitor.on('resume', () => {
       scheduler.onSystemResume()
       void identity.probeSilentKeepAlive()
@@ -290,6 +293,7 @@ if (!gotSingleInstanceLock) {
         trayRefreshTimer = null
       }
       scheduler.stop()
+      identity.stopKeepAlive()
       orchestrator.cancel()
       void (async () => {
         await orchestrator.waitForIdle()

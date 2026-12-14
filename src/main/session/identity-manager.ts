@@ -15,6 +15,60 @@ export interface IdentityEndpoints {
   githubBaseUrl: string
 }
 
+export interface IdentityCheckOptions {
+  force?: boolean
+  cacheMs?: number
+  cfAutoWaitSeconds?: number
+  cfManualTimeoutSeconds?: number
+  autoHideAfterCf?: boolean
+  alwaysShowWindow?: boolean
+  signal?: AbortSignal
+}
+
+export interface KeepAliveOptions {
+  canUseBackgroundWindow?: () => boolean
+  getCfAutoWaitSeconds?: () => number
+  initialDelayMs?: number
+}
+
+export const IDENTITY_STAGE1_FETCH_TIMEOUT_MS = 8_000
+
+/**
+ * Compute outer timeout budget for `checkProvider` so Stage-1 fast fetch + Stage-2
+ * navigation + full Cloudflare auto/manual resolution window is never cut off early.
+ */
+export function computeIdentityCheckTimeoutMs(options?: {
+  cfAutoWaitSeconds?: number
+  cfManualTimeoutSeconds?: number
+}): number {
+  const autoWaitSec = Math.max(10, options?.cfAutoWaitSeconds ?? 12)
+  const manualTimeoutSec = Math.max(30, options?.cfManualTimeoutSeconds ?? 180)
+  return (autoWaitSec + manualTimeoutSec) * 1000 + 45_000
+}
+
+const LINUXDO_PAGE_SESSION_PROBE_SCRIPT = `(async () => {
+  let httpStatus = 0;
+  try {
+    const r = await fetch('/session/current.json', {
+      credentials: 'include',
+      headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+    });
+    httpStatus = r.status;
+    if (r.ok) {
+      const j = await r.json();
+      if (j?.current_user?.username) {
+        return { authenticated: true, username: j.current_user.username, httpStatus };
+      }
+    }
+  } catch {}
+  const userEl = document.querySelector('#current-user, [data-current-user]');
+  if (userEl || document.documentElement.classList.contains('logged-in')) {
+    const name = userEl?.getAttribute('data-current-user') || userEl?.getAttribute('aria-label') || '已登录用户';
+    return { authenticated: true, username: name, httpStatus };
+  }
+  return { authenticated: false, httpStatus };
+})()`
+
 export function resolveIdentityEndpoints(): IdentityEndpoints {
   return {
     linuxdoBaseUrl: (process.env.SITESIGN_LINUXDO_BASE_URL || 'https://linux.do').replace(
@@ -34,7 +88,11 @@ export class IdentityManager {
     github: { provider: 'github', status: 'unknown' }
   }
   private loginWindows = new Map<IdentityProvider, BrowserWindow>()
+  private inFlightChecks = new Set<IdentityProvider>()
   private keepAliveTimer: NodeJS.Timeout | null = null
+  private startupKeepAliveTimer: NodeJS.Timeout | null = null
+  private keepAliveInFlight = false
+  private keepAliveOptions: KeepAliveOptions = {}
   private readonly runner: RunnerWindowManager
   private readonly onChange: (states: Record<IdentityProvider, IdentityState>) => void
   private readonly onAttention?: (provider: IdentityProvider, reason: string) => void
@@ -79,15 +137,7 @@ export class IdentityManager {
 
   async checkProvider(
     provider: IdentityProvider,
-    options?: {
-      force?: boolean
-      cacheMs?: number
-      cfAutoWaitSeconds?: number
-      cfManualTimeoutSeconds?: number
-      autoHideAfterCf?: boolean
-      alwaysShowWindow?: boolean
-      signal?: AbortSignal
-    }
+    options?: IdentityCheckOptions
   ): Promise<IdentityState> {
     const cacheMs = options?.cacheMs ?? 60_000
     const current = this.states[provider]
@@ -100,20 +150,22 @@ export class IdentityManager {
       return this.getState(provider)
     }
 
+    this.inFlightChecks.add(provider)
     this.setState(provider, { ...current, status: 'checking', error: undefined })
 
+    const timeoutMs = computeIdentityCheckTimeoutMs(options)
     try {
       if (provider === 'linuxdo') {
         return await requestWithTimeout(
           (signal) => this.checkLinuxDo({ ...options, signal }),
           options?.signal,
-          30_000
+          timeoutMs
         )
       }
       return await requestWithTimeout(
         (signal) => this.checkGitHub({ ...options, signal }),
         options?.signal,
-        30_000
+        timeoutMs
       )
     } catch (err) {
       if (options?.signal?.aborted) return this.setState(provider, current)
@@ -124,13 +176,18 @@ export class IdentityManager {
         checkedAt: new Date().toISOString(),
         error: msg
       })
+    } finally {
+      this.inFlightChecks.delete(provider)
     }
   }
 
-  async checkAll(force: boolean = true): Promise<Record<IdentityProvider, IdentityState>> {
+  async checkAll(
+    force: boolean = true,
+    options?: Omit<IdentityCheckOptions, 'force'>
+  ): Promise<Record<IdentityProvider, IdentityState>> {
     await Promise.all([
-      this.checkProvider('linuxdo', { force }),
-      this.checkProvider('github', { force })
+      this.checkProvider('linuxdo', { ...options, force }),
+      this.checkProvider('github', { ...options, force })
     ])
     return this.getStates()
   }
@@ -169,8 +226,8 @@ export class IdentityManager {
     try {
       const res = await ses.fetch(`${linuxdoBaseUrl}/session/current.json`, {
         signal: options?.signal
-          ? AbortSignal.any([options.signal, AbortSignal.timeout(15_000)])
-          : AbortSignal.timeout(15_000),
+          ? AbortSignal.any([options.signal, AbortSignal.timeout(IDENTITY_STAGE1_FETCH_TIMEOUT_MS)])
+          : AbortSignal.timeout(IDENTITY_STAGE1_FETCH_TIMEOUT_MS),
         method: 'GET',
         headers: {
           Accept: 'application/json',
@@ -218,7 +275,8 @@ export class IdentityManager {
     const { win } = lease
     try {
       await this.runner.navigate(win, `${linuxdoBaseUrl}/`)
-      await waitForPageReadyAndClearCF(win, {
+      options?.signal?.throwIfAborted()
+      const cfResult = await waitForPageReadyAndClearCF(win, {
         siteName: 'Linux.do 身份检查',
         autoWaitSeconds: options?.cfAutoWaitSeconds ?? 12,
         manualTimeoutSeconds: options?.cfManualTimeoutSeconds ?? 180,
@@ -228,29 +286,21 @@ export class IdentityManager {
         onManualRequired: (reason) => this.onAttention?.('linuxdo', reason)
       })
 
+      if (cfResult.deferredToManualQueue) {
+        return this.setState('linuxdo', {
+          provider: 'linuxdo',
+          status: 'unauthenticated',
+          checkedAt: new Date().toISOString(),
+          error:
+            cfResult.deferredReason ||
+            'Linux.do 触发 Cloudflare 验证未完成，请稍后重试或在登录管理中过盾'
+        })
+      }
+
       const result = (await win.webContents.executeJavaScript(
-        `(async () => {
-          try {
-            const r = await fetch('/session/current.json', {
-              credentials: 'include',
-              headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
-            });
-            if (r.ok) {
-              const j = await r.json();
-              if (j?.current_user?.username) {
-                return { authenticated: true, username: j.current_user.username };
-              }
-            }
-          } catch {}
-          const userEl = document.querySelector('#current-user, [data-current-user]');
-          if (userEl || document.documentElement.classList.contains('logged-in')) {
-            const name = userEl?.getAttribute('data-current-user') || userEl?.getAttribute('aria-label') || '已登录用户';
-            return { authenticated: true, username: name };
-          }
-          return { authenticated: false };
-        })()`,
+        LINUXDO_PAGE_SESSION_PROBE_SCRIPT,
         true
-      )) as { authenticated: boolean; username?: string }
+      )) as { authenticated: boolean; username?: string; httpStatus?: number }
 
       if (result.authenticated) {
         return this.setState('linuxdo', {
@@ -258,6 +308,15 @@ export class IdentityManager {
           status: 'authenticated',
           username: result.username,
           checkedAt: new Date().toISOString()
+        })
+      }
+
+      if (result.httpStatus === 403 || result.httpStatus === 503) {
+        return this.setState('linuxdo', {
+          provider: 'linuxdo',
+          status: 'unauthenticated',
+          checkedAt: new Date().toISOString(),
+          error: `Linux.do 仍受 Cloudflare 验证拦截 (HTTP ${result.httpStatus})，请稍后重试`
         })
       }
 
@@ -631,100 +690,224 @@ export class IdentityManager {
 
   /**
    * Stage-0 background keep-alive: periodically probes providers that already have
-   * session cookies via lightweight ses.fetch (never opens a window or triggers CF UI).
+   * session cookies via lightweight ses.fetch. For Linux.do behind Cloudflare, when
+   * `ses.fetch` hits HTTP 403/503 challenge while idle, silently refreshes `cf_clearance`
+   * and session state in a strictly hidden non-popup window (`deferToManualQueue: true`).
    */
-  startKeepAlive(getIntervalMinutes: () => number): void {
+  startKeepAlive(getIntervalMinutes: () => number, options?: KeepAliveOptions): void {
     this.stopKeepAlive()
+    this.keepAliveOptions = options ?? {}
     let lastRunAt = 0
+
+    const triggerProbe = (): void => {
+      const minutes = getIntervalMinutes()
+      if (!minutes || minutes <= 0) return
+      lastRunAt = Date.now()
+      void this.probeSilentKeepAlive()
+    }
+
+    const initialDelayMs = options?.initialDelayMs ?? 8_000
+    if (initialDelayMs > 0 && process.env.SITESIGN_E2E !== '1') {
+      this.startupKeepAliveTimer = setTimeout(() => {
+        this.startupKeepAliveTimer = null
+        triggerProbe()
+      }, initialDelayMs)
+    }
+
     this.keepAliveTimer = setInterval(() => {
       const minutes = getIntervalMinutes()
       if (!minutes || minutes <= 0) return
       if (Date.now() - lastRunAt < minutes * 60_000) return
-      lastRunAt = Date.now()
-      void this.probeSilentKeepAlive()
+      triggerProbe()
     }, 60_000)
   }
 
   stopKeepAlive(): void {
+    if (this.startupKeepAliveTimer) {
+      clearTimeout(this.startupKeepAliveTimer)
+      this.startupKeepAliveTimer = null
+    }
     if (this.keepAliveTimer) {
       clearInterval(this.keepAliveTimer)
       this.keepAliveTimer = null
     }
   }
 
-  async probeSilentKeepAlive(): Promise<void> {
-    const { linuxdoBaseUrl, githubBaseUrl } = resolveIdentityEndpoints()
-    const ldSes = getConfiguredBrowserSession(getPartitionForProvider('linuxdo'))
-    const ghSes = getConfiguredBrowserSession(getPartitionForProvider('github'))
-
-    // Linux.do silent keep-alive only if `_t` or `mock_ld_user` cookie exists
+  private async probeLinuxDoSilentWindow(
+    linuxdoBaseUrl: string,
+    configuredAutoWaitSeconds?: number
+  ): Promise<void> {
+    const autoWaitSeconds = Math.min(20, Math.max(10, configuredAutoWaitSeconds ?? 12))
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), (autoWaitSeconds + 25) * 1000)
+    const lease = this.runner.acquireWindow(getPartitionForProvider('linuxdo'), false)
     try {
-      const ldCookies = await ldSes.cookies.get({ url: linuxdoBaseUrl })
-      const hasLdAuth = ldCookies.some((c) => c.name === '_t' || c.name === 'mock_ld_user')
-      if (hasLdAuth) {
-        const res = await ldSes.fetch(`${linuxdoBaseUrl}/session/current.json`, {
-          signal: AbortSignal.timeout(15_000),
-          method: 'GET',
-          headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+      await this.runner.navigate(lease.win, `${linuxdoBaseUrl}/`, 20_000)
+      if (
+        controller.signal.aborted ||
+        this.inFlightChecks.has('linuxdo') ||
+        this.loginWindows.has('linuxdo')
+      ) {
+        return
+      }
+
+      const cfResult = await waitForPageReadyAndClearCF(lease.win, {
+        siteName: 'Linux.do 后台保活',
+        autoWaitSeconds,
+        manualTimeoutSeconds: 30,
+        idleTimeoutSeconds: 15,
+        autoHideAfterCf: true,
+        alwaysShowWindow: false,
+        deferToManualQueue: true,
+        signal: controller.signal
+      })
+
+      if (
+        cfResult.deferredToManualQueue ||
+        controller.signal.aborted ||
+        this.inFlightChecks.has('linuxdo') ||
+        this.loginWindows.has('linuxdo')
+      ) {
+        return
+      }
+
+      const result = (await lease.win.webContents.executeJavaScript(
+        LINUXDO_PAGE_SESSION_PROBE_SCRIPT,
+        true
+      )) as { authenticated: boolean; username?: string; httpStatus?: number }
+
+      if (this.inFlightChecks.has('linuxdo') || this.loginWindows.has('linuxdo')) {
+        return
+      }
+
+      if (result.authenticated) {
+        this.setState('linuxdo', {
+          provider: 'linuxdo',
+          status: 'authenticated',
+          username: result.username,
+          checkedAt: new Date().toISOString()
         })
-        if (
-          res.status === 200 &&
-          (res.headers.get('content-type') || '').includes('application/json')
-        ) {
-          const data = (await res.json()) as { current_user?: { username?: string } }
-          if (data.current_user?.username) {
-            this.setState('linuxdo', {
-              provider: 'linuxdo',
-              status: 'authenticated',
-              username: data.current_user.username,
-              checkedAt: new Date().toISOString()
-            })
-          } else {
-            this.markUnauthenticated('linuxdo', '后台保活检测到 Linux.do 会话已失效')
-          }
-        } else if (
-          res.status === 404 &&
-          (res.headers.get('content-type') || '').includes('application/json')
-        ) {
-          this.markUnauthenticated('linuxdo', '后台保活检测到 Linux.do 会话已失效')
-        }
+      } else if (result.httpStatus === 404 || result.httpStatus === 200) {
+        this.markUnauthenticated('linuxdo', '后台保活检测到 Linux.do 会话已失效')
       }
     } catch {
-      // keep silent on transient network error
+      // keep silent on background CF/network errors
+    } finally {
+      clearTimeout(timeout)
+      this.runner.releaseWindow(lease, false)
     }
+  }
 
-    // GitHub silent keep-alive only if session cookie exists
+  async probeSilentKeepAlive(overrideOptions?: KeepAliveOptions): Promise<void> {
+    if (this.keepAliveInFlight) return
+    this.keepAliveInFlight = true
+    const opts: KeepAliveOptions = { ...this.keepAliveOptions, ...overrideOptions }
+
     try {
-      const ghCookies = await ghSes.cookies.get({ url: githubBaseUrl })
-      const hasGhAuth = ghCookies.some(
-        (c) => c.name === 'user_session' || c.name === 'logged_in' || c.name === 'mock_gh_user'
-      )
-      if (hasGhAuth) {
-        const res = await ghSes.fetch(`${githubBaseUrl}/settings/profile`, {
-          signal: AbortSignal.timeout(15_000),
-          method: 'GET',
-          redirect: 'manual'
-        })
-        if (res.status >= 300 && res.status < 400) {
-          const loc = res.headers.get('location') || ''
-          if (loc.includes('/login') || loc.includes('/session')) {
-            this.markUnauthenticated('github', '后台保活检测到 GitHub 会话已失效')
-          }
-        } else if (res.status === 200) {
-          const html = await res.text()
-          const match = html.match(/<meta\s+name=["']user-login["']\s+content=["']([^"']+)["']/i)
-          if (match?.[1]) {
-            this.setState('github', {
-              provider: 'github',
-              status: 'authenticated',
-              username: match[1],
-              checkedAt: new Date().toISOString()
+      const { linuxdoBaseUrl, githubBaseUrl } = resolveIdentityEndpoints()
+      const ldSes = getConfiguredBrowserSession(getPartitionForProvider('linuxdo'))
+      const ghSes = getConfiguredBrowserSession(getPartitionForProvider('github'))
+
+      // Linux.do silent keep-alive only if `_t` or `mock_ld_user` cookie exists
+      if (!this.inFlightChecks.has('linuxdo') && !this.loginWindows.has('linuxdo')) {
+        try {
+          const ldCookies = await ldSes.cookies.get({ url: linuxdoBaseUrl })
+          const hasLdAuth = ldCookies.some((c) => c.name === '_t' || c.name === 'mock_ld_user')
+          if (hasLdAuth) {
+            const res = await ldSes.fetch(`${linuxdoBaseUrl}/session/current.json`, {
+              signal: AbortSignal.timeout(IDENTITY_STAGE1_FETCH_TIMEOUT_MS),
+              method: 'GET',
+              headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
             })
+            const contentType = res.headers.get('content-type') || ''
+            const cfMitigated = (res.headers.get('cf-mitigated') || '').toLowerCase()
+
+            if (res.status === 200 && contentType.includes('application/json')) {
+              const data = (await res.json()) as { current_user?: { username?: string } }
+              if (!this.inFlightChecks.has('linuxdo') && !this.loginWindows.has('linuxdo')) {
+                if (data.current_user?.username) {
+                  this.setState('linuxdo', {
+                    provider: 'linuxdo',
+                    status: 'authenticated',
+                    username: data.current_user.username,
+                    checkedAt: new Date().toISOString()
+                  })
+                } else {
+                  this.markUnauthenticated('linuxdo', '后台保活检测到 Linux.do 会话已失效')
+                }
+              }
+            } else if (
+              res.status === 404 &&
+              contentType.includes('application/json') &&
+              !cfMitigated
+            ) {
+              if (!this.inFlightChecks.has('linuxdo') && !this.loginWindows.has('linuxdo')) {
+                this.markUnauthenticated('linuxdo', '后台保活检测到 Linux.do 会话已失效')
+              }
+            } else if (
+              res.status === 403 ||
+              res.status === 503 ||
+              Boolean(cfMitigated) ||
+              !contentType.includes('application/json')
+            ) {
+              const canUseWindow = opts.canUseBackgroundWindow
+                ? opts.canUseBackgroundWindow()
+                : true
+              if (
+                canUseWindow &&
+                !this.inFlightChecks.has('linuxdo') &&
+                !this.loginWindows.has('linuxdo')
+              ) {
+                await this.probeLinuxDoSilentWindow(linuxdoBaseUrl, opts.getCfAutoWaitSeconds?.())
+              }
+            }
           }
+        } catch {
+          // keep silent on transient network error
         }
       }
-    } catch {
-      // keep silent on transient network error
+
+      // GitHub silent keep-alive only if session cookie exists
+      if (!this.inFlightChecks.has('github') && !this.loginWindows.has('github')) {
+        try {
+          const ghCookies = await ghSes.cookies.get({ url: githubBaseUrl })
+          const hasGhAuth = ghCookies.some(
+            (c) => c.name === 'user_session' || c.name === 'logged_in' || c.name === 'mock_gh_user'
+          )
+          if (hasGhAuth) {
+            const res = await ghSes.fetch(`${githubBaseUrl}/settings/profile`, {
+              signal: AbortSignal.timeout(IDENTITY_STAGE1_FETCH_TIMEOUT_MS),
+              method: 'GET',
+              redirect: 'manual'
+            })
+            if (!this.inFlightChecks.has('github') && !this.loginWindows.has('github')) {
+              if (res.status >= 300 && res.status < 400) {
+                const loc = res.headers.get('location') || ''
+                if (loc.includes('/login') || loc.includes('/session')) {
+                  this.markUnauthenticated('github', '后台保活检测到 GitHub 会话已失效')
+                }
+              } else if (res.status === 200) {
+                const html = await res.text()
+                const match = html.match(
+                  /<meta\s+name=["']user-login["']\s+content=["']([^"']+)["']/i
+                )
+                if (match?.[1]) {
+                  this.setState('github', {
+                    provider: 'github',
+                    status: 'authenticated',
+                    username: match[1],
+                    checkedAt: new Date().toISOString()
+                  })
+                }
+              }
+            }
+          }
+        } catch {
+          // keep silent on transient network error
+        }
+      }
+    } finally {
+      this.keepAliveInFlight = false
     }
   }
 }

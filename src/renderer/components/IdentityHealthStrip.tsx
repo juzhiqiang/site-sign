@@ -18,9 +18,24 @@ function renderStatusCell(state: IdentityState): { text: string; tone: string } 
     return { text: state.username ? `已登录 @${state.username}` : '已登录', tone: 'success' }
   }
   if (state.status === 'unauthenticated') {
+    if (state.error && /Cloudflare/i.test(state.error)) {
+      return { text: '需过盾重试', tone: 'warn' }
+    }
+    if (state.error && /超时/.test(state.error)) {
+      return { text: '检测超时', tone: 'warn' }
+    }
     return { text: '未登录', tone: 'danger' }
   }
   return { text: '未检测', tone: 'neutral' }
+}
+
+function buildStatusTitle(state: IdentityState, fallbackText: string): string {
+  if (state.error) return state.error
+  if (state.status === 'authenticated' && state.checkedAt) {
+    const timeText = new Date(state.checkedAt).toLocaleTimeString('zh-CN', { hour12: false })
+    return `上次测活: ${timeText}`
+  }
+  return fallbackText
 }
 
 export function IdentityHealthStrip({
@@ -51,6 +66,7 @@ export function IdentityHealthStrip({
         {providers.map((item, idx) => {
           const state = identities[item.key]
           const meta = renderStatusCell(state)
+          const statusTitle = buildStatusTitle(state, meta.text)
           const needsLogin = state.status === 'unauthenticated'
 
           return (
@@ -58,7 +74,11 @@ export function IdentityHealthStrip({
               {idx > 0 && <span className="identity-divider" aria-hidden="true" />}
               <div className="identity-item" data-testid={`identity-${item.key}`}>
                 <span className="identity-name">{item.label}</span>
-                <span className={`status-cell ${meta.tone}`} data-testid={`identity-status-${item.key}`}>
+                <span
+                  className={`status-cell ${meta.tone}`}
+                  data-testid={`identity-status-${item.key}`}
+                  title={statusTitle}
+                >
                   {meta.text}
                 </span>
                 <span className="identity-meta tabular">关联 {item.count} 站</span>
