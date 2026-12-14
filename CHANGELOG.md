@@ -2,6 +2,14 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.3.4] - 2026-12-15
+
+### Changed
+- **全链路性能优化（主进程存储、签到引擎、网络拦截与渲染层）**：
+  - **主进程持久化与调度**：`json-store` 缓存已校验原文跳过未篡改旧文件的重复 `JSON.parse` 与递归 schema 校验；`AppRepository` 改用单调版本号消除三倍全量 `JSON.stringify`；批量签到进度与恢复点改为顺序异步落盘（`flushDailyOnlyAsync` / `updateRecoveryStateAsync`），批量站点导入合并为单次原子写入；失败截图读取与启动孤立证据清理异步化；缓存窗口/托盘图标 `NativeImage` 并为定时调度与托盘提供 `getSitesReadonly` 只读视图；
+  - **自动化引擎与网络层**：隐藏窗口点击、登录弹窗触发与 OAuth 自动授权合并为单次页内 JS 匹配与事件派发（最坏 30 次串行 IPC 降至 1 次）；找按钮循环外单次安装 `MutationObserver`（复用 Shadow DOM 缓存）；OAuth/账密登录采用导航事件提前唤醒并扩展 `smartSettleWait` 适用范围；`webRequest.onHeadersReceived` 启用原生 `mainFrame` 过滤，隐藏执行窗增加 WebFont 拦截与 O(1) 映射查找，批次结束后主动收缩多余空闲窗口并清理导航超时定时器；并行化后台保活、Cookie 清理与 `cf_clearance` 复制；内置浏览器拾取器采用 `requestAnimationFrame` + `translate3d` 节流并在视图隐藏时暂停手动关键词轮询；
+  - **渲染进程与 UI**：将高频 `liveLogs` 拆出独立外部 store（`useSyncExternalStore` + rAF 批处理），避免日志流引起整棵应用树重渲染；通过 `doneDailyStatus` 消除签到瞬态导致的 7 天健康统计全量重算并复用计算结果；历史批次侧边栏预计算并 `memo` 化；启停/删除/清空日志改用本地增量更新替代全量 `getSnapshot()`；时间排序改用字典序替代 `localeCompare`；抽屉遮罩层固定 `backdrop-filter` 仅过渡 `opacity`。
+
 ## [1.3.3] - 2026-12-14
 
 ### Fixed
