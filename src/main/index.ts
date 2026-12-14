@@ -83,7 +83,7 @@ if (!gotSingleInstanceLock) {
         trayRefreshTimer = null
         if (!trayManager) return
         trayManager.updateMenu({
-          sites: repo.getSitesForRenderer(),
+          sites: repo.getSitesReadonly(),
           dailyStatus: repo.getDailyStatus(formatLocalDate()),
           identities: identity.getStates(),
           running: orchestrator.isRunning(),
@@ -111,6 +111,9 @@ if (!gotSingleInstanceLock) {
       runner: executor,
       emit: (event) => {
         broadcast(event)
+        if (event.type === 'run_finished') {
+          runner.shrinkIdlePool(1)
+        }
         if (event.type !== 'log') {
           refreshTray()
         }
@@ -178,7 +181,7 @@ if (!gotSingleInstanceLock) {
     const scheduler = new CheckinScheduler({
       getContext: () => ({
         settings: repo.getSettings(),
-        sites: repo.getSitesRaw(),
+        sites: repo.getSitesReadonly(),
         dailyStatus: repo.getDailyStatus(formatLocalDate()),
         isRunning: orchestrator.isRunning()
       }),

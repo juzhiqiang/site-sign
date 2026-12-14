@@ -808,58 +808,58 @@ export class IdentityManager {
       const ldSes = getConfiguredBrowserSession(getPartitionForProvider('linuxdo'))
       const ghSes = getConfiguredBrowserSession(getPartitionForProvider('github'))
 
-      // Linux.do silent keep-alive only if `_t` or `mock_ld_user` cookie exists
-      if (!this.inFlightChecks.has('linuxdo') && !this.loginWindows.has('linuxdo')) {
+      const probeLinuxDo = async (): Promise<void> => {
+        // Linux.do silent keep-alive only if `_t` or `mock_ld_user` cookie exists
+        if (this.inFlightChecks.has('linuxdo') || this.loginWindows.has('linuxdo')) return
         try {
           const ldCookies = await ldSes.cookies.get({ url: linuxdoBaseUrl })
           const hasLdAuth = ldCookies.some((c) => c.name === '_t' || c.name === 'mock_ld_user')
-          if (hasLdAuth) {
-            const res = await ldSes.fetch(`${linuxdoBaseUrl}/session/current.json`, {
-              signal: AbortSignal.timeout(IDENTITY_STAGE1_FETCH_TIMEOUT_MS),
-              method: 'GET',
-              headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
-            })
-            const contentType = res.headers.get('content-type') || ''
-            const cfMitigated = (res.headers.get('cf-mitigated') || '').toLowerCase()
+          if (!hasLdAuth) return
+          const res = await ldSes.fetch(`${linuxdoBaseUrl}/session/current.json`, {
+            signal: AbortSignal.timeout(IDENTITY_STAGE1_FETCH_TIMEOUT_MS),
+            method: 'GET',
+            headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+          })
+          const contentType = res.headers.get('content-type') || ''
+          const cfMitigated = (res.headers.get('cf-mitigated') || '').toLowerCase()
 
-            if (res.status === 200 && contentType.includes('application/json')) {
-              const data = (await res.json()) as { current_user?: { username?: string } }
-              if (!this.inFlightChecks.has('linuxdo') && !this.loginWindows.has('linuxdo')) {
-                if (data.current_user?.username) {
-                  this.setState('linuxdo', {
-                    provider: 'linuxdo',
-                    status: 'authenticated',
-                    username: data.current_user.username,
-                    checkedAt: new Date().toISOString()
-                  })
-                } else {
-                  this.markUnauthenticated('linuxdo', '后台保活检测到 Linux.do 会话已失效')
-                }
-              }
-            } else if (
-              res.status === 404 &&
-              contentType.includes('application/json') &&
-              !cfMitigated
-            ) {
-              if (!this.inFlightChecks.has('linuxdo') && !this.loginWindows.has('linuxdo')) {
+          if (res.status === 200 && contentType.includes('application/json')) {
+            const data = (await res.json()) as { current_user?: { username?: string } }
+            if (!this.inFlightChecks.has('linuxdo') && !this.loginWindows.has('linuxdo')) {
+              if (data.current_user?.username) {
+                this.setState('linuxdo', {
+                  provider: 'linuxdo',
+                  status: 'authenticated',
+                  username: data.current_user.username,
+                  checkedAt: new Date().toISOString()
+                })
+              } else {
                 this.markUnauthenticated('linuxdo', '后台保活检测到 Linux.do 会话已失效')
               }
-            } else if (
-              res.status === 403 ||
-              res.status === 503 ||
-              Boolean(cfMitigated) ||
-              !contentType.includes('application/json')
+            }
+          } else if (
+            res.status === 404 &&
+            contentType.includes('application/json') &&
+            !cfMitigated
+          ) {
+            if (!this.inFlightChecks.has('linuxdo') && !this.loginWindows.has('linuxdo')) {
+              this.markUnauthenticated('linuxdo', '后台保活检测到 Linux.do 会话已失效')
+            }
+          } else if (
+            res.status === 403 ||
+            res.status === 503 ||
+            Boolean(cfMitigated) ||
+            !contentType.includes('application/json')
+          ) {
+            const canUseWindow = opts.canUseBackgroundWindow
+              ? opts.canUseBackgroundWindow()
+              : true
+            if (
+              canUseWindow &&
+              !this.inFlightChecks.has('linuxdo') &&
+              !this.loginWindows.has('linuxdo')
             ) {
-              const canUseWindow = opts.canUseBackgroundWindow
-                ? opts.canUseBackgroundWindow()
-                : true
-              if (
-                canUseWindow &&
-                !this.inFlightChecks.has('linuxdo') &&
-                !this.loginWindows.has('linuxdo')
-              ) {
-                await this.probeLinuxDoSilentWindow(linuxdoBaseUrl, opts.getCfAutoWaitSeconds?.())
-              }
+              await this.probeLinuxDoSilentWindow(linuxdoBaseUrl, opts.getCfAutoWaitSeconds?.())
             }
           }
         } catch {
@@ -867,38 +867,38 @@ export class IdentityManager {
         }
       }
 
-      // GitHub silent keep-alive only if session cookie exists
-      if (!this.inFlightChecks.has('github') && !this.loginWindows.has('github')) {
+      const probeGitHub = async (): Promise<void> => {
+        // GitHub silent keep-alive only if session cookie exists
+        if (this.inFlightChecks.has('github') || this.loginWindows.has('github')) return
         try {
           const ghCookies = await ghSes.cookies.get({ url: githubBaseUrl })
           const hasGhAuth = ghCookies.some(
             (c) => c.name === 'user_session' || c.name === 'logged_in' || c.name === 'mock_gh_user'
           )
-          if (hasGhAuth) {
-            const res = await ghSes.fetch(`${githubBaseUrl}/settings/profile`, {
-              signal: AbortSignal.timeout(IDENTITY_STAGE1_FETCH_TIMEOUT_MS),
-              method: 'GET',
-              redirect: 'manual'
-            })
-            if (!this.inFlightChecks.has('github') && !this.loginWindows.has('github')) {
-              if (res.status >= 300 && res.status < 400) {
-                const loc = res.headers.get('location') || ''
-                if (loc.includes('/login') || loc.includes('/session')) {
-                  this.markUnauthenticated('github', '后台保活检测到 GitHub 会话已失效')
-                }
-              } else if (res.status === 200) {
-                const html = await res.text()
-                const match = html.match(
-                  /<meta\s+name=["']user-login["']\s+content=["']([^"']+)["']/i
-                )
-                if (match?.[1]) {
-                  this.setState('github', {
-                    provider: 'github',
-                    status: 'authenticated',
-                    username: match[1],
-                    checkedAt: new Date().toISOString()
-                  })
-                }
+          if (!hasGhAuth) return
+          const res = await ghSes.fetch(`${githubBaseUrl}/settings/profile`, {
+            signal: AbortSignal.timeout(IDENTITY_STAGE1_FETCH_TIMEOUT_MS),
+            method: 'GET',
+            redirect: 'manual'
+          })
+          if (!this.inFlightChecks.has('github') && !this.loginWindows.has('github')) {
+            if (res.status >= 300 && res.status < 400) {
+              const loc = res.headers.get('location') || ''
+              if (loc.includes('/login') || loc.includes('/session')) {
+                this.markUnauthenticated('github', '后台保活检测到 GitHub 会话已失效')
+              }
+            } else if (res.status === 200) {
+              const html = await res.text()
+              const match = html.match(
+                /<meta\s+name=["']user-login["']\s+content=["']([^"']+)["']/i
+              )
+              if (match?.[1]) {
+                this.setState('github', {
+                  provider: 'github',
+                  status: 'authenticated',
+                  username: match[1],
+                  checkedAt: new Date().toISOString()
+                })
               }
             }
           }
@@ -906,6 +906,8 @@ export class IdentityManager {
           // keep silent on transient network error
         }
       }
+
+      await Promise.allSettled([probeLinuxDo(), probeGitHub()])
     } finally {
       this.keepAliveInFlight = false
     }

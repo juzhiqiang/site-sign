@@ -20,10 +20,10 @@ const PICKER_INJECT_SCRIPT = `(() => {
   }
   const overlay = document.createElement('div');
   overlay.id = '__sitesign_picker_overlay';
-  overlay.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483646;border:2px solid #0066cc;background:rgba(0,102,204,0.14);border-radius:6px;transition:all 50ms ease-out;display:none;box-sizing:border-box;';
+  overlay.style.cssText = 'position:fixed;left:0;top:0;pointer-events:none;z-index:2147483646;border:2px solid #0066cc;background:rgba(0,102,204,0.14);border-radius:6px;will-change:transform;display:none;box-sizing:border-box;';
   const badge = document.createElement('div');
   badge.id = '__sitesign_picker_badge';
-  badge.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;background:#0066cc;color:#ffffff;font:600 12px/1.3 ui-monospace,SFMono-Regular,Consolas,monospace;padding:3px 8px;border-radius:999px;box-shadow:0 4px 12px rgba(0,0,0,0.22);display:none;max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+  badge.style.cssText = 'position:fixed;left:0;top:0;pointer-events:none;z-index:2147483647;background:#0066cc;color:#ffffff;font:600 12px/1.3 ui-monospace,SFMono-Regular,Consolas,monospace;padding:3px 8px;border-radius:999px;box-shadow:0 4px 12px rgba(0,0,0,0.22);will-change:transform;display:none;max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
   document.documentElement.appendChild(overlay);
   document.documentElement.appendChild(badge);
 
@@ -43,8 +43,8 @@ const PICKER_INJECT_SCRIPT = `(() => {
     ? CSS.escape(v)
     : String(v).replace(/([ !"#$%&'()*+,./:;<=>?@[\\\\\\]^\`{|}~])/g, '\\\\$1');
   const attrEsc = (v) => String(v).replace(/\\\\/g, '\\\\\\\\').replace(/"/g, '\\\\"');
-  const isUnique = (sel) => {
-    try { return querySelectorAllDeep(sel).length === 1; } catch { return false; }
+  const isUnique = (sel, precollectedRoots) => {
+    try { return querySelectorAllDeep(sel, document, precollectedRoots).length === 1; } catch { return false; }
   };
   const collectShadowRoots = (root) => {
     const roots = [root];
@@ -62,7 +62,7 @@ const PICKER_INJECT_SCRIPT = `(() => {
     }
     return roots;
   };
-  const querySelectorAllDeep = (sel, startRoot = document) => {
+  const querySelectorAllDeep = (sel, startRoot = document, precollectedRoots = null) => {
     if (!sel || !sel.trim()) return [];
     if (sel.includes('>>>')) {
       const segs = sel.split('>>>').map((s) => s.trim()).filter(Boolean);
@@ -88,7 +88,8 @@ const PICKER_INJECT_SCRIPT = `(() => {
     }
     const results = [];
     const seen = new Set();
-    for (const r of collectShadowRoots(startRoot)) {
+    const roots = precollectedRoots || collectShadowRoots(startRoot);
+    for (const r of roots) {
       try {
         for (const item of r.querySelectorAll(sel)) {
           if (!seen.has(item)) {
@@ -215,12 +216,13 @@ const PICKER_INJECT_SCRIPT = `(() => {
     const tag = el.tagName.toLowerCase();
     const rootNode = el.getRootNode ? el.getRootNode() : document;
     const shadowPrefix = buildShadowHostPrefix(el);
+    const cachedRoots = collectShadowRoots(document);
     const candidates = [];
     const pushCand = (localSelector, kind) => {
       if (!localSelector) return;
       const fullSelector = shadowPrefix + localSelector;
       if (candidates.some((c) => c.selector === fullSelector)) return;
-      candidates.push({ selector: fullSelector, kind, unique: isUnique(fullSelector) });
+      candidates.push({ selector: fullSelector, kind, unique: isUnique(fullSelector, cachedRoots) });
     };
     for (const attr of ['data-testid', 'data-test', 'data-cy', 'data-act']) {
       const val = el.getAttribute(attr);
@@ -273,25 +275,37 @@ const PICKER_INJECT_SCRIPT = `(() => {
   };
 
   let lastHovered = null;
-  const onMove = (e) => {
+  let pendingMoveEvent = null;
+  let moveRafId = 0;
+  const applyHover = (e) => {
     const el = resolveTarget(getDeepEventTarget(e));
     if (!el || el === lastHovered) return;
     lastHovered = el;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     overlay.style.display = 'block';
-    overlay.style.left = rect.left + 'px';
-    overlay.style.top = rect.top + 'px';
-    overlay.style.width = rect.width + 'px';
-    overlay.style.height = rect.height + 'px';
+    overlay.style.transform = 'translate3d(' + Math.round(rect.left) + 'px,' + Math.round(rect.top) + 'px,0)';
+    overlay.style.width = Math.round(rect.width) + 'px';
+    overlay.style.height = Math.round(rect.height) + 'px';
     const prefix = buildShadowHostPrefix(el);
     const localPreview = el.getAttribute('data-testid')
       ? '[data-testid="' + el.getAttribute('data-testid') + '"]'
       : (el.id && !isDynamicId(el.id) ? '#' + el.id : el.tagName.toLowerCase());
     badge.textContent = prefix + localPreview;
     badge.style.display = 'block';
-    badge.style.left = Math.max(6, Math.min(rect.left, window.innerWidth - 260)) + 'px';
-    badge.style.top = (rect.top > 28 ? rect.top - 26 : rect.bottom + 6) + 'px';
+    const bx = Math.round(Math.max(6, Math.min(rect.left, window.innerWidth - 260)));
+    const by = Math.round(rect.top > 28 ? rect.top - 26 : rect.bottom + 6);
+    badge.style.transform = 'translate3d(' + bx + 'px,' + by + 'px,0)';
+  };
+  const onMove = (e) => {
+    pendingMoveEvent = e;
+    if (moveRafId) return;
+    moveRafId = requestAnimationFrame(() => {
+      moveRafId = 0;
+      const ev = pendingMoveEvent;
+      pendingMoveEvent = null;
+      if (ev) applyHover(ev);
+    });
   };
   const swallowDown = (e) => {
     e.preventDefault();
@@ -320,6 +334,11 @@ const PICKER_INJECT_SCRIPT = `(() => {
     }
   };
   const cleanup = () => {
+    if (moveRafId) {
+      cancelAnimationFrame(moveRafId);
+      moveRafId = 0;
+    }
+    pendingMoveEvent = null;
     window.removeEventListener('mousemove', onMove, true);
     window.removeEventListener('pointerdown', swallowDown, true);
     window.removeEventListener('mousedown', swallowDown, true);
@@ -388,6 +407,14 @@ export class EmbeddedBrowserManager {
       canGoForward: wc.navigationHistory.canGoForward()
     }
     this.emitState()
+  }
+
+  private startManualPoller(): void {
+    if (this.manualPollTimer || !this.manualKeywordChecker) return
+    const checker = this.manualKeywordChecker
+    this.manualPollTimer = setInterval(() => {
+      void checker()
+    }, 1200)
   }
 
   private clearManualPoller(): void {
@@ -567,12 +594,14 @@ export class EmbeddedBrowserManager {
             )) as { already?: string; ok?: string }
             if (res.already) {
               detected = true
+              this.manualKeywordChecker = null
               this.clearManualPoller()
               onDetected('already_signed', `内置浏览检测到今日已签到 (${res.already})`)
               return true
             }
             if (res.ok) {
               detected = true
+              this.manualKeywordChecker = null
               this.clearManualPoller()
               onDetected('success', `内置浏览检测到签到成功 (${res.ok})`)
               return true
@@ -584,9 +613,7 @@ export class EmbeddedBrowserManager {
         }
 
         this.manualKeywordChecker = checkOnce
-        this.manualPollTimer = setInterval(() => {
-          void checkOnce()
-        }, 1200)
+        this.startManualPoller()
       }
     } else {
       this.manualKeywordChecker = null
@@ -624,6 +651,11 @@ export class EmbeddedBrowserManager {
         this.view.setBounds(this.lastBounds)
       }
       this.view.setVisible(shouldShow)
+      if (shouldShow) {
+        this.startManualPoller()
+      } else {
+        this.clearManualPoller()
+      }
     }
     this.emitState()
   }

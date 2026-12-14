@@ -265,7 +265,7 @@ export function countConsecutiveSiteFaultDays(runs: RunRecord[], siteId: string)
       byDate.set(run.date, entry)
     }
   }
-  const sortedDates = [...byDate.keys()].sort((a, b) => b.localeCompare(a))
+  const sortedDates = [...byDate.keys()].sort((a, b) => (b > a ? 1 : b < a ? -1 : 0))
   let count = 0
   for (const date of sortedDates) {
     const info = byDate.get(date)!
@@ -382,7 +382,7 @@ export function shouldBlockHiddenRunnerResource(resourceType: string, url: strin
   if (!url) return false
   const lowerUrl = url.toLowerCase()
   if (lowerUrl.includes('challenges.cloudflare.com')) return false
-  if (resourceType === 'media') return true
+  if (resourceType === 'media' || resourceType === 'font') return true
   if (resourceType === 'mainFrame' || resourceType === 'subFrame') return false
   try {
     const host = new URL(url).hostname.toLowerCase()

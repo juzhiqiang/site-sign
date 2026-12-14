@@ -6,8 +6,8 @@ import { getConfiguredBrowserSession, SHARED_BROWSER_PARTITION } from '../sessio
 import { applyWindowIcon, createAppWindowIcon } from '../utils/app-icon'
 
 const MAX_POOLED_WINDOWS = 4
-const IDLE_WINDOW_TTL_MS = 120_000
-const IDLE_SWEEP_INTERVAL_MS = 30_000
+const IDLE_WINDOW_TTL_MS = 45_000
+const IDLE_SWEEP_INTERVAL_MS = 15_000
 
 export interface WindowLease {
   id: string
@@ -18,6 +18,7 @@ export interface WindowLease {
 interface PooledWindowEntry {
   id: string
   partition: string
+  webContentsId: number
   win: BrowserWindow
   inUse: boolean
   lastUsedAt: number
@@ -25,6 +26,7 @@ interface PooledWindowEntry {
 
 export class RunnerWindowManager {
   private readonly pool: PooledWindowEntry[] = []
+  private readonly poolByWebContentsId = new Map<number, PooledWindowEntry>()
   private readonly popupsByOwner = new WeakMap<BrowserWindow, Set<BrowserWindow>>()
   private readonly allPopups = new Set<BrowserWindow>()
   private readonly filteredSessions = new WeakSet<Session>()
@@ -36,11 +38,9 @@ export class RunnerWindowManager {
     this.filteredSessions.add(ses)
 
     ses.webRequest.onBeforeRequest((details, callback) => {
-      if (typeof details.webContentsId === 'number') {
-        const entry = this.pool.find(
-          (p) => !p.win.isDestroyed() && p.win.webContents.id === details.webContentsId
-        )
-        if (entry && !entry.win.isVisible()) {
+      if (this.poolByWebContentsId.size > 0 && typeof details.webContentsId === 'number') {
+        const entry = this.poolByWebContentsId.get(details.webContentsId)
+        if (entry && !entry.win.isDestroyed() && !entry.win.isVisible()) {
           if (shouldBlockHiddenRunnerResource(details.resourceType, details.url)) {
             callback({ cancel: true })
             return
@@ -74,16 +74,22 @@ export class RunnerWindowManager {
     }
   }
 
+  private removePoolEntryAt(index: number): PooledWindowEntry {
+    const [removed] = this.pool.splice(index, 1)
+    this.poolByWebContentsId.delete(removed.webContentsId)
+    return removed
+  }
+
   private evictExpiredIdleWindows(): void {
     const now = Date.now()
     for (let i = this.pool.length - 1; i >= 0; i -= 1) {
       const entry = this.pool[i]
       if (entry.win.isDestroyed()) {
-        this.pool.splice(i, 1)
+        this.removePoolEntryAt(i)
         continue
       }
       if (!entry.inUse && !entry.win.isVisible() && now - entry.lastUsedAt >= IDLE_WINDOW_TTL_MS) {
-        this.pool.splice(i, 1)
+        this.removePoolEntryAt(i)
         this.closePopupsFor(entry.win)
         if (this.activeWin === entry.win) {
           this.activeWin = null
@@ -94,10 +100,39 @@ export class RunnerWindowManager {
     this.stopIdleSweeperIfEmpty()
   }
 
+  /** Reclaim excess hidden idle windows immediately after a batch finishes to lower resident RAM. */
+  shrinkIdlePool(keepCount: number = 1): void {
+    this.pruneDestroyedEntries()
+    const idleIndices: number[] = []
+    for (let i = 0; i < this.pool.length; i += 1) {
+      const entry = this.pool[i]
+      if (!entry.inUse && !entry.win.isVisible()) {
+        idleIndices.push(i)
+      }
+    }
+    if (idleIndices.length <= keepCount) return
+    // Sort oldest first so we keep the most recently used warm window(s)
+    idleIndices.sort((a, b) => this.pool[a].lastUsedAt - this.pool[b].lastUsedAt)
+    const toEvict = idleIndices
+      .slice(0, idleIndices.length - Math.max(0, keepCount))
+      .sort((a, b) => b - a)
+    for (const idx of toEvict) {
+      const evicted = this.removePoolEntryAt(idx)
+      this.closePopupsFor(evicted.win)
+      if (this.activeWin === evicted.win) {
+        this.activeWin = null
+      }
+      if (!evicted.win.isDestroyed()) {
+        evicted.win.destroy()
+      }
+    }
+    this.stopIdleSweeperIfEmpty()
+  }
+
   private pruneDestroyedEntries(): void {
     for (let i = this.pool.length - 1; i >= 0; i -= 1) {
       if (this.pool[i].win.isDestroyed()) {
-        this.pool.splice(i, 1)
+        this.removePoolEntryAt(i)
       }
     }
   }
@@ -147,7 +182,7 @@ export class RunnerWindowManager {
         }
       }
       if (oldestIdleIdx < 0) break
-      const [evicted] = this.pool.splice(oldestIdleIdx, 1)
+      const evicted = this.removePoolEntryAt(oldestIdleIdx)
       this.closePopupsFor(evicted.win)
       if (!evicted.win.isDestroyed()) {
         evicted.win.destroy()
@@ -208,9 +243,11 @@ export class RunnerWindowManager {
     })
 
     const leaseId = crypto.randomUUID()
+    const webContentsId = win.webContents.id
     const entry: PooledWindowEntry = {
       id: leaseId,
       partition,
+      webContentsId,
       win,
       inUse: true,
       lastUsedAt: Date.now()
@@ -218,7 +255,8 @@ export class RunnerWindowManager {
 
     win.on('closed', () => {
       const idx = this.pool.findIndex((p) => p.id === leaseId)
-      if (idx >= 0) this.pool.splice(idx, 1)
+      if (idx >= 0) this.removePoolEntryAt(idx)
+      else this.poolByWebContentsId.delete(webContentsId)
       if (this.activeWin === win) {
         this.activeWin = null
       }
@@ -226,6 +264,7 @@ export class RunnerWindowManager {
     })
 
     this.pool.push(entry)
+    this.poolByWebContentsId.set(webContentsId, entry)
     this.activeWin = win
     return { id: leaseId, partition, win }
   }
@@ -311,12 +350,13 @@ export class RunnerWindowManager {
   async navigate(win: BrowserWindow, url: string, timeoutMs: number = 30_000): Promise<void> {
     if (win.isDestroyed()) throw new Error('执行窗口已关闭')
     clearHeaderSignal(win.webContents.id)
+    let timer: NodeJS.Timeout | undefined
     try {
       await Promise.race([
         win.loadURL(url),
-        new Promise<void>((_, reject) =>
-          setTimeout(() => reject(new Error(`页面加载超时: ${url}`)), timeoutMs)
-        )
+        new Promise<void>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`页面加载超时: ${url}`)), timeoutMs)
+        })
       ])
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -325,6 +365,8 @@ export class RunnerWindowManager {
         return
       }
       throw err
+    } finally {
+      if (timer) clearTimeout(timer)
     }
   }
 
@@ -361,6 +403,7 @@ export class RunnerWindowManager {
       }
     }
     this.pool.length = 0
+    this.poolByWebContentsId.clear()
     this.activeWin = null
   }
 }

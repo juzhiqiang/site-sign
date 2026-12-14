@@ -134,30 +134,36 @@ export function attachCfHeaderTracker(ses: Session): void {
   if (trackedSessions.has(ses)) return
   trackedSessions.add(ses)
 
-  ses.webRequest.onHeadersReceived((details, callback) => {
-    if (details.resourceType === 'mainFrame' && typeof details.webContentsId === 'number') {
-      const headers = details.responseHeaders ?? {}
-      const cfMitigatedKey = Object.keys(headers).find((k) => k.toLowerCase() === 'cf-mitigated')
-      const cfMitigatedVal = cfMitigatedKey ? (headers[cfMitigatedKey] ?? []).join(',').toLowerCase() : ''
-      const serverKey = Object.keys(headers).find((k) => k.toLowerCase() === 'server')
-      const serverVal = serverKey ? (headers[serverKey] ?? []).join(',').toLowerCase() : ''
+  ses.webRequest.onHeadersReceived(
+    { urls: ['http://*/*', 'https://*/*'], types: ['mainFrame'] },
+    (details, callback) => {
+      if (typeof details.webContentsId === 'number') {
+        const headers = details.responseHeaders ?? {}
+        const cfMitigatedKey = Object.keys(headers).find((k) => k.toLowerCase() === 'cf-mitigated')
+        const cfMitigatedVal = cfMitigatedKey
+          ? (headers[cfMitigatedKey] ?? []).join(',').toLowerCase()
+          : ''
+        const serverKey = Object.keys(headers).find((k) => k.toLowerCase() === 'server')
+        const serverVal = serverKey ? (headers[serverKey] ?? []).join(',').toLowerCase() : ''
 
-      const isMitigated =
-        cfMitigatedVal.includes('challenge') ||
-        (serverVal.includes('cloudflare') && (details.statusCode === 403 || details.statusCode === 503))
+        const isMitigated =
+          cfMitigatedVal.includes('challenge') ||
+          (serverVal.includes('cloudflare') &&
+            (details.statusCode === 403 || details.statusCode === 503))
 
-      if (isMitigated) {
-        headerSignalsByWebContents.set(details.webContentsId, {
-          statusCode: details.statusCode,
-          cfMitigated: true,
-          updatedAt: Date.now()
-        })
-      } else if (details.statusCode >= 200 && details.statusCode < 400) {
-        headerSignalsByWebContents.delete(details.webContentsId)
+        if (isMitigated) {
+          headerSignalsByWebContents.set(details.webContentsId, {
+            statusCode: details.statusCode,
+            cfMitigated: true,
+            updatedAt: Date.now()
+          })
+        } else if (details.statusCode >= 200 && details.statusCode < 400) {
+          headerSignalsByWebContents.delete(details.webContentsId)
+        }
       }
+      callback({ cancel: false })
     }
-    callback({ cancel: false })
-  })
+  )
 }
 
 export function clearHeaderSignal(webContentsId: number): void {

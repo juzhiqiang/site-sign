@@ -234,6 +234,10 @@ describe('site-utils multi-account & validation helpers', () => {
 
   it('blocks media and analytics beacons in hidden runner windows without ever blocking Cloudflare or site scripts', () => {
     expect(shouldBlockHiddenRunnerResource('media', 'https://cdn.example.com/promo.mp4')).toBe(true)
+    expect(shouldBlockHiddenRunnerResource('font', 'https://cdn.example.com/font.woff2')).toBe(true)
+    expect(
+      shouldBlockHiddenRunnerResource('font', 'https://challenges.cloudflare.com/font.woff2')
+    ).toBe(false)
     expect(
       shouldBlockHiddenRunnerResource('script', 'https://static.cloudflareinsights.com/beacon.min.js')
     ).toBe(true)

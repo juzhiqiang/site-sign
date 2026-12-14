@@ -22,7 +22,7 @@ import {
   readBalanceDirectHttp,
   readBalanceFromWindow
 } from './balance-verifier'
-import { waitForPageReadyAndClearCF } from './cloudflare'
+import { isFullPageCfTitle, waitForPageReadyAndClearCF } from './cloudflare'
 import {
   checkTermsAgreementsIfPresent,
   clickBySelectorOrText,
@@ -79,6 +79,63 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
       clearTimeout(timer)
       reject(new Error('CANCELLED'))
     }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+/**
+ * Wait up to `ms` milliseconds, waking up early if `win` finishes a navigation
+ * so OAuth/password login loops react immediately instead of waiting a full poll tick.
+ */
+function waitForNavigationOrSleep(
+  win: BrowserWindow | undefined,
+  ms: number,
+  signal?: AbortSignal
+): Promise<void> {
+  if (
+    !win ||
+    win.isDestroyed() ||
+    typeof win.webContents?.on !== 'function' ||
+    typeof win.webContents?.removeListener !== 'function'
+  ) {
+    return sleep(ms, signal)
+  }
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error('CANCELLED'))
+      return
+    }
+    let settled = false
+    let settleDelay: NodeJS.Timeout | null = null
+    const wc = win.webContents
+    const cleanup = (): void => {
+      clearTimeout(timer)
+      if (settleDelay) clearTimeout(settleDelay)
+      signal?.removeEventListener('abort', onAbort)
+      if (!win.isDestroyed()) {
+        wc.removeListener('did-navigate', onNav)
+        wc.removeListener('did-finish-load', onNav)
+      }
+    }
+    const done = (): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resolve()
+    }
+    const onNav = (): void => {
+      if (settled || settleDelay) return
+      settleDelay = setTimeout(done, 60)
+    }
+    const onAbort = (): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      reject(new Error('CANCELLED'))
+    }
+    const timer = setTimeout(done, ms)
+    wc.on('did-navigate', onNav)
+    wc.on('did-finish-load', onNav)
     signal?.addEventListener('abort', onAbort, { once: true })
   })
 }
@@ -634,25 +691,35 @@ export class SiteExecutor {
     const smartSettleWait = async (rawDelayMs?: number): Promise<void> => {
       if (!rawDelayMs || rawDelayMs <= 0) return
       const maxMs = Math.min(rawDelayMs, 5000)
-      const canEarlyExit =
-        effectiveSite.checkinRule.mode === 'click' &&
+      const isClick = effectiveSite.checkinRule.mode === 'click'
+      const needsUserStorage =
+        effectiveSite.checkinRule.mode === 'fetch' &&
         Boolean(
-          effectiveSite.checkinRule.buttonSelector ||
-          effectiveSite.checkinRule.buttonText ||
-          effectiveSite.loginRule.loggedInSelector
+          effectiveSite.checkinRule.extractNewApiUserHeader ||
+            effectiveSite.verify?.extractNewApiUserHeader
         )
+      const canEarlyExit =
+        (isClick &&
+          Boolean(
+            effectiveSite.checkinRule.buttonSelector ||
+              effectiveSite.checkinRule.buttonText ||
+              effectiveSite.loginRule.loggedInSelector
+          )) ||
+        needsUserStorage ||
+        Boolean(effectiveSite.loginRule.loggedInSelector)
       if (!canEarlyExit || maxMs <= 220) {
         await sleep(maxMs, signal)
         return
       }
-      // Give SPA hydration a tiny minimum floor, then exit early as soon as target button is ready
+      // Give SPA hydration a tiny minimum floor, then exit early as soon as target marker is ready
       await sleep(140, signal)
       const deadline = Date.now() + (maxMs - 140)
       while (Date.now() < deadline) {
         const ready = await isActionTargetMounted(win, {
-          buttonSelector: effectiveSite.checkinRule.buttonSelector,
-          buttonText: effectiveSite.checkinRule.buttonText || '签到',
-          loggedInSelector: effectiveSite.loginRule.loggedInSelector
+          buttonSelector: isClick ? effectiveSite.checkinRule.buttonSelector : undefined,
+          buttonText: isClick ? effectiveSite.checkinRule.buttonText || '签到' : undefined,
+          loggedInSelector: effectiveSite.loginRule.loggedInSelector,
+          requireLocalStorageUser: needsUserStorage
         })
         if (ready) return
         await sleep(Math.min(160, Math.max(40, deadline - Date.now())), signal)
@@ -972,10 +1039,16 @@ export class SiteExecutor {
         let preClickUrl = page.url
         const findDeadline = Date.now() + 6000
         let findTicks = 0
+        // Install lightweight MutationObserver once before the find/click loop (reinstall only on URL change)
+        await startTransientTextObserver(win)
+        let observerUrl = win.webContents.getURL()
         while (Date.now() < findDeadline) {
           findTicks += 1
-          // Install lightweight MutationObserver right before clicking so transient toasts/dialogs are captured
-          await startTransientTextObserver(win)
+          const currentUrlBeforeClick = win.webContents.getURL()
+          if (currentUrlBeforeClick !== observerUrl) {
+            await startTransientTextObserver(win)
+            observerUrl = currentUrlBeforeClick
+          }
 
           if (signal.aborted) throw new Error('CANCELLED')
 
@@ -1105,7 +1178,15 @@ export class SiteExecutor {
         )
 
         await sleep(220, signal)
-        await waitCf(win, '签到点击后检查')
+        // Fast-path: only invoke full waitCf up front when native title indicates a full-page CF interstitial;
+        // otherwise let the unified inspectPageWithCf loop below detect both keywords and async Turnstile in 1 IPC.
+        const postClickTitle =
+          !win.isDestroyed() && typeof win.webContents.getTitle === 'function'
+            ? win.webContents.getTitle() || ''
+            : ''
+        if (postClickTitle && typeof isFullPageCfTitle === 'function' && isFullPageCfTitle(postClickTitle)) {
+          await waitCf(win, '签到点击后检查')
+        }
 
         let redirectedToLogin = false
         let lastObservedSnippet = ''
@@ -1745,7 +1826,8 @@ export class SiteExecutor {
     }
 
     while (Date.now() < deadline) {
-      await sleep(450, signal)
+      const waitTarget = this.runner.getActivePopupFor(win) ?? win
+      await waitForNavigationOrSleep(waitTarget, 450, signal)
       const popup = this.runner.getActivePopupFor(win)
       const activeWin = popup ?? win
       if (activeWin.isDestroyed()) continue
@@ -1973,7 +2055,7 @@ export class SiteExecutor {
 
     const deadline = Date.now() + 25_000
     while (Date.now() < deadline) {
-      await sleep(450, signal)
+      await waitForNavigationOrSleep(win, 450, signal)
       await waitCf(win, '登录后检查')
       const state = await inspectPage(win, {
         loggedInSelector: site.loginRule.loggedInSelector,

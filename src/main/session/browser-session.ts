@@ -86,27 +86,31 @@ export async function replicateCfClearance(
   if (clearanceCookies.length === 0) return 0
 
   let replicatedCount = 0
-  for (const targetPartition of uniqueTargets) {
-    const targetSes = getConfiguredBrowserSession(targetPartition)
-    for (const c of clearanceCookies) {
-      try {
-        await targetSes.cookies.set({
-          url: parsed.origin,
-          name: c.name,
-          value: c.value,
-          domain: c.domain,
-          path: c.path || '/',
-          secure: c.secure,
-          httpOnly: c.httpOnly,
-          expirationDate: c.expirationDate,
-          sameSite: c.sameSite
+  await Promise.all(
+    uniqueTargets.map(async (targetPartition) => {
+      const targetSes = getConfiguredBrowserSession(targetPartition)
+      await Promise.all(
+        clearanceCookies.map(async (c) => {
+          try {
+            await targetSes.cookies.set({
+              url: parsed.origin,
+              name: c.name,
+              value: c.value,
+              domain: c.domain,
+              path: c.path || '/',
+              secure: c.secure,
+              httpOnly: c.httpOnly,
+              expirationDate: c.expirationDate,
+              sameSite: c.sameSite
+            })
+            replicatedCount += 1
+          } catch {
+            // ignore individual cookie replication errors
+          }
         })
-        replicatedCount += 1
-      } catch {
-        // ignore individual cookie replication errors
-      }
-    }
-  }
+      )
+    })
+  )
   return replicatedCount
 }
 
@@ -151,17 +155,19 @@ export async function clearTargetSiteAuthCookies(
     cookieBelongsToSiteHost(c.domain || '', parsed.hostname)
   )
   let removed = 0
-  for (const c of cookies) {
-    if (preserveCfClearance && c.name === 'cf_clearance') continue
-    const host = (c.domain || parsed.hostname).replace(/^\./, '')
-    const cookieUrl = `${c.secure ? 'https' : parsed.protocol.replace(':', '')}://${host}${c.path || '/'}`
-    try {
-      await ses.cookies.remove(cookieUrl, c.name)
-      removed += 1
-    } catch {
-      // ignore individual removal errors
-    }
-  }
+  await Promise.all(
+    cookies.map(async (c) => {
+      if (preserveCfClearance && c.name === 'cf_clearance') return
+      const host = (c.domain || parsed.hostname).replace(/^\./, '')
+      const cookieUrl = `${c.secure ? 'https' : parsed.protocol.replace(':', '')}://${host}${c.path || '/'}`
+      try {
+        await ses.cookies.remove(cookieUrl, c.name)
+        removed += 1
+      } catch {
+        // ignore individual removal errors
+      }
+    })
+  )
 
   let selectivelyCleared = false
   if (activeWindow && !activeWindow.isDestroyed()) {
@@ -220,15 +226,17 @@ export async function clearBrowserSessionData(
     ...getKnownPartitions(),
     ...extraPartitions.filter((p) => typeof p === 'string' && p.trim().length > 0)
   ])
-  for (const partition of partitions) {
-    const ses = getConfiguredBrowserSession(partition)
-    if (scope === 'cookies') {
-      await ses.clearStorageData({ storages: ['cookies'] })
-    } else {
-      await ses.clearCache()
-      await ses.clearStorageData({
-        storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers', 'cachestorage']
-      })
-    }
-  }
+  await Promise.all(
+    [...partitions].map(async (partition) => {
+      const ses = getConfiguredBrowserSession(partition)
+      if (scope === 'cookies') {
+        await ses.clearStorageData({ storages: ['cookies'] })
+      } else {
+        await ses.clearCache()
+        await ses.clearStorageData({
+          storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers', 'cachestorage']
+        })
+      }
+    })
+  )
 }
