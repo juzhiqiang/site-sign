@@ -13,6 +13,7 @@ interface SiteHealthPanelProps {
   runs: RunRecord[]
   today: string
   dailyStatus?: Record<string, SiteDailyStatus>
+  summaries?: SiteHealthSummary[]
   activeRun: ActiveRunState
   onRunSingle: (siteId: string) => void
   onEditSite: (site: SiteConfig) => void
@@ -48,6 +49,7 @@ export function SiteHealthPanel({
   runs,
   today,
   dailyStatus,
+  summaries: precomputedSummaries,
   activeRun,
   onRunSingle,
   onEditSite
@@ -55,8 +57,9 @@ export function SiteHealthPanel({
   const [onlyAttention, setOnlyAttention] = useState(false)
 
   const summaries = useMemo(
-    () => computeSiteHealthSummaries(sites, runs, today, 7, dailyStatus),
-    [sites, runs, today, dailyStatus]
+    () =>
+      precomputedSummaries ?? computeSiteHealthSummaries(sites, runs, today, 7, dailyStatus),
+    [precomputedSummaries, sites, runs, today, dailyStatus]
   )
   const overview = useMemo(() => computeOverallHealthOverview(summaries), [summaries])
   const siteById = useMemo(() => new Map(sites.map((s) => [s.id, s])), [sites])

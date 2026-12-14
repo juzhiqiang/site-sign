@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import {
   AlertTriangle,
   CheckCircle2,
@@ -23,7 +23,7 @@ interface ActionBannerProps {
   onClearManualQueue: () => void
 }
 
-export function ActionBanner({
+export const ActionBanner = memo(function ActionBanner({
   activeRun,
   onFocusRunner,
   onCancelRun,
@@ -256,4 +256,4 @@ export function ActionBanner({
       )}
     </div>
   )
-}
+})

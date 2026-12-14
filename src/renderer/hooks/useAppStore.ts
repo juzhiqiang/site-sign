@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { formatLocalDate, getNextScheduledTime } from '../../shared/date'
 import type {
   AppSettings,
@@ -6,6 +6,7 @@ import type {
   EmbeddedBrowserBounds,
   IdentityProvider,
   LiveProgressEvent,
+  SiteDailyStatus,
   SiteRunStatus,
   SiteUpsertInput,
   StepLogEntry
@@ -20,9 +21,105 @@ export interface LiveLogItem {
 
 const MAX_LIVE_LOGS = 150
 
+/**
+ * Isolated external store for high-frequency live logs with rAF batching so
+ * streaming check-in logs only re-render the Logs view and never re-render App / SitesWorkspace.
+ */
+class LiveLogsStore {
+  private items: LiveLogItem[] = []
+  private pending: LiveLogItem[] = []
+  private rafId = 0
+  private listeners = new Set<() => void>()
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  getSnapshot = (): LiveLogItem[] => {
+    return this.items
+  }
+
+  private notify(): void {
+    for (const listener of this.listeners) {
+      listener()
+    }
+  }
+
+  private flushPending(): void {
+    this.rafId = 0
+    if (this.pending.length === 0) return
+    const combined = [...this.items, ...this.pending]
+    this.pending = []
+    this.items = combined.length > MAX_LIVE_LOGS ? combined.slice(-MAX_LIVE_LOGS) : combined
+    this.notify()
+  }
+
+  append(item: LiveLogItem): void {
+    this.pending.push(item)
+    if (this.listeners.size === 0) {
+      // No subscriber mounted (e.g. user is on Sites tab): merge immediately without scheduling rAF
+      const combined = [...this.items, ...this.pending]
+      this.pending = []
+      this.items = combined.length > MAX_LIVE_LOGS ? combined.slice(-MAX_LIVE_LOGS) : combined
+      return
+    }
+    if (!this.rafId) {
+      this.rafId = window.requestAnimationFrame(() => this.flushPending())
+    }
+  }
+
+  clear(): void {
+    if (this.rafId) {
+      window.cancelAnimationFrame(this.rafId)
+      this.rafId = 0
+    }
+    this.pending = []
+    if (this.items.length === 0) return
+    this.items = []
+    this.notify()
+  }
+}
+
+const liveLogsStore = new LiveLogsStore()
+
+export function useLiveLogs(): LiveLogItem[] {
+  return useSyncExternalStore(liveLogsStore.subscribe, liveLogsStore.getSnapshot)
+}
+
+function extractDoneDailyStatus(
+  dailyStatus: Record<string, SiteDailyStatus>,
+  today: string,
+  prevDone?: Record<string, SiteDailyStatus>
+): Record<string, SiteDailyStatus> {
+  const next: Record<string, SiteDailyStatus> = {}
+  let nextCount = 0
+  let sameAsPrev = Boolean(prevDone)
+  for (const key of Object.keys(dailyStatus)) {
+    const entry = dailyStatus[key]
+    if (
+      entry &&
+      entry.date === today &&
+      (entry.status === 'success' || entry.status === 'already_signed')
+    ) {
+      next[key] = entry
+      nextCount += 1
+      if (sameAsPrev && prevDone![key] !== entry) {
+        sameAsPrev = false
+      }
+    }
+  }
+  if (sameAsPrev && prevDone && Object.keys(prevDone).length === nextCount) {
+    return prevDone
+  }
+  return next
+}
+
 export function useAppStore() {
   const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null)
-  const [liveLogs, setLiveLogs] = useState<LiveLogItem[]>([])
+  const [doneDailyStatus, setDoneDailyStatus] = useState<Record<string, SiteDailyStatus>>({})
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [stateMessage, setStateMessage] = useState<{
@@ -32,6 +129,7 @@ export function useAppStore() {
   const [runPending, setRunPending] = useState(false)
   const runPendingRef = useRef(false)
   const snapshotRef = useRef<AppSnapshot | null>(null)
+  const siteNameByIdRef = useRef<Map<string, string>>(new Map())
   const lastRunIdRef = useRef<string | undefined>(undefined)
   const logSeqRef = useRef(0)
 
@@ -49,7 +147,7 @@ export function useAppStore() {
       if (runPendingRef.current || snapshotRef.current?.activeRun.running) return
       runPendingRef.current = true
       setRunPending(true)
-      setLiveLogs([])
+      liveLogsStore.clear()
       setStateMessage(null)
       try {
         await performAction(action)
@@ -65,10 +163,21 @@ export function useAppStore() {
     snapshotRef.current = snapshot
   }, [snapshot])
 
+  useEffect(() => {
+    const map = new Map<string, string>()
+    if (snapshot?.sites) {
+      for (const s of snapshot.sites) {
+        map.set(s.id, s.name)
+      }
+    }
+    siteNameByIdRef.current = map
+  }, [snapshot?.sites])
+
   const refreshSnapshot = useCallback(async () => {
     try {
       const next = await window.siteSignApi.getSnapshot()
       setSnapshot(next)
+      setDoneDailyStatus((prev) => extractDoneDailyStatus(next.dailyStatus, next.today, prev))
       setError(null)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -84,6 +193,7 @@ export function useAppStore() {
       .then((next) => {
         if (!active) return
         setSnapshot(next)
+        setDoneDailyStatus((prev) => extractDoneDailyStatus(next.dailyStatus, next.today, prev))
         setError(null)
       })
       .catch((err: unknown) => {
@@ -103,28 +213,65 @@ export function useAppStore() {
       }
       if (event.activeRun?.runId && event.activeRun.runId !== lastRunIdRef.current) {
         lastRunIdRef.current = event.activeRun.runId
-        setLiveLogs([])
+        liveLogsStore.clear()
       }
 
       if (event.type === 'log' && event.log) {
         const curSnap = snapshotRef.current
-        const matchedSite = event.siteId
-          ? curSnap?.sites.find((s) => s.id === event.siteId)
-          : undefined
         const siteName =
           curSnap?.activeRun.currentSiteId === event.siteId && curSnap?.activeRun.currentSiteName
             ? curSnap.activeRun.currentSiteName
-            : matchedSite?.name
+            : event.siteId
+              ? siteNameByIdRef.current.get(event.siteId)
+              : undefined
         logSeqRef.current += 1
-        const item: LiveLogItem = {
+        liveLogsStore.append({
           id: `${event.log.timestamp}-${logSeqRef.current}`,
           siteId: event.siteId,
           siteName,
           entry: event.log
+        })
+        if (
+          !event.activeRun &&
+          !event.identities &&
+          !event.dailyStatus &&
+          !event.dailyStatusPatch &&
+          !event.runRecord &&
+          !event.embeddedBrowser
+        ) {
+          return
         }
-        setLiveLogs((prev) => {
-          const next = [...prev, item]
-          return next.length > MAX_LIVE_LOGS ? next.slice(-MAX_LIVE_LOGS) : next
+      }
+
+      const currentDate = formatLocalDate()
+      if (event.dailyStatus) {
+        setDoneDailyStatus((prevDone) =>
+          extractDoneDailyStatus(event.dailyStatus!, currentDate, prevDone)
+        )
+      } else if (event.dailyStatusPatch) {
+        const patch = event.dailyStatusPatch
+        setDoneDailyStatus((prevDone) => {
+          let mutated = false
+          let next: Record<string, SiteDailyStatus> | null = null
+          for (const key of Object.keys(patch)) {
+            const entry = patch[key]
+            const isDone =
+              Boolean(entry) &&
+              entry.date === currentDate &&
+              (entry.status === 'success' || entry.status === 'already_signed')
+            if (isDone) {
+              if (prevDone[key] !== entry) {
+                next = next ?? { ...prevDone }
+                next[key] = entry
+                mutated = true
+              }
+            } else if (key in prevDone) {
+              next = next ?? { ...prevDone }
+              delete next[key]
+              mutated = true
+            }
+          }
+          return mutated && next ? next : prevDone
         })
       }
 
@@ -138,7 +285,6 @@ export function useAppStore() {
         let nextEmbeddedBrowser = prev.embeddedBrowser
         let nextToday = prev.today
 
-        const currentDate = formatLocalDate()
         if (currentDate !== prev.today) {
           nextToday = currentDate
           changed = true
@@ -238,20 +384,26 @@ export function useAppStore() {
     async (siteId: string) => {
       await performAction(async () => {
         await window.siteSignApi.deleteSite(siteId)
-        await refreshSnapshot()
+        setSnapshot((prev) =>
+          prev ? { ...prev, sites: prev.sites.filter((s) => s.id !== siteId) } : prev
+        )
       })
     },
-    [refreshSnapshot, performAction]
+    [performAction]
   )
 
   const toggleSite = useCallback(
     async (siteId: string, enabled: boolean) => {
       await performAction(async () => {
-        await window.siteSignApi.toggleSite(siteId, enabled)
-        await refreshSnapshot()
+        const updated = await window.siteSignApi.toggleSite(siteId, enabled)
+        setSnapshot((prev) =>
+          prev
+            ? { ...prev, sites: prev.sites.map((s) => (s.id === updated.id ? updated : s)) }
+            : prev
+        )
       })
     },
-    [refreshSnapshot, performAction]
+    [performAction]
   )
 
   const updateSettings = useCallback(async (patch: Partial<AppSettings>) => {
@@ -309,10 +461,21 @@ export function useAppStore() {
       if (!siteIds.length) return
       await performAction(async () => {
         await window.siteSignApi.toggleSelected(siteIds, enabled)
-        await refreshSnapshot()
+        const idSet = new Set(siteIds)
+        const nowIso = new Date().toISOString()
+        setSnapshot((prev) =>
+          prev
+            ? {
+                ...prev,
+                sites: prev.sites.map((s) =>
+                  idSet.has(s.id) ? { ...s, enabled, updatedAt: nowIso } : s
+                )
+              }
+            : prev
+        )
       })
     },
-    [performAction, refreshSnapshot]
+    [performAction]
   )
 
   const dryRunSite = useCallback(async (input: SiteUpsertInput) => {
@@ -389,14 +552,16 @@ export function useAppStore() {
   }, [])
 
   const clearLogs = useCallback(async () => {
-    setLiveLogs([])
-    await window.siteSignApi.clearLogs()
-    await refreshSnapshot()
-  }, [refreshSnapshot])
+    liveLogsStore.clear()
+    await performAction(async () => {
+      await window.siteSignApi.clearLogs()
+      setSnapshot((prev) => (prev ? { ...prev, runs: [] } : prev))
+    })
+  }, [performAction])
 
   return {
     snapshot,
-    liveLogs,
+    doneDailyStatus,
     loading,
     error,
     stateMessage,

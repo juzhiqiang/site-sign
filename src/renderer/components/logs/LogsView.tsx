@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { Activity, HeartPulse, ListChecks, Trash2 } from 'lucide-react'
 import { formatLocalTimeWithSeconds } from '../../../shared/date'
 import { computeSiteHealthSummaries } from '../../../shared/health-utils'
 import type { ActiveRunState, RunRecord, SiteConfig, SiteDailyStatus } from '../../../shared/types'
-import type { LiveLogItem } from '../../hooks/useAppStore'
+import { useLiveLogs } from '../../hooks/useAppStore'
 import { getSiteStatusMeta, getTriggerLabel } from '../status-meta'
 import { LiveLogsPanel } from './LiveLogsPanel'
 import { RunRecordDetail } from './RunRecordDetail'
@@ -11,13 +11,53 @@ import { SiteHealthPanel } from './SiteHealthPanel'
 
 const LIVE_RUN_KEY = '__live__'
 
+interface RunListSummary {
+  id: string
+  triggerLabel: string
+  startedTime: string
+  date: string
+  totalCount: number
+  okCount: number
+  blockedCount: number
+  failedCount: number
+}
+
+const RunListItem = memo(function RunListItem({
+  summary,
+  active,
+  onSelect
+}: {
+  summary: RunListSummary
+  active: boolean
+  onSelect: (id: string) => void
+}) {
+  return (
+    <button
+      type="button"
+      role="option"
+      aria-selected={active}
+      className={`run-list-item${active ? ' active' : ''}`}
+      onClick={() => onSelect(summary.id)}
+    >
+      <div className="run-item-top">
+        <span>{summary.triggerLabel}</span>
+        <span className="tabular">{summary.startedTime}</span>
+      </div>
+      <div className="run-item-meta tabular">
+        {summary.date} · 成功 {summary.okCount}/{summary.totalCount}
+        {summary.blockedCount > 0 ? ` · 掉登跳过 ${summary.blockedCount}` : ''}
+        {summary.failedCount > 0 ? ` · 失败 ${summary.failedCount}` : ''}
+      </div>
+    </button>
+  )
+})
+
 interface LogsViewProps {
   sites: SiteConfig[]
   runs: RunRecord[]
   today: string
   dailyStatus?: Record<string, SiteDailyStatus>
   activeRun: ActiveRunState
-  liveLogs: LiveLogItem[]
   onClearLogs: () => void
   onRunSingle: (siteId: string) => void
   onEditSite: (site: SiteConfig) => void
@@ -29,20 +69,47 @@ export function LogsView({
   today,
   dailyStatus,
   activeRun,
-  liveLogs,
   onClearLogs,
   onRunSingle,
   onEditSite
 }: LogsViewProps) {
+  const liveLogs = useLiveLogs()
   const [subTab, setSubTab] = useState<'runs' | 'health'>('runs')
   const showLiveEntry = activeRun.running || liveLogs.length > 0
   const [userSelectedId, setUserSelectedId] = useState<string | null>(null)
 
-  const attentionCount = useMemo(
-    () =>
-      computeSiteHealthSummaries(sites, runs, today, 7, dailyStatus).filter((s) => s.needsAttention)
-        .length,
+  const healthSummaries = useMemo(
+    () => computeSiteHealthSummaries(sites, runs, today, 7, dailyStatus),
     [sites, runs, today, dailyStatus]
+  )
+  const attentionCount = useMemo(
+    () => healthSummaries.filter((s) => s.needsAttention).length,
+    [healthSummaries]
+  )
+
+  const runSummaries = useMemo<RunListSummary[]>(
+    () =>
+      runs.map((run) => {
+        let okCount = 0
+        let blockedCount = 0
+        let failedCount = 0
+        for (const r of run.results) {
+          if (r.status === 'success' || r.status === 'already_signed') okCount += 1
+          else if (r.status === 'auth_required') blockedCount += 1
+          else if (r.status === 'failed') failedCount += 1
+        }
+        return {
+          id: run.id,
+          triggerLabel: getTriggerLabel(run.trigger),
+          startedTime: formatLocalTimeWithSeconds(run.startedAt),
+          date: run.date,
+          totalCount: run.results.length,
+          okCount,
+          blockedCount,
+          failedCount
+        }
+      }),
+    [runs]
   )
 
   const resolveSelectedId = (): string | null => {
@@ -108,6 +175,7 @@ export function LogsView({
           runs={runs}
           today={today}
           dailyStatus={dailyStatus}
+          summaries={healthSummaries}
           activeRun={activeRun}
           onRunSingle={onRunSingle}
           onEditSite={onEditSite}
@@ -148,34 +216,14 @@ export function LogsView({
               </button>
             )}
 
-            {runs.map((run) => {
-              const okCount = run.results.filter(
-                (r) => r.status === 'success' || r.status === 'already_signed'
-              ).length
-              const blockedCount = run.results.filter((r) => r.status === 'auth_required').length
-              const failedCount = run.results.filter((r) => r.status === 'failed').length
-
-              return (
-                <button
-                  key={run.id}
-                  type="button"
-                  role="option"
-                  aria-selected={!isViewingLive && selectedRun?.id === run.id}
-                  className={`run-list-item${!isViewingLive && selectedRun?.id === run.id ? ' active' : ''}`}
-                  onClick={() => setUserSelectedId(run.id)}
-                >
-                  <div className="run-item-top">
-                    <span>{getTriggerLabel(run.trigger)}</span>
-                    <span className="tabular">{formatLocalTimeWithSeconds(run.startedAt)}</span>
-                  </div>
-                  <div className="run-item-meta tabular">
-                    {run.date} · 成功 {okCount}/{run.results.length}
-                    {blockedCount > 0 ? ` · 掉登跳过 ${blockedCount}` : ''}
-                    {failedCount > 0 ? ` · 失败 ${failedCount}` : ''}
-                  </div>
-                </button>
-              )
-            })}
+            {runSummaries.map((summary) => (
+              <RunListItem
+                key={summary.id}
+                summary={summary}
+                active={!isViewingLive && selectedRun?.id === summary.id}
+                onSelect={setUserSelectedId}
+              />
+            ))}
           </div>
 
           <div className="logs-detail">

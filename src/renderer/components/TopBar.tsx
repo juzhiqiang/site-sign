@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { FileText, Globe, LayoutList, Moon, Play, Settings, Square, Sun } from 'lucide-react'
 import type { ActiveRunState } from '../../shared/types'
 import { BrandIcon } from './BrandIcon'
@@ -19,7 +20,7 @@ interface TopBarProps {
   onCancelRun: () => void
 }
 
-export function TopBar({
+export const TopBar = memo(function TopBar({
   activeView,
   onSelectView,
   today,
@@ -135,4 +136,4 @@ export function TopBar({
       </div>
     </header>
   )
-}
+})

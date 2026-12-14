@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { LogIn, RefreshCw } from 'lucide-react'
 import { isSiteCompletedToday, siteUsesProvider } from '../../shared/site-utils'
 import type { IdentityProvider, IdentityState, SiteConfig, SiteDailyStatus } from '../../shared/types'
@@ -38,7 +39,7 @@ function buildStatusTitle(state: IdentityState, fallbackText: string): string {
   return fallbackText
 }
 
-export function IdentityHealthStrip({
+export const IdentityHealthStrip = memo(function IdentityHealthStrip({
   identities,
   sites,
   dailyStatus,
@@ -135,4 +136,4 @@ export function IdentityHealthStrip({
       </div>
     </section>
   )
-}
+})

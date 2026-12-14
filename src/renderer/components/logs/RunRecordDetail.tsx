@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import { formatLocalTimeWithSeconds } from '../../../shared/date'
 import type { FailureEvidence, RunRecord } from '../../../shared/types'
 import {
@@ -78,7 +78,7 @@ export function FailureEvidenceBox({ evidence }: { evidence: FailureEvidence }) 
   )
 }
 
-export function RunRecordDetail({ run }: RunRecordDetailProps) {
+export const RunRecordDetail = memo(function RunRecordDetail({ run }: RunRecordDetailProps) {
   return (
     <>
       <div className="log-site-head" style={{ marginBottom: '14px' }}>
@@ -132,4 +132,4 @@ export function RunRecordDetail({ run }: RunRecordDetailProps) {
       })}
     </>
   )
-}
+})

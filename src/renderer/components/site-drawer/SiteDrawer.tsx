@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type RefObject
+} from 'react'
 import { Play, X } from 'lucide-react'
 import { formatLocalTimeWithSeconds } from '../../../shared/date'
 import { SITE_PRESETS } from '../../../shared/presets'
@@ -67,7 +76,8 @@ function SiteDrawerForm({
     typeof mergeTemplateUpdate
   > | null>(null)
   const [templateNotice, setTemplateNotice] = useState<string | null>(null)
-  const dirty = JSON.stringify(form) !== JSON.stringify(originalForm)
+  const originalFormJson = useMemo(() => JSON.stringify(originalForm), [originalForm])
+  const dirty = JSON.stringify(form) !== originalFormJson
 
   useEffect(() => {
     const dialog = guardRef.current
@@ -487,7 +497,7 @@ function SiteDrawerForm({
   )
 }
 
-export function SiteDrawer({
+function SiteDrawerInner({
   open,
   sessionKey = 0,
   editingSite,
@@ -565,3 +575,11 @@ export function SiteDrawer({
     </dialog>
   )
 }
+
+export const SiteDrawer = memo(
+  SiteDrawerInner,
+  (prev, next) =>
+    !prev.open &&
+    !next.open &&
+    prev.sessionKey === next.sessionKey
+)

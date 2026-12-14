@@ -131,26 +131,23 @@
 }
 
 .drawer-dialog::backdrop {
-  background-color: transparent;
-  backdrop-filter: blur(0px);
-  -webkit-backdrop-filter: blur(0px);
-  transition-property: background-color, backdrop-filter, display, overlay;
+  background-color: var(--surface-scrim);
+  backdrop-filter: var(--blur-scrim);
+  -webkit-backdrop-filter: var(--blur-scrim);
+  opacity: 0;
+  transition-property: opacity, display, overlay;
   transition-duration: var(--dur-drawer);
   transition-timing-function: var(--ease-drawer);
   transition-behavior: allow-discrete;
 }
 
 .drawer-dialog[open]::backdrop {
-  background-color: var(--surface-scrim);
-  backdrop-filter: var(--blur-scrim);
-  -webkit-backdrop-filter: var(--blur-scrim);
+  opacity: 1;
 }
 
 @starting-style {
   .drawer-dialog[open]::backdrop {
-    background-color: transparent;
-    backdrop-filter: blur(0px);
-    -webkit-backdrop-filter: blur(0px);
+    opacity: 0;
   }
 }
 

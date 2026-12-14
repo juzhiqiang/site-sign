@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { hasAutoCheckinTarget } from '../shared/site-utils'
 import { buildPreLoginStepFromPicked } from '../shared/selector-utils'
 import type { PickedElementResult, SiteConfig, SitePreset, SiteUpsertInput } from '../shared/types'
@@ -71,13 +71,13 @@ export function App() {
   const effectiveTheme: 'light' | 'dark' =
     theme === 'system' ? (systemDark ? 'dark' : 'light') : theme
 
-  const handleCycleTheme = (): void => {
+  const handleCycleTheme = useCallback((): void => {
     setTheme((prev) => {
       if (prev === 'system') return systemDark ? 'light' : 'dark'
       if (prev === 'light') return 'dark'
       return 'light'
     })
-  }
+  }, [systemDark])
 
   const {
     setEmbeddedBrowserVisible,
@@ -86,7 +86,22 @@ export function App() {
     deleteSite,
     openSiteInBrowser,
     openManualSite,
-    markManualSigned
+    markManualSigned,
+    runAll,
+    cancelRun,
+    checkIdentity,
+    openIdentityLogin,
+    focusRunnerWindow,
+    resumeSkipped,
+    clearSkippedSites,
+    openManualQueueItem,
+    clearManualQueue,
+    closeEmbeddedBrowser,
+    clearLogs,
+    navigateEmbeddedBrowser,
+    embeddedBrowserAction,
+    setEmbeddedBrowserPicker,
+    setEmbeddedBrowserBounds
   } = store
 
   const handleOpenAddSite = useCallback((preset?: SitePreset): void => {
@@ -173,12 +188,118 @@ export function App() {
     void setEmbeddedBrowserVisible(shouldShow)
   }, [activeView, drawerOpen, embeddedOpen, setEmbeddedBrowserVisible])
 
-  const handleSelectView = (nextView: AppView): void => {
+  const handleSelectView = useCallback((nextView: AppView): void => {
     setActiveView(nextView)
     window.scrollTo({ top: 0, behavior: 'instant' })
-  }
+  }, [])
 
-  if (store.loading || !store.snapshot) {
+  const handleCloseDrawer = useCallback((): void => {
+    setDrawerOpen(false)
+  }, [])
+
+  const handleBackToSites = useCallback((): void => {
+    setActiveView('sites')
+  }, [])
+
+  const handleRunAll = useCallback((): void => {
+    void runAll()
+  }, [runAll])
+
+  const handleCancelRun = useCallback((): void => {
+    void cancelRun()
+  }, [cancelRun])
+
+  const handleCheckIdentity = useCallback(
+    (p: 'linuxdo' | 'github'): void => {
+      void checkIdentity(p)
+    },
+    [checkIdentity]
+  )
+
+  const handleOpenLogin = useCallback(
+    (p: 'linuxdo' | 'github'): void => {
+      void openIdentityLogin(p)
+    },
+    [openIdentityLogin]
+  )
+
+  const handleFocusRunner = useCallback((): void => {
+    void focusRunnerWindow()
+  }, [focusRunnerWindow])
+
+  const handleResumeSkipped = useCallback(
+    (p?: 'linuxdo' | 'github'): void => {
+      void resumeSkipped(p)
+    },
+    [resumeSkipped]
+  )
+
+  const handleDismissSkipped = useCallback(
+    (p?: 'linuxdo' | 'github'): void => {
+      void clearSkippedSites(p)
+    },
+    [clearSkippedSites]
+  )
+
+  const handleOpenManualQueueEmbedded = useCallback(
+    (siteId: string, accountId?: string): void => {
+      void openManualQueueItem(siteId, accountId).then(() => setActiveView('browser'))
+    },
+    [openManualQueueItem]
+  )
+
+  const handleClearManualQueue = useCallback((): void => {
+    void clearManualQueue()
+  }, [clearManualQueue])
+
+  const handleCloseEmbeddedBrowser = useCallback((): void => {
+    void closeEmbeddedBrowser().then(() => setActiveView('sites'))
+  }, [closeEmbeddedBrowser])
+
+  const handleClearLogs = useCallback((): void => {
+    void clearLogs()
+  }, [clearLogs])
+
+  const handleNavigateEmbedded = useCallback(
+    (url: string): void => {
+      void navigateEmbeddedBrowser(url)
+    },
+    [navigateEmbeddedBrowser]
+  )
+
+  const handleEmbeddedAction = useCallback(
+    (action: 'back' | 'forward' | 'reload'): void => {
+      void embeddedBrowserAction(action)
+    },
+    [embeddedBrowserAction]
+  )
+
+  const handleTogglePicker = useCallback(
+    (enabled: boolean): void => {
+      void setEmbeddedBrowserPicker(enabled)
+    },
+    [setEmbeddedBrowserPicker]
+  )
+
+  const handleBoundsChange = useCallback(
+    (bounds: { x: number; y: number; width: number; height: number }): void => {
+      void setEmbeddedBrowserBounds(bounds)
+    },
+    [setEmbeddedBrowserBounds]
+  )
+
+  const snapshot = store.snapshot
+  const interfaceRun = useMemo(() => {
+    if (!snapshot) return null
+    return store.runPending ? { ...snapshot.activeRun, running: true } : snapshot.activeRun
+  }, [snapshot, store.runPending])
+
+  const hasEnabledAutoSites = useMemo(
+    () => (snapshot ? snapshot.sites.some((s) => hasAutoCheckinTarget(s)) : false),
+    [snapshot]
+  )
+
+  if (store.loading || !snapshot || !interfaceRun) {
     return (
       <div className="app-shell">
         <div className="workspace">
@@ -190,25 +311,7 @@ export function App() {
     )
   }
 
-  const { snapshot } = store
-  const interfaceRun = store.runPending
-    ? { ...snapshot.activeRun, running: true }
-    : snapshot.activeRun
   const messageMeta = getSiteStatusMeta(store.stateMessage?.status)
-  const hasEnabledAutoSites = snapshot.sites.some((s) => hasAutoCheckinTarget(s))
-
-  const handleOpenManualQueueEmbedded = async (
-    siteId: string,
-    accountId?: string
-  ): Promise<void> => {
-    await store.openManualQueueItem(siteId, accountId)
-    setActiveView('browser')
-  }
-
-  const handleCloseEmbeddedBrowser = async (): Promise<void> => {
-    await store.closeEmbeddedBrowser()
-    setActiveView('sites')
-  }
 
   const handleApplyPickedElement = async (
     siteId: string,
@@ -305,8 +408,8 @@ export function App() {
         embeddedSiteName={snapshot.embeddedBrowser.siteName}
         effectiveTheme={effectiveTheme}
         onToggleTheme={handleCycleTheme}
-        onRunAll={() => void store.runAll()}
-        onCancelRun={() => void store.cancelRun()}
+        onRunAll={handleRunAll}
+        onCancelRun={handleCancelRun}
       />
 
       {store.error && (
@@ -333,21 +436,19 @@ export function App() {
             dailyStatus={snapshot.dailyStatus}
             nextScheduledTime={snapshot.nextScheduledTime}
             running={snapshot.activeRun.running}
-            onCheckIdentity={(p) => void store.checkIdentity(p)}
-            onOpenLogin={(p) => void store.openIdentityLogin(p)}
+            onCheckIdentity={handleCheckIdentity}
+            onOpenLogin={handleOpenLogin}
           />
 
           <ActionBanner
             activeRun={snapshot.activeRun}
-            onFocusRunner={() => void store.focusRunnerWindow()}
-            onCancelRun={() => void store.cancelRun()}
-            onOpenLogin={(p) => void store.openIdentityLogin(p)}
-            onResumeSkipped={(p) => void store.resumeSkipped(p)}
-            onDismissSkipped={(p) => void store.clearSkippedSites(p)}
-            onOpenManualQueueItem={(siteId, accountId) =>
-              void handleOpenManualQueueEmbedded(siteId, accountId)
-            }
-            onClearManualQueue={() => void store.clearManualQueue()}
+            onFocusRunner={handleFocusRunner}
+            onCancelRun={handleCancelRun}
+            onOpenLogin={handleOpenLogin}
+            onResumeSkipped={handleResumeSkipped}
+            onDismissSkipped={handleDismissSkipped}
+            onOpenManualQueueItem={handleOpenManualQueueEmbedded}
+            onClearManualQueue={handleClearManualQueue}
           />
         </div>
       )}
@@ -358,6 +459,7 @@ export function App() {
           runs={snapshot.runs}
           today={snapshot.today}
           dailyStatus={snapshot.dailyStatus}
+          doneDailyStatus={store.doneDailyStatus}
           activeRun={interfaceRun}
           onAddSite={handleOpenAddSite}
           onEditSite={handleOpenEditSite}
@@ -379,15 +481,15 @@ export function App() {
             browser={snapshot.embeddedBrowser}
             sites={snapshot.sites}
             dailyStatus={snapshot.dailyStatus}
-            onBackToSites={() => setActiveView('sites')}
-            onSelectSite={(id) => void handleOpenSiteEmbedded(id)}
-            onNavigate={(url) => void store.navigateEmbeddedBrowser(url)}
-            onAction={(action) => void store.embeddedBrowserAction(action)}
-            onTogglePicker={(enabled) => void store.setEmbeddedBrowserPicker(enabled)}
+            onBackToSites={handleBackToSites}
+            onSelectSite={handleOpenSiteEmbedded}
+            onNavigate={handleNavigateEmbedded}
+            onAction={handleEmbeddedAction}
+            onTogglePicker={handleTogglePicker}
             onApplyPicked={handleApplyPickedElement}
-            onClose={() => void handleCloseEmbeddedBrowser()}
-            onMarkManualSigned={(id) => void store.markManualSigned(id)}
-            onBoundsChange={(bounds) => void store.setEmbeddedBrowserBounds(bounds)}
+            onClose={handleCloseEmbeddedBrowser}
+            onMarkManualSigned={handleMarkManualSigned}
+            onBoundsChange={handleBoundsChange}
           />
         )}
 
@@ -396,11 +498,10 @@ export function App() {
             sites={snapshot.sites}
             runs={snapshot.runs}
             today={snapshot.today}
-            dailyStatus={snapshot.dailyStatus}
+            dailyStatus={store.doneDailyStatus}
             activeRun={snapshot.activeRun}
-            liveLogs={store.liveLogs}
-            onClearLogs={() => void store.clearLogs()}
-            onRunSingle={(id) => void store.runSingle(id)}
+            onClearLogs={handleClearLogs}
+            onRunSingle={handleRunSingle}
             onEditSite={handleOpenEditSite}
           />
         )}
@@ -421,7 +522,7 @@ export function App() {
             editingSite={editingSite}
             initialPreset={drawerPreset}
             isAnyRunActive={interfaceRun.running}
-            onClose={() => setDrawerOpen(false)}
+            onClose={handleCloseDrawer}
             onSave={store.upsertSite}
             onDryRun={store.dryRunSite}
           />

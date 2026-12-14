@@ -20,6 +20,7 @@ interface SitesWorkspaceProps {
   runs: RunRecord[]
   today: string
   dailyStatus: Record<string, SiteDailyStatus>
+  doneDailyStatus?: Record<string, SiteDailyStatus>
   activeRun: ActiveRunState
   onAddSite: (preset?: SitePreset) => void
   onEditSite: (site: SiteConfig) => void
@@ -47,6 +48,7 @@ export function SitesWorkspace({
   runs,
   today,
   dailyStatus,
+  doneDailyStatus,
   activeRun,
   onAddSite,
   onEditSite,
@@ -90,14 +92,36 @@ export function SitesWorkspace({
     () => (searchQuery.trim() ? sites.filter((s) => matchesSiteSearch(s, searchQuery)) : sites),
     [sites, searchQuery]
   )
-  const filteredSites =
-    filter === 'all' ? searchMatchedSites : searchMatchedSites.filter((s) => s.authType === filter)
+  const filterCounts = useMemo(() => {
+    const counts: Record<FilterKey, number> = {
+      all: searchMatchedSites.length,
+      linuxdo: 0,
+      github: 0,
+      password: 0,
+      manual: 0
+    }
+    for (const s of searchMatchedSites) {
+      counts[s.authType] = (counts[s.authType] ?? 0) + 1
+    }
+    return counts
+  }, [searchMatchedSites])
+  const filteredSites = useMemo(
+    () =>
+      filter === 'all'
+        ? searchMatchedSites
+        : searchMatchedSites.filter((s) => s.authType === filter),
+    [searchMatchedSites, filter]
+  )
+  const healthDailyStatus = doneDailyStatus ?? dailyStatus
   const healthBySiteId = useMemo(
     () =>
       new Map(
-        computeSiteHealthSummaries(sites, runs, today, 7, dailyStatus).map((h) => [h.siteId, h])
+        computeSiteHealthSummaries(sites, runs, today, 7, healthDailyStatus).map((h) => [
+          h.siteId,
+          h
+        ])
       ),
-    [sites, runs, today, dailyStatus]
+    [sites, runs, today, healthDailyStatus]
   )
   const selectedSites = sites.filter((site) => selectedIds.has(site.id))
   const selectedSiteIds = selectedSites.map((site) => site.id)
@@ -151,10 +175,7 @@ export function SitesWorkspace({
 
           <div className="segmented" role="tablist" aria-label="按认证方式筛选">
             {FILTERS.map((item) => {
-              const count =
-                item.key === 'all'
-                  ? searchMatchedSites.length
-                  : searchMatchedSites.filter((s) => s.authType === item.key).length
+              const count = filterCounts[item.key]
               return (
                 <button
                   key={item.key}

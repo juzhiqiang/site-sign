@@ -219,7 +219,7 @@ export function computeSiteHealthSummaries(
     list.sort((a, b) => {
       const timeA = a.res.finishedAt || a.res.startedAt || a.date
       const timeB = b.res.finishedAt || b.res.startedAt || b.date
-      return timeB.localeCompare(timeA)
+      return timeB > timeA ? 1 : timeB < timeA ? -1 : 0
     })
   }
   for (const bucket of entriesBySite.values()) {
@@ -379,12 +379,17 @@ export function computeOverallHealthOverview(
     if (item.totalRuns > 0) trackedSites += 1
     if (item.needsAttention) {
       attentionSites += 1
-    } else if (
-      item.successRate !== null &&
-      item.successRate >= 80 &&
-      [...item.dailyTrend].reverse().find((point) => point.status !== 'none')?.status === 'ok'
-    ) {
-      healthySites += 1
+    } else if (item.successRate !== null && item.successRate >= 80) {
+      let latestNonEmptyStatus: DailyTrendStatus | undefined
+      for (let i = item.dailyTrend.length - 1; i >= 0; i -= 1) {
+        if (item.dailyTrend[i].status !== 'none') {
+          latestNonEmptyStatus = item.dailyTrend[i].status
+          break
+        }
+      }
+      if (latestNonEmptyStatus === 'ok') {
+        healthySites += 1
+      }
     }
     totalSuccess += item.successRuns
     totalDecisive += item.successRuns + item.failedRuns
