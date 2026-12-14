@@ -2,6 +2,14 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.3.3] - 2026-12-14
+
+### Fixed
+- 修复 Linux.do 登录测活超时误判与后台静默保活在 Cloudflare 拦截下失效的问题：
+  - `IdentityManager.checkProvider` 不再硬编码 30 秒外层超时，改为根据 `cfAutoWaitSeconds + cfManualTimeoutSeconds + 45s` 动态计算预算，并将阶段 1 快速探测超时收敛至 8 秒，避免阶段 2 过盾或人工点盾被提前掐死误标为「未登录」；
+  - 升级后台保活 `probeSilentKeepAlive()`：当 Linux.do 已有会话 Cookie 但 `ses.fetch` 遭遇 HTTP 403/503 Cloudflare 拦截且当前空闲无签到任务时，自动使用纯隐藏窗口（`deferToManualQueue: true`，不弹窗、不发提醒）静默通过 JS Challenge 刷新 `cf_clearance` 并校验 `/session/current.json` 更新顶栏状态；若需人工点盾则安静跳过不误报掉登；启动后短延迟执行一次初始静默探测并增加并发互斥保护；
+  - `CHECK_ALL_IDENTITIES` 透传用户的 Cloudflare 等待与超时设置；阶段 2 明确区分 Cloudflare 拦截（HTTP 403/503）与真实会话失效；顶栏 `IdentityHealthStrip` 区分显示「检测超时 / 需过盾重试」并在悬停提示中展示具体错误或上次测活时间。
+
 ## [1.3.2] - 2026-12-13
 
 ### Fixed
