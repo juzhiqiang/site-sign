@@ -1059,6 +1059,107 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     )
     expect(shadowDryRes.status).toBe('success')
 
+    // 7d-3. Cross-origin embedded <iframe> element picker & automated click + keyword detection
+    await mainPage.getByTestId('embedded-browser-url').fill(`${mock.sitesBaseUrl}/custom/daily-checkin`)
+    await mainPage.getByTestId('embedded-browser-url').press('Enter')
+
+    // Wait for cross-origin iframe subframe to finish loading inside EmbeddedBrowser WebContentsView
+    await expect
+      .poll(
+        () =>
+          electronApp.evaluate(({ BrowserWindow }, expectedOrigin) => {
+            const mainWin = BrowserWindow.getAllWindows().find(
+              (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
+            )
+            const child = mainWin?.contentView.children[0] as
+              | { webContents?: Electron.WebContents }
+              | undefined
+            const mainFrame = child?.webContents?.mainFrame
+            if (!mainFrame) return false
+            return mainFrame.framesInSubtree.some(
+              (f) => f !== mainFrame && (f.url || '').startsWith(expectedOrigin)
+            )
+          }, mock.iframeBaseUrl),
+        { timeout: 10_000 }
+      )
+      .toBe(true)
+
+    await mainPage.getByTestId('btn-browser-picker').click()
+    await expect(mainPage.getByTestId('picker-active-banner')).toBeVisible()
+
+    // Click the button inside the cross-origin iframe subframe while picker mode is active
+    await electronApp.evaluate(async ({ BrowserWindow }, expectedOrigin) => {
+      const mainWin = BrowserWindow.getAllWindows().find(
+        (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
+      )
+      const child = mainWin?.contentView.children[0] as
+        | { webContents?: Electron.WebContents }
+        | undefined
+      const mainFrame = child?.webContents?.mainFrame
+      const sub = mainFrame?.framesInSubtree.find(
+        (f) => f !== mainFrame && (f.url || '').startsWith(expectedOrigin)
+      )
+      if (sub && !sub.isDestroyed()) {
+        await sub.executeJavaScript(`document.getElementById('iframe-checkin-btn')?.click()`, true)
+      }
+    }, mock.iframeBaseUrl)
+
+    const expectedIframeSelector = `iframe[src*="${new URL(mock.iframeBaseUrl).host}"] >>> #iframe-checkin-btn`
+    await expect(mainPage.getByTestId('picker-result-bar')).toBeVisible({ timeout: 5_000 })
+    await expect(mainPage.getByTestId('picked-selector-value')).toHaveText(expectedIframeSelector)
+
+    // Verify automated click check-in using the picked cross-origin iframe selector
+    const iframePickedRes = await mainPage.evaluate(
+      async (input: SiteUpsertInput) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        return await api.dryRunSite(input)
+      },
+      {
+        name: 'Iframe 拾取签到站',
+        siteUrl: `${mock.sitesBaseUrl}/custom/daily-checkin`,
+        checkinUrl: `${mock.sitesBaseUrl}/custom/daily-checkin`,
+        authType: 'password' as const,
+        enabled: true,
+        loginRule: { username: 'u', password: 'p' },
+        checkinRule: {
+          mode: 'click' as const,
+          buttonSelector: expectedIframeSelector,
+          buttonText: '立即签到',
+          successKeywords: ['签到成功'],
+          alreadySignedKeywords: ['今日已签到'],
+          settleDelayMs: 150
+        }
+      }
+    )
+    expect(iframePickedRes.status).toBe('success')
+    expect(mock.stats.iframeCheckins).toBe(1)
+
+    // Verify automated click check-in WITHOUT any CSS selector (buttonText only) still clicks the
+    // iframe <button> instead of the outer decoy <a> link and detects iframe success keywords
+    const iframeTextRes = await mainPage.evaluate(
+      async (input: SiteUpsertInput) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        return await api.dryRunSite(input)
+      },
+      {
+        name: 'Iframe 文案自动签到站',
+        siteUrl: `${mock.sitesBaseUrl}/custom/daily-checkin`,
+        checkinUrl: `${mock.sitesBaseUrl}/custom/daily-checkin`,
+        authType: 'password' as const,
+        enabled: true,
+        loginRule: { username: 'u', password: 'p' },
+        checkinRule: {
+          mode: 'click' as const,
+          buttonText: '签到',
+          successKeywords: ['签到成功'],
+          alreadySignedKeywords: ['今日已签到'],
+          settleDelayMs: 150
+        }
+      }
+    )
+    expect(iframeTextRes.status).toBe('success')
+    expect(mock.stats.iframeCheckins).toBe(2)
+
     await mainPage.getByTestId('btn-browser-close').click()
 
     // 7e. Preset template selection + visible-window dry-run inside SiteDrawer BEFORE saving (zero persistence)

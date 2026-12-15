@@ -153,3 +153,172 @@ export function buildPreLoginStepFromPicked(picked: PickedElementResult): PreLog
     ? { type: 'click', selector: picked.selector, text: cleanText }
     : { type: 'click', selector: picked.selector }
 }
+
+export interface ParsedIframeSelector {
+  isIframeScoped: boolean
+  /** Case-insensitive substring hints matched against subframe URLs */
+  frameUrlHints: string[]
+  /** Exact frame.name hints matched against subframes */
+  frameNameHints: string[]
+  /** Selector evaluated inside the target frame (may still include Shadow DOM `>>>`) */
+  innerSelector: string
+}
+
+const IFRAME_SEGMENT_RE =
+  /^iframe(?:[#.][^[\s>]+)?(?:\[\s*(src|name)\s*(?:\*|\^|\$)?=\s*(?:"([^"]*)"|'([^']*)')\s*\])?$/i
+
+/**
+ * Parse optional leading `iframe[src*="..."] >>> ` / `iframe >>> ` prefixes without ever
+ * mistaking Shadow DOM piercing selectors (e.g. `#ck-widget-host >>> #fab`) for iframes.
+ */
+export function parseIframeSelector(selector?: string): ParsedIframeSelector {
+  const raw = (selector ?? '').trim()
+  if (!raw || !raw.includes('>>>')) {
+    return {
+      isIframeScoped: false,
+      frameUrlHints: [],
+      frameNameHints: [],
+      innerSelector: raw
+    }
+  }
+
+  const segments = raw
+    .split('>>>')
+    .map((s) => s.trim())
+    .filter(Boolean)
+
+  let consumed = 0
+  const frameUrlHints: string[] = []
+  const frameNameHints: string[] = []
+
+  // Never consume the final segment (it is the element selector inside the iframe)
+  while (consumed < segments.length - 1) {
+    const match = segments[consumed].match(IFRAME_SEGMENT_RE)
+    if (!match) break
+    const attrName = match[1]?.toLowerCase()
+    const attrVal = (match[2] ?? match[3] ?? '').trim()
+    if (attrName === 'src' && attrVal) {
+      frameUrlHints.push(attrVal)
+    } else if (attrName === 'name' && attrVal) {
+      frameNameHints.push(attrVal)
+    }
+    consumed += 1
+  }
+
+  if (consumed === 0) {
+    return {
+      isIframeScoped: false,
+      frameUrlHints: [],
+      frameNameHints: [],
+      innerSelector: raw
+    }
+  }
+
+  return {
+    isIframeScoped: true,
+    frameUrlHints,
+    frameNameHints,
+    innerSelector: segments.slice(consumed).join(' >>> ')
+  }
+}
+
+function escapeAttrValue(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+}
+
+/**
+ * Build a stable, query-stripped iframe selector prefix (e.g. `iframe[src*="checkin.example.com"] >>> `)
+ * for an element picked inside an embedded subframe.
+ */
+export function buildIframeSelectorPrefix(
+  frameUrl: string,
+  mainFrameUrl: string,
+  frameName?: string
+): string {
+  const cleanFrameUrl = (frameUrl || '').trim()
+  try {
+    const parsedFrame = new URL(cleanFrameUrl)
+    if (parsedFrame.protocol === 'http:' || parsedFrame.protocol === 'https:') {
+      let mainHost = ''
+      try {
+        mainHost = new URL((mainFrameUrl || '').trim()).host.toLowerCase()
+      } catch {
+        mainHost = ''
+      }
+      const frameHost = parsedFrame.host.toLowerCase()
+      if (frameHost && frameHost !== mainHost) {
+        return `iframe[src*="${escapeAttrValue(frameHost)}"] >>> `
+      }
+      const pathname = parsedFrame.pathname.replace(/\/+$/, '')
+      if (pathname && pathname !== '/' && pathname.length <= 80) {
+        return `iframe[src*="${escapeAttrValue(pathname)}"] >>> `
+      }
+    }
+  } catch {
+    // fall through to frameName / generic prefix
+  }
+
+  const cleanName = (frameName || '').trim()
+  if (cleanName && cleanName.length <= 40 && !isDynamicElementId(cleanName)) {
+    return `iframe[name="${escapeAttrValue(cleanName)}"] >>> `
+  }
+
+  return 'iframe >>> '
+}
+
+export function applyIframePrefixToPickedPayload(
+  raw: RawPickedElementPayload,
+  iframePrefix: string
+): RawPickedElementPayload {
+  const prefix = iframePrefix.trim() ? iframePrefix : ''
+  if (!prefix) return raw
+  const addPrefix = (sel: string): string => {
+    const trimmed = sel.trim()
+    if (!trimmed) return trimmed
+    return `${prefix}${trimmed}`
+  }
+  return {
+    ...raw,
+    candidates: raw.candidates.map((c) => ({
+      ...c,
+      selector: addPrefix(c.selector)
+    })),
+    fallbackPath: addPrefix(raw.fallbackPath)
+  }
+}
+
+/**
+ * Order candidate frames for a parsed selector:
+ * - Non-iframe selector: keep original order (mainFrame first, then interactable subframes).
+ * - Iframe-scoped selector: skip mainFrame completely, prefer subframes matching URL/name hints,
+ *   then fall back to remaining subframes in case the embedded frame URL migrated slightly.
+ */
+export function orderFramesForSelector<
+  T extends { url: string; name?: string; isMainFrame?: boolean }
+>(frames: T[], parsed: ParsedIframeSelector): T[] {
+  if (!parsed.isIframeScoped) return frames
+  const subframes = frames.filter((f, idx) =>
+    typeof f.isMainFrame === 'boolean' ? !f.isMainFrame : idx > 0
+  )
+  if (subframes.length <= 1) return subframes
+  if (parsed.frameUrlHints.length === 0 && parsed.frameNameHints.length === 0) {
+    return subframes
+  }
+
+  const matched: T[] = []
+  const rest: T[] = []
+  for (const frame of subframes) {
+    const lowerUrl = (frame.url || '').toLowerCase()
+    const frameName = (frame.name || '').trim()
+    const urlOk = parsed.frameUrlHints.every((hint) => lowerUrl.includes(hint.toLowerCase()))
+    const nameOk =
+      parsed.frameNameHints.length === 0 ||
+      parsed.frameNameHints.some((hint) => frameName === hint)
+    if (urlOk && nameOk) {
+      matched.push(frame)
+    } else {
+      rest.push(frame)
+    }
+  }
+  return [...matched, ...rest]
+}

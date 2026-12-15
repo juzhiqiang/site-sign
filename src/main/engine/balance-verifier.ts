@@ -1,6 +1,8 @@
 import type { BrowserWindow, Session } from 'electron'
 import type { BalanceSnapshot, BalanceVerifyRule } from '../../shared/types'
+import { orderFramesForSelector, parseIframeSelector } from '../../shared/selector-utils'
 import { executePageContextFetch, withRequestDeadline } from './dom-helpers'
+import { getInteractableFrames, safeExecuteInFrame } from './frame-utils'
 import { evaluateCheckinResponse, readJsonPath } from '../../shared/result-utils'
 
 export function parseNumericText(raw: unknown): number | undefined {
@@ -98,21 +100,41 @@ export async function readBalanceFromWindow(
   }
 
   if (rule.mode === 'dom_selector' && rule.selector) {
-    const sel = JSON.stringify(rule.selector.trim())
-    try {
-      const text = (await win.webContents.executeJavaScript(
-        `(() => {
-          const el = document.querySelector(${sel});
-          return el ? (el.innerText || el.textContent || '').trim() : '';
-        })()`,
-        true
-      )) as string
+    const parsed = parseIframeSelector(rule.selector)
+    const frames = orderFramesForSelector(getInteractableFrames(win.webContents), parsed)
+    const sel = JSON.stringify(parsed.innerSelector)
+    const script = `(() => {
+      const sel = ${sel};
+      if (!sel) return '';
+      if (sel.includes('>>>')) {
+        const segs = sel.split('>>>').map((s) => s.trim()).filter(Boolean);
+        let roots = [document];
+        for (let i = 0; i < segs.length; i += 1) {
+          const matched = [];
+          for (const r of roots) {
+            try { for (const node of r.querySelectorAll(segs[i])) matched.push(node); } catch {}
+          }
+          if (i === segs.length - 1) {
+            const el = matched[0];
+            return el ? (el.innerText || el.textContent || '').trim() : '';
+          }
+          roots = matched.map((h) => h && h.shadowRoot).filter(Boolean);
+          if (roots.length === 0) return '';
+        }
+        return '';
+      }
+      const el = document.querySelector(sel);
+      return el ? (el.innerText || el.textContent || '').trim() : '';
+    })()`
+    for (const frame of frames) {
+      const text = await safeExecuteInFrame<string>(frame, script)
+      if (!text) continue
       const raw = parseNumericText(text)
-      if (raw === undefined) return undefined
-      return normalizeBalanceValue(raw, rule.unitDivisor)
-    } catch {
-      return undefined
+      if (raw !== undefined) {
+        return normalizeBalanceValue(raw, rule.unitDivisor)
+      }
     }
+    return undefined
   }
 
   return undefined

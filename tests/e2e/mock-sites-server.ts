@@ -16,12 +16,14 @@ export interface MockSitesStats {
   modalTermsCheckins: number
   accordionPwdCheckins: number
   customPreloginCheckins: number
+  iframeCheckins: number
 }
 
 export interface MockSitesHarness {
   linuxdoBaseUrl: string
   githubBaseUrl: string
   sitesBaseUrl: string
+  iframeBaseUrl: string
   stats: MockSitesStats
   resetStats: () => void
   close: () => Promise<void>
@@ -104,13 +106,15 @@ export async function startMockSitesServer(): Promise<MockSitesHarness> {
     recipeCheckins: 0,
     modalTermsCheckins: 0,
     accordionPwdCheckins: 0,
-    customPreloginCheckins: 0
+    customPreloginCheckins: 0,
+    iframeCheckins: 0
   }
   let freshRewardQuota = 1_000_000 // $2.00 initial quota (unitDivisor 500000)
 
   let linuxdoBaseUrl = ''
   let githubBaseUrl = ''
   let sitesBaseUrl = ''
+  let iframeBaseUrl = ''
 
   // 1. Mock Linux.do provider server
   const linuxdoServer = http.createServer(async (req, res) => {
@@ -976,17 +980,78 @@ export async function startMockSitesServer(): Promise<MockSitesHarness> {
       return
     }
 
+    // --- Site M: Cross-origin embedded iframe daily check-in (e.g. /custom/daily-checkin) ---
+    if (url.pathname === '/custom/daily-checkin') {
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>嵌入式每日签到页</title></head>
+<body>
+  <nav>
+    <a id="decoy-nav-link" href="#daily" onclick="event.preventDefault(); document.getElementById('outer-note').textContent='点到了外层导航链接';">每日签到</a>
+  </nav>
+  <div id="outer-note">外层壳页面</div>
+  <iframe id="daily-checkin-frame" src="${iframeBaseUrl}/embed/daily-checkin?token=ephemeral123" style="width:100%;height:320px;border:0"></iframe>
+</body>
+</html>`
+      )
+      return
+    }
+
+    sendHtml(res, 404, '<!doctype html><html><body>Not Found</body></html>')
+  })
+
+  // 4. Separate cross-origin server hosting embedded iframe check-in widget
+  const iframeWidgetServer = http.createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', iframeBaseUrl || 'http://127.0.0.1')
+    if (url.pathname === '/embed/daily-checkin') {
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>Iframe Checkin Widget</title></head>
+<body>
+  <main>
+    <h2>每日签到组件</h2>
+    <button id="iframe-checkin-btn" type="button">立即签到</button>
+    <div id="iframe-toast"></div>
+  </main>
+  <script>
+    document.getElementById('iframe-checkin-btn').addEventListener('click', async () => {
+      const r = await fetch('/api/checkin', { method: 'POST' });
+      const data = await r.json();
+      if (data.ok) {
+        const el = document.getElementById('iframe-toast');
+        el.textContent = '签到成功！今日奖励已发放';
+      }
+    });
+  </script>
+</body>
+</html>`
+      )
+      return
+    }
+    if (url.pathname === '/api/checkin' && req.method === 'POST') {
+      stats.iframeCheckins += 1
+      sendJson(res, 200, { ok: true })
+      return
+    }
     sendHtml(res, 404, '<!doctype html><html><body>Not Found</body></html>')
   })
 
   linuxdoBaseUrl = await listenServer(linuxdoServer)
   githubBaseUrl = await listenServer(githubServer)
   sitesBaseUrl = await listenServer(sitesServer)
+  iframeBaseUrl = await listenServer(iframeWidgetServer)
 
   return {
     linuxdoBaseUrl,
     githubBaseUrl,
     sitesBaseUrl,
+    iframeBaseUrl,
     stats,
     resetStats: () => {
       stats.linuxdoSiteHits = 0
@@ -1003,13 +1068,15 @@ export async function startMockSitesServer(): Promise<MockSitesHarness> {
       stats.modalTermsCheckins = 0
       stats.accordionPwdCheckins = 0
       stats.customPreloginCheckins = 0
+      stats.iframeCheckins = 0
       freshRewardQuota = 1_000_000
     },
     close: async () => {
       await Promise.all([
         closeServer(linuxdoServer),
         closeServer(githubServer),
-        closeServer(sitesServer)
+        closeServer(sitesServer),
+        closeServer(iframeWidgetServer)
       ])
     }
   }

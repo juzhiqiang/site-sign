@@ -23,6 +23,7 @@ import {
   readBalanceFromWindow
 } from './balance-verifier'
 import { isFullPageCfTitle, waitForPageReadyAndClearCF } from './cloudflare'
+import { getInteractableFramesSignature } from './frame-utils'
 import {
   checkTermsAgreementsIfPresent,
   clickBySelectorOrText,
@@ -822,6 +823,7 @@ export class SiteExecutor {
             wait: (ms) => sleep(ms, signal),
             click: async (sel, text) => {
               if (signal.aborted) throw new Error('CANCELLED')
+              await startTransientTextObserver(win, { preserveExisting: true })
               const result = await clickBySelectorOrText(win, sel, text)
               submissionStarted ||= result.clicked
               return result
@@ -1039,15 +1041,24 @@ export class SiteExecutor {
         let preClickUrl = page.url
         const findDeadline = Date.now() + 6000
         let findTicks = 0
-        // Install lightweight MutationObserver once before the find/click loop (reinstall only on URL change)
+        // Install lightweight MutationObserver across main frame + loaded iframes
+        // (re-attach with preserveExisting whenever navigation or a lazy subframe mounts)
         await startTransientTextObserver(win)
-        let observerUrl = win.webContents.getURL()
+        let observerFrameSig = getInteractableFramesSignature(win.webContents)
         while (Date.now() < findDeadline) {
           findTicks += 1
-          const currentUrlBeforeClick = win.webContents.getURL()
-          if (currentUrlBeforeClick !== observerUrl) {
-            await startTransientTextObserver(win)
-            observerUrl = currentUrlBeforeClick
+          const currentFrameSig = getInteractableFramesSignature(win.webContents)
+          if (currentFrameSig !== observerFrameSig) {
+            await startTransientTextObserver(win, { preserveExisting: true })
+            observerFrameSig = currentFrameSig
+            page = await inspectPage(win, {
+              loggedInSelector: effectiveSite.loginRule.loggedInSelector,
+              successKeywords: effectiveSite.checkinRule.successKeywords,
+              alreadySignedKeywords: effectiveSite.checkinRule.alreadySignedKeywords,
+              failureKeywords: effectiveSite.checkinRule.failureKeywords
+            })
+            preClickBody = page.bodyText
+            preClickUrl = page.url
           }
 
           if (signal.aborted) throw new Error('CANCELLED')

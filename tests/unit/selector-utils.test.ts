@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
+  applyIframePrefixToPickedPayload,
+  buildIframeSelectorPrefix,
   buildPickedElementResult,
   buildPreLoginStepFromPicked,
   isDynamicElementId,
-  isUtilityClassName
+  isUtilityClassName,
+  orderFramesForSelector,
+  parseIframeSelector
 } from '../../src/shared/selector-utils'
 
 describe('selector-utils visual picker generator', () => {
@@ -160,5 +164,120 @@ describe('selector-utils visual picker generator', () => {
       selector: 'input[name="tenant"]',
       value: ''
     })
+  })
+
+  it('parses iframe-scoped >>> selectors without confusing Shadow DOM host selectors', () => {
+    expect(parseIframeSelector('#checkin-btn')).toEqual({
+      isIframeScoped: false,
+      frameUrlHints: [],
+      frameNameHints: [],
+      innerSelector: '#checkin-btn'
+    })
+    expect(parseIframeSelector('#ck-widget-host >>> #fab')).toEqual({
+      isIframeScoped: false,
+      frameUrlHints: [],
+      frameNameHints: [],
+      innerSelector: '#ck-widget-host >>> #fab'
+    })
+    expect(parseIframeSelector('iframe >>> #daily-btn')).toEqual({
+      isIframeScoped: true,
+      frameUrlHints: [],
+      frameNameHints: [],
+      innerSelector: '#daily-btn'
+    })
+    expect(parseIframeSelector('iframe[src*="checkin.omniai.cc"] >>> button.checkin')).toEqual({
+      isIframeScoped: true,
+      frameUrlHints: ['checkin.omniai.cc'],
+      frameNameHints: [],
+      innerSelector: 'button.checkin'
+    })
+    expect(
+      parseIframeSelector('iframe[src*="/embed/checkin"] >>> #shadow-host >>> button#go')
+    ).toEqual({
+      isIframeScoped: true,
+      frameUrlHints: ['/embed/checkin'],
+      frameNameHints: [],
+      innerSelector: '#shadow-host >>> button#go'
+    })
+    expect(parseIframeSelector('iframe[name="daily_frame"] >>> [data-testid="sign"]')).toEqual({
+      isIframeScoped: true,
+      frameUrlHints: [],
+      frameNameHints: ['daily_frame'],
+      innerSelector: '[data-testid="sign"]'
+    })
+  })
+
+  it('builds stable query-stripped iframe selector prefixes and prefixes picked payloads', () => {
+    expect(
+      buildIframeSelectorPrefix(
+        'https://checkin.omniai.cc/daily?token=ephemeral123#top',
+        'https://sub.omniai.cc/custom/daily-checkin'
+      )
+    ).toBe('iframe[src*="checkin.omniai.cc"] >>> ')
+
+    expect(
+      buildIframeSelectorPrefix(
+        'https://sub.omniai.cc/embed/daily-checkin?ts=999',
+        'https://sub.omniai.cc/custom/daily-checkin'
+      )
+    ).toBe('iframe[src*="/embed/daily-checkin"] >>> ')
+
+    expect(
+      buildIframeSelectorPrefix(
+        'about:srcdoc',
+        'https://sub.omniai.cc/custom/daily-checkin',
+        'checkinFrame'
+      )
+    ).toBe('iframe[name="checkinFrame"] >>> ')
+
+    expect(
+      buildIframeSelectorPrefix(
+        'about:srcdoc',
+        'https://sub.omniai.cc/custom/daily-checkin',
+        'radix-12345'
+      )
+    ).toBe('iframe >>> ')
+
+    const prefixed = applyIframePrefixToPickedPayload(
+      {
+        tagName: 'button',
+        id: 'daily-sign-btn',
+        text: '立即签到',
+        candidates: [
+          { selector: '#daily-sign-btn', unique: true, kind: 'id' },
+          { selector: 'button.primary', unique: true, kind: 'semantic' }
+        ],
+        fallbackPath: 'main > button'
+      },
+      'iframe[src*="checkin.omniai.cc"] >>> '
+    )
+    const built = buildPickedElementResult(prefixed)
+    expect(built.selector).toBe('iframe[src*="checkin.omniai.cc"] >>> #daily-sign-btn')
+    expect(built.alternatives).toContain('iframe[src*="checkin.omniai.cc"] >>> button.primary')
+    expect(built.suggestedStep).toEqual({
+      type: 'click',
+      selector: 'iframe[src*="checkin.omniai.cc"] >>> #daily-sign-btn',
+      text: '立即签到'
+    })
+  })
+
+  it('orders frames so iframe-scoped selectors skip mainFrame and prefer matching subframes', () => {
+    const frames = [
+      { id: 'main', url: 'https://sub.omniai.cc/custom/daily-checkin', name: '', isMainFrame: true },
+      { id: 'other', url: 'https://chat.omniai.cc/widget', name: 'chat', isMainFrame: false },
+      { id: 'checkin', url: 'https://checkin.omniai.cc/app', name: 'daily', isMainFrame: false }
+    ]
+
+    const plain = orderFramesForSelector(frames, parseIframeSelector('#btn'))
+    expect(plain.map((f) => f.id)).toEqual(['main', 'other', 'checkin'])
+
+    const targeted = orderFramesForSelector(
+      frames,
+      parseIframeSelector('iframe[src*="checkin.omniai.cc"] >>> #btn')
+    )
+    expect(targeted.map((f) => f.id)).toEqual(['checkin', 'other'])
+
+    const genericIframe = orderFramesForSelector(frames, parseIframeSelector('iframe >>> #btn'))
+    expect(genericIframe.map((f) => f.id)).toEqual(['other', 'checkin'])
   })
 })

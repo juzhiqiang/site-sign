@@ -1,5 +1,7 @@
-import { WebContentsView, type BrowserWindow } from 'electron'
+import { WebContentsView, type BrowserWindow, type WebFrameMain } from 'electron'
 import {
+  applyIframePrefixToPickedPayload,
+  buildIframeSelectorPrefix,
   buildPickedElementResult,
   type RawPickedElementPayload
 } from '../../shared/selector-utils'
@@ -9,6 +11,7 @@ import type {
   SiteConfig
 } from '../../shared/types'
 import { attachCfHeaderTracker } from './cloudflare'
+import { getInteractableFrames, safeExecuteInFrame } from './frame-utils'
 import { getConfiguredBrowserSession, getPartitionForSite } from '../session/browser-session'
 
 const PICKER_CAPTURED_SENTINEL = '__SITESIGN_PICKER_CAPTURED__'
@@ -135,7 +138,7 @@ const PICKER_INJECT_SCRIPT = `(() => {
   const resolveTarget = (raw) => {
     if (!raw || raw.nodeType !== 1 || raw === document.documentElement || raw === document.body) return raw;
     if (raw.id === '__sitesign_picker_overlay' || raw.id === '__sitesign_picker_badge') return null;
-    if (raw.shadowRoot) return null;
+    if (raw.tagName === 'IFRAME' || raw.shadowRoot) return null;
     const interactive = typeof raw.closest === 'function'
       ? raw.closest('button, a, [role="button"], [role="checkbox"], input, textarea, select')
       : null;
@@ -274,12 +277,23 @@ const PICKER_INJECT_SCRIPT = `(() => {
     };
   };
 
+  let isSubframe = false;
+  try { isSubframe = window.self !== window.top; } catch { isSubframe = true; }
   let lastHovered = null;
   let pendingMoveEvent = null;
   let moveRafId = 0;
+  const hideHoverOverlay = () => {
+    lastHovered = null;
+    overlay.style.display = 'none';
+    badge.style.display = 'none';
+  };
   const applyHover = (e) => {
     const el = resolveTarget(getDeepEventTarget(e));
-    if (!el || el === lastHovered) return;
+    if (!el) {
+      hideHoverOverlay();
+      return;
+    }
+    if (el === lastHovered) return;
     lastHovered = el;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
@@ -287,7 +301,7 @@ const PICKER_INJECT_SCRIPT = `(() => {
     overlay.style.transform = 'translate3d(' + Math.round(rect.left) + 'px,' + Math.round(rect.top) + 'px,0)';
     overlay.style.width = Math.round(rect.width) + 'px';
     overlay.style.height = Math.round(rect.height) + 'px';
-    const prefix = buildShadowHostPrefix(el);
+    const prefix = (isSubframe ? 'iframe ▸ ' : '') + buildShadowHostPrefix(el);
     const localPreview = el.getAttribute('data-testid')
       ? '[data-testid="' + el.getAttribute('data-testid') + '"]'
       : (el.id && !isDynamicId(el.id) ? '#' + el.id : el.tagName.toLowerCase());
@@ -340,6 +354,8 @@ const PICKER_INJECT_SCRIPT = `(() => {
     }
     pendingMoveEvent = null;
     window.removeEventListener('mousemove', onMove, true);
+    window.removeEventListener('blur', hideHoverOverlay, true);
+    document.documentElement.removeEventListener('mouseleave', hideHoverOverlay, true);
     window.removeEventListener('pointerdown', swallowDown, true);
     window.removeEventListener('mousedown', swallowDown, true);
     window.removeEventListener('click', onClick, true);
@@ -349,6 +365,8 @@ const PICKER_INJECT_SCRIPT = `(() => {
     window.__sitesignCleanupPicker = null;
   };
   window.addEventListener('mousemove', onMove, true);
+  window.addEventListener('blur', hideHoverOverlay, true);
+  document.documentElement.addEventListener('mouseleave', hideHoverOverlay, true);
   window.addEventListener('pointerdown', swallowDown, true);
   window.addEventListener('mousedown', swallowDown, true);
   window.addEventListener('click', onClick, true);
@@ -507,12 +525,19 @@ export class EmbeddedBrowserManager {
       }
     })
 
+    view.webContents.on('did-frame-finish-load', () => {
+      if (this.state.pickerActive) {
+        void this.injectPickerOverlay()
+      }
+    })
+
     view.webContents.on('console-message', (details) => {
       const msg = details.message
       if (msg === PICKER_CAPTURED_SENTINEL && this.state.pickerActive) {
-        void this.collectPickedElement()
+        void this.collectPickedElement(details.frame)
       } else if (msg === PICKER_CANCELLED_SENTINEL && this.state.pickerActive) {
         this.state = { ...this.state, pickerActive: false }
+        void this.removePickerOverlay()
         this.emitState()
       }
     })
@@ -579,31 +604,38 @@ export class EmbeddedBrowserManager {
 
       if (successKws.length > 0 || alreadyKws.length > 0) {
         const payload = JSON.stringify({ successKws, alreadyKws })
+        const keywordProbeScript = `(() => {
+          const cfg = ${payload};
+          const lower = (document.body?.innerText || '').toLowerCase();
+          const already = cfg.alreadyKws.find((k) => k && lower.includes(k.toLowerCase()));
+          const ok = cfg.successKws.find((k) => k && lower.includes(k.toLowerCase()));
+          return { already, ok };
+        })()`
         const checkOnce = async (): Promise<boolean> => {
           if (detected || !this.view || this.view.webContents.isDestroyed()) return detected
           try {
-            const res = (await this.view.webContents.executeJavaScript(
-              `(() => {
-                const cfg = ${payload};
-                const lower = (document.body?.innerText || '').toLowerCase();
-                const already = cfg.alreadyKws.find((k) => k && lower.includes(k.toLowerCase()));
-                const ok = cfg.successKws.find((k) => k && lower.includes(k.toLowerCase()));
-                return { already, ok };
-              })()`,
-              true
-            )) as { already?: string; ok?: string }
-            if (res.already) {
+            const frames = getInteractableFrames(this.view.webContents)
+            const results = (
+              await Promise.all(
+                frames.map((frame) =>
+                  safeExecuteInFrame<{ already?: string; ok?: string }>(frame, keywordProbeScript)
+                )
+              )
+            ).filter((r): r is { already?: string; ok?: string } => Boolean(r))
+            const already = results.find((r) => r.already)?.already
+            const ok = results.find((r) => r.ok)?.ok
+            if (already) {
               detected = true
               this.manualKeywordChecker = null
               this.clearManualPoller()
-              onDetected('already_signed', `内置浏览检测到今日已签到 (${res.already})`)
+              onDetected('already_signed', `内置浏览检测到今日已签到 (${already})`)
               return true
             }
-            if (res.ok) {
+            if (ok) {
               detected = true
               this.manualKeywordChecker = null
               this.clearManualPoller()
-              onDetected('success', `内置浏览检测到签到成功 (${res.ok})`)
+              onDetected('success', `内置浏览检测到签到成功 (${ok})`)
               return true
             }
           } catch {
@@ -682,38 +714,79 @@ export class EmbeddedBrowserManager {
 
   private async injectPickerOverlay(): Promise<void> {
     if (!this.view || this.view.webContents.isDestroyed()) return
-    try {
-      await this.view.webContents.executeJavaScript(PICKER_INJECT_SCRIPT, true)
-    } catch {
-      // ignore transient navigation errors
-    }
+    const frames = getInteractableFrames(this.view.webContents)
+    await Promise.all(frames.map((frame) => safeExecuteInFrame(frame, PICKER_INJECT_SCRIPT)))
   }
 
   private async removePickerOverlay(): Promise<void> {
     if (!this.view || this.view.webContents.isDestroyed()) return
-    try {
-      await this.view.webContents.executeJavaScript(
-        `if (typeof window.__sitesignCleanupPicker === 'function') window.__sitesignCleanupPicker();`,
-        true
+    const frames = getInteractableFrames(this.view.webContents)
+    await Promise.all(
+      frames.map((frame) =>
+        safeExecuteInFrame(
+          frame,
+          `if (typeof window.__sitesignCleanupPicker === 'function') window.__sitesignCleanupPicker();`
+        )
       )
-    } catch {
-      // ignore
-    }
+    )
   }
 
-  private async collectPickedElement(): Promise<void> {
+  private async collectPickedElement(sourceFrame?: WebFrameMain): Promise<void> {
     if (!this.view || this.view.webContents.isDestroyed()) return
+    const readScript = `(() => { const p = window.__sitesignPickedPayload || null; window.__sitesignPickedPayload = null; return p; })()`
     try {
-      const raw = (await this.view.webContents.executeJavaScript(
-        `(() => { const p = window.__sitesignPickedPayload || null; window.__sitesignPickedPayload = null; return p; })()`,
-        true
-      )) as RawPickedElementPayload | null
+      const wc = this.view.webContents
+      const mainFrame = wc.mainFrame
+      const mainFrameUrl = mainFrame?.url || wc.getURL() || ''
+      let raw: RawPickedElementPayload | null = null
+      let pickedFromSubframe = false
+      let pickedFrameUrl = ''
+      let pickedFrameName = ''
+
+      if (sourceFrame && !sourceFrame.isDestroyed() && !sourceFrame.detached) {
+        try {
+          raw = (await sourceFrame.executeJavaScript(readScript, true)) as
+            | RawPickedElementPayload
+            | null
+          if (raw) {
+            pickedFromSubframe = Boolean(mainFrame && sourceFrame !== mainFrame)
+            pickedFrameUrl = sourceFrame.url || ''
+            pickedFrameName = sourceFrame.name || ''
+          }
+        } catch {
+          raw = null
+        }
+      }
+
+      if (!raw) {
+        const frames = getInteractableFrames(wc)
+        for (const frame of frames) {
+          const cand = await safeExecuteInFrame<RawPickedElementPayload | null>(frame, readScript)
+          if (cand) {
+            raw = cand
+            pickedFromSubframe = !frame.isMainFrame
+            pickedFrameUrl = frame.url
+            pickedFrameName = frame.name
+            break
+          }
+        }
+      }
+
+      await this.removePickerOverlay()
+
       if (!raw) {
         this.state = { ...this.state, pickerActive: false }
         this.emitState()
         return
       }
-      const picked = buildPickedElementResult(raw)
+
+      const normalizedRaw = pickedFromSubframe
+        ? applyIframePrefixToPickedPayload(
+            raw,
+            buildIframeSelectorPrefix(pickedFrameUrl, mainFrameUrl, pickedFrameName)
+          )
+        : raw
+      const picked = buildPickedElementResult(normalizedRaw)
       this.state = {
         ...this.state,
         pickerActive: false,
@@ -721,6 +794,7 @@ export class EmbeddedBrowserManager {
       }
       this.emitState()
     } catch {
+      await this.removePickerOverlay()
       this.state = { ...this.state, pickerActive: false }
       this.emitState()
     }
