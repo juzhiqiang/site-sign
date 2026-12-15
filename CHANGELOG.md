@@ -2,6 +2,14 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.3.5] - 2026-12-15
+
+### Fixed
+- 修复签到按钮、表单或结果提示位于页面内嵌 `<iframe>`（含同源、跨域与 `srcdoc`）中时无法拾取与无法自动检测/点击的问题：
+  - 新增跨 frame 枚举辅助 [frame-utils.ts](src/main/engine/frame-utils.ts)，通过 Electron `mainFrame.framesInSubtree` 安全遍历主框架与全部可交互子 frame（自动过滤 Cloudflare Turnstile、reCAPTCHA、hCaptcha 与广告/统计子 frame）；
+  - 内置浏览器拾取器向所有可交互子 frame 同步注入与清理高亮浮层（监听 `did-frame-finish-load` 适配懒加载 iframe，鼠标跨 frame 时自动清除残留选框），并在拾取到子 frame 元素时自动生成去除了临时 query 参数的稳定前缀选择器（如 `iframe[src*="host"] >>> #btn` 或 `iframe >>> ...`）；手动签到关键词轮询同步覆盖子 frame；
+  - 自动化引擎（`inspectPage`、`inspectPageWithCf`、`startTransientTextObserver`、`clickBySelectorOrText`、`isActionTargetMounted`、`fillSingleInput`、`extractTextFromSelector`、登录辅助与 DOM 余额验账）全面支持跨 frame 聚合检测与 `iframe... >>> ` 定向查询；按文案点击时跨所有 frame 优先匹配 `<button>` 再回退至 `<a>`，避免外层侧边栏「每日签到」导航链接抢点内嵌 iframe 中的真实签到按钮；动态跟踪子 frame 挂载以补装 `MutationObserver` 并刷新点击前正文快照。
+
 ## [1.3.4] - 2026-12-15
 
 ### Changed
