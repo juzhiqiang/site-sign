@@ -1160,6 +1160,84 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     expect(iframeTextRes.status).toBe('success')
     expect(mock.stats.iframeCheckins).toBe(2)
 
+    // 7d-4. External third-party desktop app protocol links (same-tab <a>, target="_blank", location.href, hidden <iframe>, HTTP 302)
+    await electronApp.evaluate(() => {
+      ;(globalThis as { sitesignE2eExternalOpens?: unknown[] }).sitesignE2eExternalOpens = []
+    })
+    await mainPage.getByTestId('embedded-browser-url').fill(`${mock.sitesBaseUrl}/external-app-demo`)
+    await mainPage.getByTestId('embedded-browser-url').press('Enter')
+    await expect
+      .poll(
+        () =>
+          electronApp.evaluate(({ BrowserWindow }) => {
+            const mainWin = BrowserWindow.getAllWindows().find(
+              (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
+            )
+            const child = mainWin?.contentView.children[0] as
+              | { webContents?: Electron.WebContents }
+              | undefined
+            return child?.webContents?.getURL().includes('/external-app-demo') ?? false
+          }),
+        { timeout: 10_000 }
+      )
+      .toBe(true)
+
+    await electronApp.evaluate(async ({ BrowserWindow }) => {
+      const mainWin = BrowserWindow.getAllWindows().find(
+        (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
+      )
+      const child = mainWin?.contentView.children[0] as
+        | { webContents?: Electron.WebContents }
+        | undefined
+      const wc = child?.webContents
+      if (!wc || wc.isDestroyed()) return
+      for (const id of [
+        'ext-link-same',
+        'ext-link-blank',
+        'ext-btn-loc',
+        'ext-btn-iframe',
+        'ext-link-redirect',
+        'ext-link-danger'
+      ]) {
+        await wc.executeJavaScript(`document.getElementById('${id}')?.click()`, true)
+        await new Promise((r) => setTimeout(r, 180))
+      }
+    })
+
+    await expect
+      .poll(
+        () =>
+          electronApp.evaluate(() => {
+            const list =
+              (
+                globalThis as {
+                  sitesignE2eExternalOpens?: Array<{ url: string; sourceOrigin: string }>
+                }
+              ).sitesignE2eExternalOpens ?? []
+            return list.map((item) => item.url)
+          }),
+        { timeout: 5_000 }
+      )
+      .toEqual([
+        'cherrystudio://providers/api-keys?from=link',
+        'ccswitch://import?from=blank',
+        'vscode://open?from=loc',
+        'tg://resolve?domain=sitesign_test',
+        'cursor://deeplink/install?from=302'
+      ])
+
+    // Current embedded webpage MUST stay intact (not replaced by an error page)
+    const stayedOnDemo = await electronApp.evaluate(({ BrowserWindow }) => {
+      const mainWin = BrowserWindow.getAllWindows().find(
+        (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
+      )
+      const child = mainWin?.contentView.children[0] as
+        | { webContents?: Electron.WebContents }
+        | undefined
+      return child?.webContents?.getURL().includes('/external-app-demo') ?? false
+    })
+    expect(stayedOnDemo).toBe(true)
+
     await mainPage.getByTestId('btn-browser-close').click()
 
     // 7e. Preset template selection + visible-window dry-run inside SiteDrawer BEFORE saving (zero persistence)

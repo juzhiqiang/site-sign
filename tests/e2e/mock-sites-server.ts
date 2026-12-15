@@ -1000,6 +1000,31 @@ export async function startMockSitesServer(): Promise<MockSitesHarness> {
       return
     }
 
+    if (url.pathname === '/external-app-demo') {
+      sendHtml(
+        res,
+        200,
+        `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>外部软件唤起演示</title></head>
+<body>
+  <a id="ext-link-same" href="cherrystudio://providers/api-keys?from=link">打开 Cherry Studio</a>
+  <a id="ext-link-blank" href="ccswitch://import?from=blank" target="_blank">打开 CC-Switch</a>
+  <button id="ext-btn-loc" type="button" onclick="window.location.href='vscode://open?from=loc'">打开 VSCode</button>
+  <button id="ext-btn-iframe" type="button" onclick="const f=document.createElement('iframe');f.src='tg://resolve?domain=sitesign_test';document.body.appendChild(f);">打开 Telegram</button>
+  <a id="ext-link-redirect" href="/external-app/redirect">302 打开 Cursor</a>
+  <a id="ext-link-danger" href="file:///C:/Windows/System32/calc.exe">危险本地协议</a>
+</body>
+</html>`
+      )
+      return
+    }
+
+    if (url.pathname === '/external-app/redirect') {
+      redirect(res, 'cursor://deeplink/install?from=302')
+      return
+    }
+
     sendHtml(res, 404, '<!doctype html><html><body>Not Found</body></html>')
   })
 

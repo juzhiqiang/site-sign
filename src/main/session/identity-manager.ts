@@ -8,6 +8,11 @@ import {
 import { RunnerWindowManager } from '../engine/runner-window'
 import { getConfiguredBrowserSession, getPartitionForProvider } from './browser-session'
 import { applyWindowIcon, createAppWindowIcon } from '../utils/app-icon'
+import {
+  attachExternalProtocolGuards,
+  classifyNavigationUrl,
+  ExternalProtocolLauncher
+} from '../utils/external-protocol'
 import { requestWithTimeout } from './network-request'
 
 export interface IdentityEndpoints {
@@ -96,15 +101,18 @@ export class IdentityManager {
   private readonly runner: RunnerWindowManager
   private readonly onChange: (states: Record<IdentityProvider, IdentityState>) => void
   private readonly onAttention?: (provider: IdentityProvider, reason: string) => void
+  private readonly externalProtocol: ExternalProtocolLauncher
 
   constructor(
     runner: RunnerWindowManager,
     onChange: (states: Record<IdentityProvider, IdentityState>) => void,
-    onAttention?: (provider: IdentityProvider, reason: string) => void
+    onAttention?: (provider: IdentityProvider, reason: string) => void,
+    externalProtocol?: ExternalProtocolLauncher
   ) {
     this.runner = runner
     this.onChange = onChange
     this.onAttention = onAttention
+    this.externalProtocol = externalProtocol ?? new ExternalProtocolLauncher()
   }
 
   getStates(): Record<IdentityProvider, IdentityState> {
@@ -471,6 +479,25 @@ export class IdentityManager {
       }
     })
     applyWindowIcon(win)
+
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      const kind = classifyNavigationUrl(url)
+      if (kind === 'external_app') {
+        if (!win.isDestroyed() && win.isVisible()) {
+          void this.externalProtocol.requestOpen(url, win.webContents.getURL())
+        }
+        return { action: 'deny' }
+      }
+      if (kind === 'blocked') {
+        return { action: 'deny' }
+      }
+      return { action: 'allow' }
+    })
+
+    attachExternalProtocolGuards(win.webContents, {
+      launcher: this.externalProtocol,
+      canOpenExternal: () => !win.isDestroyed() && win.isVisible()
+    })
 
     this.loginWindows.set(provider, win)
     win.loadURL(loginUrl).catch(() => {})

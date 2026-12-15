@@ -4,6 +4,11 @@ import { shouldBlockHiddenRunnerResource } from '../../shared/site-utils'
 import { attachCfHeaderTracker, clearHeaderSignal } from './cloudflare'
 import { getConfiguredBrowserSession, SHARED_BROWSER_PARTITION } from '../session/browser-session'
 import { applyWindowIcon, createAppWindowIcon } from '../utils/app-icon'
+import {
+  attachExternalProtocolGuards,
+  classifyNavigationUrl,
+  ExternalProtocolLauncher
+} from '../utils/external-protocol'
 
 const MAX_POOLED_WINDOWS = 4
 const IDLE_WINDOW_TTL_MS = 45_000
@@ -30,8 +35,13 @@ export class RunnerWindowManager {
   private readonly popupsByOwner = new WeakMap<BrowserWindow, Set<BrowserWindow>>()
   private readonly allPopups = new Set<BrowserWindow>()
   private readonly filteredSessions = new WeakSet<Session>()
+  private readonly externalProtocol: ExternalProtocolLauncher
   private activeWin: BrowserWindow | null = null
   private idleSweepTimer: NodeJS.Timeout | null = null
+
+  constructor(externalProtocol?: ExternalProtocolLauncher) {
+    this.externalProtocol = externalProtocol ?? new ExternalProtocolLauncher()
+  }
 
   private attachHiddenResourceFilter(ses: Session): void {
     if (this.filteredSessions.has(ses)) return
@@ -211,24 +221,42 @@ export class RunnerWindowManager {
     })
     applyWindowIcon(win)
 
-    // Allow OAuth popups in the exact same partition so window.opener stays intact
-    win.webContents.setWindowOpenHandler(() => ({
-      action: 'allow',
-      overrideBrowserWindowOptions: {
-        width: 980,
-        height: 720,
-        show: visible,
-        icon: appIcon,
-        autoHideMenuBar: true,
-        webPreferences: {
-          partition,
-          contextIsolation: true,
-          nodeIntegration: false,
-          sandbox: true,
-          backgroundThrottling: false
+    // Allow OAuth popups in the exact same partition so window.opener stays intact,
+    // while routing custom desktop app schemes cleanly when the window is visible.
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      const kind = classifyNavigationUrl(url)
+      if (kind === 'external_app') {
+        if (!win.isDestroyed() && win.isVisible()) {
+          void this.externalProtocol.requestOpen(url, win.webContents.getURL())
+        }
+        return { action: 'deny' }
+      }
+      if (kind === 'blocked') {
+        return { action: 'deny' }
+      }
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 980,
+          height: 720,
+          show: visible,
+          icon: appIcon,
+          autoHideMenuBar: true,
+          webPreferences: {
+            partition,
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+            backgroundThrottling: false
+          }
         }
       }
-    }))
+    })
+
+    attachExternalProtocolGuards(win.webContents, {
+      launcher: this.externalProtocol,
+      canOpenExternal: () => !win.isDestroyed() && win.isVisible()
+    })
 
     win.webContents.on('did-create-window', (childWin) => {
       applyWindowIcon(childWin)
@@ -236,6 +264,10 @@ export class RunnerWindowManager {
       ownerPopups.add(childWin)
       this.allPopups.add(childWin)
       attachCfHeaderTracker(childWin.webContents.session)
+      attachExternalProtocolGuards(childWin.webContents, {
+        launcher: this.externalProtocol,
+        canOpenExternal: () => !childWin.isDestroyed() && childWin.isVisible()
+      })
       childWin.once('closed', () => {
         ownerPopups.delete(childWin)
         this.allPopups.delete(childWin)

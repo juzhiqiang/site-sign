@@ -21,6 +21,7 @@ import {
   getEffectiveAppUserModelId,
   syncWindowsDevStartMenuShortcut
 } from './utils/app-icon'
+import { ExternalProtocolLauncher } from './utils/external-protocol'
 
 configureGlobalBrowserIdentity()
 app.setAppUserModelId(getEffectiveAppUserModelId())
@@ -55,8 +56,6 @@ if (!gotSingleInstanceLock) {
 
     const dataDir = path.join(app.getPath('userData'), 'data')
     const repo = new AppRepository(dataDir)
-    const runner = new RunnerWindowManager()
-    const executor = new SiteExecutor(runner)
 
     const broadcast = (event: LiveProgressEvent): void => {
       if (mainWindow && !mainWindow.isDestroyed()) {
@@ -65,11 +64,20 @@ if (!gotSingleInstanceLock) {
     }
     setJsonStoreWarningHandler((message) => broadcast({ type: 'state', message }))
 
+    const externalProtocol = new ExternalProtocolLauncher({
+      getParentWindow: () => mainWindow,
+      onNotice: (message) => broadcast({ type: 'state', message })
+    })
+
+    const runner = new RunnerWindowManager(externalProtocol)
+    const executor = new SiteExecutor(runner)
+
     const embeddedBrowser = new EmbeddedBrowserManager({
       getMainWindow: () => mainWindow,
       onStateChange: (embeddedState) => {
         broadcast({ type: 'embedded_browser', embeddedBrowser: embeddedState })
-      }
+      },
+      externalProtocol
     })
 
     let orchestrator!: CheckinOrchestrator
@@ -102,7 +110,8 @@ if (!gotSingleInstanceLock) {
       (provider, reason) => {
         const label = provider === 'linuxdo' ? 'Linux.do' : 'GitHub'
         trayManager?.notifyCfManualRequired(repo.getSettings(), `${label} 身份检查`, reason)
-      }
+      },
+      externalProtocol
     )
 
     orchestrator = new CheckinOrchestrator({

@@ -13,6 +13,11 @@ import type {
 import { attachCfHeaderTracker } from './cloudflare'
 import { getInteractableFrames, safeExecuteInFrame } from './frame-utils'
 import { getConfiguredBrowserSession, getPartitionForSite } from '../session/browser-session'
+import {
+  attachExternalProtocolGuards,
+  classifyNavigationUrl,
+  ExternalProtocolLauncher
+} from '../utils/external-protocol'
 
 const PICKER_CAPTURED_SENTINEL = '__SITESIGN_PICKER_CAPTURED__'
 const PICKER_CANCELLED_SENTINEL = '__SITESIGN_PICKER_CANCELLED__'
@@ -387,6 +392,7 @@ const DEFAULT_STATE: EmbeddedBrowserState = {
 export class EmbeddedBrowserManager {
   private readonly getMainWindow: () => BrowserWindow | null
   private readonly onStateChange: (state: EmbeddedBrowserState) => void
+  private readonly externalProtocol: ExternalProtocolLauncher
 
   private view: WebContentsView | null = null
   private currentPartition: string | null = null
@@ -399,9 +405,13 @@ export class EmbeddedBrowserManager {
   constructor(params: {
     getMainWindow: () => BrowserWindow | null
     onStateChange: (state: EmbeddedBrowserState) => void
+    externalProtocol?: ExternalProtocolLauncher
   }) {
     this.getMainWindow = params.getMainWindow
     this.onStateChange = params.onStateChange
+    this.externalProtocol =
+      params.externalProtocol ??
+      new ExternalProtocolLauncher({ getParentWindow: params.getMainWindow })
   }
 
   getState(): EmbeddedBrowserState {
@@ -488,12 +498,25 @@ export class EmbeddedBrowserManager {
       }
     })
 
-    // Keep links and _blank OAuth jumps inside the same embedded view — zero extra floating windows
+    // Keep HTTP/HTTPS links inside the same embedded view while handing off custom desktop app schemes
     view.webContents.setWindowOpenHandler(({ url }) => {
-      if (url && url !== 'about:blank' && !view.webContents.isDestroyed()) {
+      const kind = classifyNavigationUrl(url)
+      if (kind === 'external_app') {
+        if (this.state.open && this.state.visible) {
+          const sourceUrl = !view.webContents.isDestroyed() ? view.webContents.getURL() : ''
+          void this.externalProtocol.requestOpen(url, sourceUrl)
+        }
+        return { action: 'deny' }
+      }
+      if (kind === 'web' && !view.webContents.isDestroyed()) {
         void view.webContents.loadURL(url).catch(() => {})
       }
       return { action: 'deny' }
+    })
+
+    attachExternalProtocolGuards(view.webContents, {
+      launcher: this.externalProtocol,
+      canOpenExternal: () => this.state.open && this.state.visible
     })
 
     view.webContents.on('did-start-loading', () => {
@@ -696,6 +719,14 @@ export class EmbeddedBrowserManager {
     if (!this.view || this.view.webContents.isDestroyed()) return
     const trimmed = rawUrl.trim()
     if (!trimmed) return
+    const kind = classifyNavigationUrl(trimmed)
+    if (kind === 'external_app') {
+      void this.externalProtocol.requestOpen(trimmed, this.state.url)
+      return
+    }
+    if (kind === 'blocked' && /^[a-z][a-z0-9+.-]*:/i.test(trimmed)) {
+      return
+    }
     const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`
     void this.view.webContents.loadURL(normalized).catch(() => {})
   }
