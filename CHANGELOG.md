@@ -2,6 +2,14 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.3.6] - 2026-12-15
+
+### Fixed
+- 修复程序内置网页点击唤起第三方桌面软件（如 `cherrystudio://`、`ccswitch://`、`cursor://`、`vscode://`、`tg://`、`weixin://`、`tencent://`、`clash://`、`mailto:` 等自定义协议链接）无响应或报错无法打开的问题：
+  - 新增外部应用协议安全唤起模块 [external-protocol.ts](src/main/utils/external-protocol.ts)，统一校验 URL 协议合法性并硬拦截高危本机/脚本/网络共享协议（如 `file:`、Windows 盘符路径、`smb:`、`ms-msdt:`、`search-ms:`、`ms-appinstaller:`、`javascript:`、`cmd:`、`powershell:` 等）；
+  - 在内置浏览器、可见执行窗与登录窗的 `setWindowOpenHandler`、`will-frame-navigate`、`will-redirect` 及 `did-fail-load (-302)` 上全面接管外部应用协议链接（覆盖同页 `<a>`、`target="_blank"` / `window.open`、`location.href`、隐藏 `<iframe>` 及 HTTP 302 跳转），并保持原网页不被替换；
+  - 唤起前弹出原生确认对话框并支持按「来源站点 + 协议」在本次运行期间记住授权，隐藏后台自动签到窗口严格禁止静默唤起外部应用，本机未安装对应软件时通过顶部提示明确告知。
+
 ## [1.3.5] - 2026-12-15
 
 ### Fixed
