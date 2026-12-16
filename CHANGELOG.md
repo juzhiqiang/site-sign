@@ -2,6 +2,15 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.5.1] - 2026-12-16
+
+### Fixed
+- 修复构建后磨砂玻璃模糊失效以及列表滚动时双层悬浮栏叠压导致的界面杂乱问题：
+  - 清理样式表中排在标准 `backdrop-filter` 之后的冗余 `-webkit-backdrop-filter` 声明，避免 Vite 8（LightningCSS）压缩 CSS 时丢弃标准 `backdrop-filter` 导致 Electron / Chromium 下所有磨砂层退化为无模糊半透明（`backdrop-filter: none`）；
+  - 取消身份进度条容器 `.shell-band` 的第二层吸顶定位，仅保留顶部单行导航栏（52px）吸顶并在 `html` 上设置 `scroll-padding-top: 64px`，消除顶栏与身份条之间的透光缝隙与滚动叠字；
+  - 校准深浅主题磨砂底色不透明度与模糊半径，为四类顶部提示横幅补充高可读磨砂底色及 `prefers-reduced-transparency` 降级，移除抽屉头尾与表头的冗余双层模糊；
+  - 在 E2E 视觉规范检查中新增顶栏 `backdrop-filter: blur(...)` 实际生效与 `.shell-band` 非吸顶防回归断言。
+
 ## [1.5.0] - 2026-12-16
 
 ### Added
