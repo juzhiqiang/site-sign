@@ -2,6 +2,21 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('electron', () => ({
+  app: {
+    isPackaged: false,
+    getVersion: () => '45.6.1',
+    getAppPath: () => process.cwd(),
+    getPath: () => os.tmpdir()
+  },
+  shell: {
+    openExternal: vi.fn(async () => {}),
+    openPath: vi.fn(async () => ''),
+    showItemInFolder: vi.fn()
+  }
+}))
+
 import {
   compareSemver,
   formatBytes,

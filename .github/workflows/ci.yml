@@ -37,6 +37,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
+      - run: node -e "require('electron')"
       - run: pnpm run test:e2e
       - run: pnpm run package:dir
         env:

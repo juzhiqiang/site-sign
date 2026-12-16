@@ -70,6 +70,9 @@ jobs:
       - name: Run typecheck, lint, unit tests, and build
         run: pnpm run verify
 
+      - name: Ensure Electron binary is downloaded for E2E
+        run: node -e "require('electron')"
+
       - name: Run Electron E2E and visual regression
         run: pnpm run test:e2e
 

@@ -1,6 +1,16 @@
 import { EventEmitter } from 'events'
 import { describe, expect, it, vi } from 'vitest'
 import type { WebContents } from 'electron'
+
+vi.mock('electron', () => ({
+  dialog: {
+    showMessageBox: vi.fn(async () => ({ response: 1, checkboxChecked: false }))
+  },
+  shell: {
+    openExternal: vi.fn(async () => {})
+  }
+}))
+
 import {
   attachExternalProtocolGuards,
   classifyNavigationUrl,
