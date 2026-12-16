@@ -89,6 +89,7 @@ test.describe('Maintenance and IPC boundaries', () => {
       settings: { batchConcurrency: 3 }
     })
     await page.getByRole('tab', { name: '定时与设置' }).click()
+    await page.getByTestId('settings-nav-data').click()
     const upload = page.getByLabel('选择站点或设置备份文件')
     const file = { name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(backup) }
     await upload.setInputFiles(file)

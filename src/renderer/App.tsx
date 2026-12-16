@@ -4,6 +4,7 @@ import { buildPreLoginStepFromPicked } from '../shared/selector-utils'
 import type { PickedElementResult, SiteConfig, SitePreset, SiteUpsertInput } from '../shared/types'
 import { ActionBanner } from './components/ActionBanner'
 import { IdentityHealthStrip } from './components/IdentityHealthStrip'
+import type { SettingsCategoryId } from './components/settings/settings-search'
 import { SitesWorkspace } from './components/sites/SitesWorkspace'
 import { TopBar, type AppView, type ThemePreference } from './components/TopBar'
 import { getSiteStatusMeta } from './components/status-meta'
@@ -41,6 +42,10 @@ export function App() {
   const [drawerSession, setDrawerSession] = useState(0)
   const [editingSite, setEditingSite] = useState<SiteConfig | null>(null)
   const [drawerPreset, setDrawerPreset] = useState<SitePreset | null>(null)
+  const [settingsSectionReq, setSettingsSectionReq] = useState<{
+    id: SettingsCategoryId
+    seq: number
+  } | null>(null)
   const [theme, setTheme] = useState<ThemePreference>(readInitialTheme)
   const [systemDark, setSystemDark] = useState<boolean>(
     () => typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -193,6 +198,9 @@ export function App() {
   }, [activeView, drawerOpen, embeddedOpen, setEmbeddedBrowserVisible])
 
   const handleSelectView = useCallback((nextView: AppView): void => {
+    if (nextView === 'settings') {
+      setSettingsSectionReq(null)
+    }
     setActiveView(nextView)
     window.scrollTo({ top: 0, behavior: 'instant' })
   }, [])
@@ -277,7 +285,9 @@ export function App() {
   }, [installUpdate])
 
   const handleViewUpdateDetails = useCallback((): void => {
+    setSettingsSectionReq((prev) => ({ id: 'update', seq: (prev?.seq ?? 0) + 1 }))
     setActiveView('settings')
+    window.scrollTo({ top: 0, behavior: 'instant' })
   }, [])
 
   const handleDismissUpdate = useCallback((): void => {
@@ -455,15 +465,17 @@ export function App() {
 
       {activeView !== 'browser' && (
         <div className="shell-band">
-          <IdentityHealthStrip
-            identities={snapshot.identities}
-            sites={snapshot.sites}
-            dailyStatus={snapshot.dailyStatus}
-            nextScheduledTime={snapshot.nextScheduledTime}
-            running={snapshot.activeRun.running}
-            onCheckIdentity={handleCheckIdentity}
-            onOpenLogin={handleOpenLogin}
-          />
+          {activeView !== 'settings' && (
+            <IdentityHealthStrip
+              identities={snapshot.identities}
+              sites={snapshot.sites}
+              dailyStatus={snapshot.dailyStatus}
+              nextScheduledTime={snapshot.nextScheduledTime}
+              running={snapshot.activeRun.running}
+              onCheckIdentity={handleCheckIdentity}
+              onOpenLogin={handleOpenLogin}
+            />
+          )}
 
           <ActionBanner
             activeRun={snapshot.activeRun}
@@ -539,10 +551,12 @@ export function App() {
 
         {activeView === 'settings' && (
           <SettingsView
+            key={settingsSectionReq ? `req-${settingsSectionReq.seq}` : 'default'}
             settings={snapshot.settings}
             sites={snapshot.sites}
             update={snapshot.update}
             running={interfaceRun.running}
+            initialCategory={settingsSectionReq?.id ?? 'schedule'}
             onUpdateSettings={store.updateSettings}
             onToggleSiteAutoCheckin={store.toggleSiteAutoCheckin}
             onToggleSitesAutoCheckin={store.toggleSitesAutoCheckin}

@@ -133,6 +133,10 @@
   gap: 10px;
 }
 
+.shell-band:empty {
+  display: none;
+}
+
 /* Frosted ceramic-glass Identity Health Ribbon */
 .identity-strip {
   background: linear-gradient(

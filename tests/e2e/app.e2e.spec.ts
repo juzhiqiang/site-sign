@@ -1421,8 +1421,25 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
       '不自动'
     )
 
-    // 7j. Built-in GitHub Releases update check, in-app download, install handoff, and banner dismiss
+    // 7j. Settings sidebar navigation, cross-category search, collapsible advanced CF, and GitHub Releases updater
     await mainPage.getByRole('tab', { name: '定时与设置' }).click()
+    await mainPage.getByTestId('settings-nav-engine').click()
+    await expect(mainPage.getByTestId('btn-batch-concurrency-2')).toHaveAttribute(
+      'aria-checked',
+      'true'
+    )
+    await expect(mainPage.getByTestId('settings-advanced-cf-disclosure')).not.toHaveAttribute(
+      'open',
+      ''
+    )
+
+    // Cross-category search finds Cookies inside Data & Maintenance directly
+    await mainPage.getByTestId('input-settings-search').fill('Cookies')
+    await expect(mainPage.getByTestId('settings-search-results')).toBeVisible()
+    await expect(mainPage.getByTestId('btn-request-clear-cookies')).toBeVisible()
+    await mainPage.getByRole('button', { name: '清除搜索' }).first().click()
+
+    await mainPage.getByTestId('settings-nav-update').click()
     await expect(mainPage.getByTestId('update-settings-section')).toBeVisible()
     await mainPage.getByTestId('btn-check-update').click()
 

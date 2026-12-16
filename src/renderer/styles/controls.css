@@ -183,7 +183,8 @@
   transform: scale(0.95);
 }
 
-.segmented-item[aria-selected='true'] {
+.segmented-item[aria-selected='true'],
+.segmented-item[aria-checked='true'] {
   background-color: var(--surface-control);
   border-color: var(--border-subtle);
   color: var(--text-primary);
@@ -297,7 +298,7 @@
     background-color: var(--status-danger-bg);
     color: var(--status-danger-fg);
   }
-  .segmented-item:hover:not([aria-selected='true']) {
+  .segmented-item:hover:not([aria-selected='true']):not([aria-checked='true']) {
     color: var(--text-primary);
   }
   .sites-table tbody tr:hover {
