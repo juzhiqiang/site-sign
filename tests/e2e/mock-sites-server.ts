@@ -1025,6 +1025,41 @@ export async function startMockSitesServer(): Promise<MockSitesHarness> {
       return
     }
 
+    if (url.pathname === '/mock-github/releases/latest') {
+      const fakePayload = Buffer.from('SITESIGN-E2E-MOCK-UPDATE-PACKAGE-9.9.9')
+      const makeAsset = (name: string) => ({
+        name,
+        browser_download_url: `${sitesBaseUrl}/mock-github/download/${name}`,
+        size: fakePayload.byteLength
+      })
+      sendJson(res, 200, {
+        tag_name: 'v9.9.9',
+        name: 'SiteSign v9.9.9',
+        html_url: `${sitesBaseUrl}/mock-github/releases/tag/v9.9.9`,
+        body: '### Added\n- 支持应用内检测 GitHub Releases 新版本与一键下载安装',
+        published_at: '2026-12-16T08:00:00Z',
+        assets: [
+          makeAsset('SiteSign-9.9.9-win-x64-setup.exe'),
+          makeAsset('SiteSign-9.9.9-win-x64-portable.exe'),
+          makeAsset('SiteSign-9.9.9-mac-arm64.dmg'),
+          makeAsset('SiteSign-9.9.9-mac-x64.dmg'),
+          makeAsset('SiteSign-9.9.9-linux-x64.AppImage')
+        ]
+      })
+      return
+    }
+
+    if (url.pathname.startsWith('/mock-github/download/')) {
+      const fakePayload = Buffer.from('SITESIGN-E2E-MOCK-UPDATE-PACKAGE-9.9.9')
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': String(fakePayload.byteLength),
+        'Cache-Control': 'no-store'
+      })
+      res.end(fakePayload)
+      return
+    }
+
     sendHtml(res, 404, '<!doctype html><html><body>Not Found</body></html>')
   })
 

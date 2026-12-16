@@ -394,6 +394,42 @@ export interface AppSettings {
   deferCfToManualQueue: boolean
   /** Max parallel sites across distinct hosts & session partitions during batch runs (1..3) */
   batchConcurrency: number
+  /** Automatically check GitHub Releases for newer app versions after startup */
+  autoCheckUpdateOnStartup: boolean
+}
+
+export type UpdateStatus =
+  | 'idle'
+  | 'checking'
+  | 'up_to_date'
+  | 'available'
+  | 'downloading'
+  | 'downloaded'
+  | 'error'
+
+export interface UpdateAssetInfo {
+  name: string
+  downloadUrl: string
+  size: number
+  kind: 'nsis' | 'portable' | 'dmg' | 'appimage' | 'deb' | 'other'
+}
+
+export interface AppUpdateState {
+  status: UpdateStatus
+  currentVersion: string
+  latestVersion?: string
+  releaseUrl?: string
+  releaseName?: string
+  releaseNotes?: string
+  publishedAt?: string
+  asset?: UpdateAssetInfo
+  downloadedBytes?: number
+  totalBytes?: number
+  progressPercent?: number
+  downloadedPath?: string
+  dismissed?: boolean
+  checkedAt?: string
+  error?: string
 }
 
 export interface ActiveRunState {
@@ -450,7 +486,14 @@ export interface EmbeddedBrowserBounds {
 }
 
 export interface LiveProgressEvent {
-  type: 'state' | 'site_status' | 'log' | 'identities' | 'run_finished' | 'embedded_browser'
+  type:
+    | 'state'
+    | 'site_status'
+    | 'log'
+    | 'identities'
+    | 'run_finished'
+    | 'embedded_browser'
+    | 'update'
   activeRun?: ActiveRunState
   siteId?: string
   status?: SiteRunStatus
@@ -462,6 +505,7 @@ export interface LiveProgressEvent {
   dailyStatusPatch?: Record<string, SiteDailyStatus>
   runRecord?: RunRecord
   embeddedBrowser?: EmbeddedBrowserState
+  update?: AppUpdateState
 }
 
 export interface AppSnapshot {
@@ -474,6 +518,7 @@ export interface AppSnapshot {
   runs: RunRecord[]
   nextScheduledTime?: string
   embeddedBrowser: EmbeddedBrowserState
+  update: AppUpdateState
   recovery?: RunRecoveryState
   storageWarnings?: string[]
 }
@@ -504,5 +549,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   identityKeepAliveMinutes: 30,
   idempotentSkipDoneToday: true,
   deferCfToManualQueue: false,
-  batchConcurrency: 2
+  batchConcurrency: 2,
+  autoCheckUpdateOnStartup: true
 }

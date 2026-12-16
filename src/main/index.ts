@@ -22,6 +22,7 @@ import {
   syncWindowsDevStartMenuShortcut
 } from './utils/app-icon'
 import { ExternalProtocolLauncher } from './utils/external-protocol'
+import { AppUpdater } from './utils/app-updater'
 
 configureGlobalBrowserIdentity()
 app.setAppUserModelId(getEffectiveAppUserModelId())
@@ -78,6 +79,18 @@ if (!gotSingleInstanceLock) {
         broadcast({ type: 'embedded_browser', embeddedBrowser: embeddedState })
       },
       externalProtocol
+    })
+
+    const updater = new AppUpdater({
+      onChange: (updateState) => {
+        broadcast({ type: 'update', update: updateState })
+      },
+      onRequestQuitForInstall: () => {
+        setTimeout(() => {
+          isQuitting = true
+          app.quit()
+        }, 400)
+      }
     })
 
     let orchestrator!: CheckinOrchestrator
@@ -202,6 +215,7 @@ if (!gotSingleInstanceLock) {
     })
 
     scheduler.start()
+    updater.startAutoCheck(() => repo.getSettings().autoCheckUpdateOnStartup)
     identity.startKeepAlive(() => repo.getSettings().identityKeepAliveMinutes, {
       canUseBackgroundWindow: () => !orchestrator.isRunning(),
       getCfAutoWaitSeconds: () => repo.getSettings().cfAutoWaitSeconds
@@ -217,6 +231,7 @@ if (!gotSingleInstanceLock) {
       orchestrator,
       runner,
       embeddedBrowser,
+      updater,
       emit: broadcast,
       onTrayRefresh: refreshTray,
       getMainWindow: () => mainWindow
@@ -305,6 +320,7 @@ if (!gotSingleInstanceLock) {
         trayRefreshTimer = null
       }
       scheduler.stop()
+      updater.stop()
       identity.stopKeepAlive()
       orchestrator.cancel()
       void (async () => {

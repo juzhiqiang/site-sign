@@ -20,5 +20,8 @@ describe('IPC boundary', () => {
       validateIpcArguments(IPC_CHANNELS.EMBEDDED_BROWSER_NAVIGATE, ['javascript:alert(1)'])
     ).toThrow()
     expect(() => validateIpcArguments(IPC_CHANNELS.RUN_SELECTED, [['ok'], true])).not.toThrow()
+    expect(() => validateIpcArguments(IPC_CHANNELS.CHECK_FOR_UPDATES, [])).not.toThrow()
+    expect(() => validateIpcArguments(IPC_CHANNELS.DOWNLOAD_UPDATE, ['https://evil'])).toThrow()
+    expect(() => validateIpcArguments(IPC_CHANNELS.INSTALL_UPDATE, ['/tmp/x'])).toThrow()
   })
 })

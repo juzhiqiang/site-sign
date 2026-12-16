@@ -101,7 +101,11 @@ export function App() {
     navigateEmbeddedBrowser,
     embeddedBrowserAction,
     setEmbeddedBrowserPicker,
-    setEmbeddedBrowserBounds
+    setEmbeddedBrowserBounds,
+    downloadUpdate,
+    cancelUpdateDownload,
+    installUpdate,
+    dismissUpdateNotice
   } = store
 
   const handleOpenAddSite = useCallback((preset?: SitePreset): void => {
@@ -259,6 +263,26 @@ export function App() {
   const handleClearLogs = useCallback((): void => {
     void clearLogs()
   }, [clearLogs])
+
+  const handleDownloadUpdate = useCallback((): void => {
+    void downloadUpdate()
+  }, [downloadUpdate])
+
+  const handleCancelUpdateDownload = useCallback((): void => {
+    void cancelUpdateDownload()
+  }, [cancelUpdateDownload])
+
+  const handleInstallUpdate = useCallback((): void => {
+    void installUpdate()
+  }, [installUpdate])
+
+  const handleViewUpdateDetails = useCallback((): void => {
+    setActiveView('settings')
+  }, [])
+
+  const handleDismissUpdate = useCallback((): void => {
+    void dismissUpdateNotice()
+  }, [dismissUpdateNotice])
 
   const handleNavigateEmbedded = useCallback(
     (url: string): void => {
@@ -443,6 +467,7 @@ export function App() {
 
           <ActionBanner
             activeRun={snapshot.activeRun}
+            update={snapshot.update}
             onFocusRunner={handleFocusRunner}
             onCancelRun={handleCancelRun}
             onOpenLogin={handleOpenLogin}
@@ -450,6 +475,11 @@ export function App() {
             onDismissSkipped={handleDismissSkipped}
             onOpenManualQueueItem={handleOpenManualQueueEmbedded}
             onClearManualQueue={handleClearManualQueue}
+            onDownloadUpdate={handleDownloadUpdate}
+            onCancelUpdateDownload={handleCancelUpdateDownload}
+            onInstallUpdate={handleInstallUpdate}
+            onViewUpdateDetails={handleViewUpdateDetails}
+            onDismissUpdate={handleDismissUpdate}
           />
         </div>
       )}
@@ -511,10 +541,16 @@ export function App() {
           <SettingsView
             settings={snapshot.settings}
             sites={snapshot.sites}
+            update={snapshot.update}
             running={interfaceRun.running}
             onUpdateSettings={store.updateSettings}
             onToggleSiteAutoCheckin={store.toggleSiteAutoCheckin}
             onToggleSitesAutoCheckin={store.toggleSitesAutoCheckin}
+            onCheckForUpdates={store.checkForUpdates}
+            onDownloadUpdate={store.downloadUpdate}
+            onCancelUpdateDownload={store.cancelUpdateDownload}
+            onInstallUpdate={store.installUpdate}
+            onOpenReleasePage={store.openReleasePage}
             onClearBrowserCache={store.clearBrowserCache}
             onRefreshSnapshot={store.refreshSnapshot}
           />

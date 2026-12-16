@@ -156,6 +156,7 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     env.SITESIGN_USER_DATA_DIR = userDataDir
     env.SITESIGN_LINUXDO_BASE_URL = mock.linuxdoBaseUrl
     env.SITESIGN_GITHUB_BASE_URL = mock.githubBaseUrl
+    env.SITESIGN_UPDATE_API_URL = `${mock.sitesBaseUrl}/mock-github/releases/latest`
 
     electronApp = await electron.launch({
       args: [path.resolve(process.cwd(), 'out/main/index.js')],
@@ -1407,6 +1408,40 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     await expect(mainPage.getByTestId(`site-no-auto-badge-${accordionSite.id}`)).toHaveText(
       '不自动'
     )
+
+    // 7j. Built-in GitHub Releases update check, in-app download, install handoff, and banner dismiss
+    await mainPage.getByRole('tab', { name: '定时与设置' }).click()
+    await expect(mainPage.getByTestId('update-settings-section')).toBeVisible()
+    await mainPage.getByTestId('btn-check-update').click()
+
+    await expect(mainPage.getByTestId('update-status-badge')).toContainText('发现新版本 v9.9.9', {
+      timeout: 10_000
+    })
+    await expect(mainPage.getByTestId('banner-app-update')).toBeVisible()
+    await expect(mainPage.getByTestId('update-release-notes')).toContainText('GitHub Releases')
+
+    await mainPage.getByTestId('btn-download-update').click()
+    await expect(mainPage.getByTestId('update-status-badge')).toContainText('v9.9.9 已就绪', {
+      timeout: 10_000
+    })
+    await expect(mainPage.getByTestId('btn-install-update')).toBeVisible()
+
+    await mainPage.getByTestId('btn-install-update').click()
+    await expect
+      .poll(
+        () =>
+          electronApp.evaluate(
+            () =>
+              (globalThis as { sitesignE2eInstalledUpdatePath?: string })
+                .sitesignE2eInstalledUpdatePath ?? ''
+          ),
+        { timeout: 5_000 }
+      )
+      .toContain('SiteSign-9.9.9-')
+
+    await mainPage.getByTestId('btn-dismiss-app-update').click()
+    await expect(mainPage.getByTestId('banner-app-update')).toBeHidden()
+    await mainPage.getByRole('tab', { name: '站点工作台' }).click()
   })
 
   test('8. Visual & design specification verification across 1200x780 and 960x640', async () => {

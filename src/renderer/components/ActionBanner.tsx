@@ -4,16 +4,20 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Download,
   ExternalLink,
+  FolderOpen,
   LogIn,
   Play,
   ShieldAlert,
+  Sparkles,
   X
 } from 'lucide-react'
-import type { ActiveRunState, IdentityProvider } from '../../shared/types'
+import type { ActiveRunState, AppUpdateState, IdentityProvider } from '../../shared/types'
 
 interface ActionBannerProps {
   activeRun: ActiveRunState
+  update?: AppUpdateState
   onFocusRunner: () => void
   onCancelRun: () => void
   onOpenLogin: (provider: IdentityProvider) => void
@@ -21,17 +25,28 @@ interface ActionBannerProps {
   onDismissSkipped: (provider?: IdentityProvider) => void
   onOpenManualQueueItem: (siteId: string, accountId?: string) => void
   onClearManualQueue: () => void
+  onDownloadUpdate?: () => void
+  onCancelUpdateDownload?: () => void
+  onInstallUpdate?: () => void
+  onViewUpdateDetails?: () => void
+  onDismissUpdate?: () => void
 }
 
 export const ActionBanner = memo(function ActionBanner({
   activeRun,
+  update,
   onFocusRunner,
   onCancelRun,
   onOpenLogin,
   onResumeSkipped,
   onDismissSkipped,
   onOpenManualQueueItem,
-  onClearManualQueue
+  onClearManualQueue,
+  onDownloadUpdate,
+  onCancelUpdateDownload,
+  onInstallUpdate,
+  onViewUpdateDetails,
+  onDismissUpdate
 }: ActionBannerProps) {
   const [queueExpanded, setQueueExpanded] = useState(false)
 
@@ -46,8 +61,21 @@ export const ActionBanner = memo(function ActionBanner({
   const hasCfManual = Boolean(activeRun.cfManualSiteId)
   const manualQueue = activeRun.manualQueue ?? []
   const hasManualQueue = manualQueue.length > 0
+  const showUpdateBanner = Boolean(
+    update &&
+      !update.dismissed &&
+      (update.status === 'available' ||
+        update.status === 'downloading' ||
+        update.status === 'downloaded')
+  )
   const hasAnyBanner =
-    hasCfManual || hasManualQueue || blockedLinuxdo || blockedGithub || readyLinuxdo || readyGithub
+    showUpdateBanner ||
+    hasCfManual ||
+    hasManualQueue ||
+    blockedLinuxdo ||
+    blockedGithub ||
+    readyLinuxdo ||
+    readyGithub
 
   if (!hasAnyBanner) return null
 
@@ -55,6 +83,86 @@ export const ActionBanner = memo(function ActionBanner({
 
   return (
     <div className="banner-stack" role="region" aria-live="polite" aria-label="运行状态提醒">
+      {showUpdateBanner && update && (
+        <div
+          className={`action-banner ${update.status === 'downloaded' ? 'success' : 'info'}`}
+          data-testid="banner-app-update"
+        >
+          <div className="banner-text">
+            <Sparkles size={18} strokeWidth={2} />
+            <span>
+              {update.status === 'downloading'
+                ? `正在下载新版本 v${update.latestVersion} (${update.progressPercent ?? 0}%)...`
+                : update.status === 'downloaded'
+                  ? `新版本 v${update.latestVersion} 已下载完成，可直接启动安装（原有配置与登录态自动保留）。`
+                  : `发现新版本 v${update.latestVersion}（当前 v${update.currentVersion}），可应用内直接下载更新。`}
+            </span>
+          </div>
+          <div className="banner-actions">
+            {update.status === 'available' && update.asset && onDownloadUpdate && (
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={onDownloadUpdate}
+                data-testid="banner-btn-download-update"
+              >
+                <Download size={14} strokeWidth={2} />
+                <span>立即下载</span>
+              </button>
+            )}
+            {update.status === 'downloading' && onCancelUpdateDownload && (
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={onCancelUpdateDownload}
+                data-testid="banner-btn-cancel-update"
+              >
+                <span>取消下载</span>
+              </button>
+            )}
+            {update.status === 'downloaded' && onInstallUpdate && (
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={onInstallUpdate}
+                data-testid="banner-btn-install-update"
+              >
+                <FolderOpen size={14} strokeWidth={2} />
+                <span>
+                  {update.asset?.kind === 'nsis'
+                    ? '退出并安装'
+                    : update.asset?.kind === 'dmg'
+                      ? '打开安装包'
+                      : '打开下载目录'}
+                </span>
+              </button>
+            )}
+            {onViewUpdateDetails && (
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={onViewUpdateDetails}
+                data-testid="banner-btn-update-details"
+              >
+                <span>查看详情</span>
+              </button>
+            )}
+            {update.status !== 'downloading' && onDismissUpdate && (
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={onDismissUpdate}
+                aria-label="关闭版本更新提醒"
+                data-testid="btn-dismiss-app-update"
+              >
+                <X size={14} strokeWidth={2} />
+                <span>关闭</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {hasCfManual && (
         <div className="action-banner warn" data-testid="banner-cf-manual">
           <div className="banner-text">

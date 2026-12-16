@@ -17,6 +17,7 @@ import type { RunnerWindowManager } from '../engine/runner-window'
 import { clearBrowserSessionData } from '../session/browser-session'
 import type { IdentityManager } from '../session/identity-manager'
 import type { AppRepository } from '../storage/repository'
+import type { AppUpdater } from '../utils/app-updater'
 
 export function registerIpcHandlers(deps: {
   repo: AppRepository
@@ -24,11 +25,13 @@ export function registerIpcHandlers(deps: {
   orchestrator: CheckinOrchestrator
   runner: RunnerWindowManager
   embeddedBrowser: EmbeddedBrowserManager
+  updater: AppUpdater
   emit: (event: LiveProgressEvent) => void
   onTrayRefresh: () => void
   getMainWindow: () => Electron.BrowserWindow | null
 }): void {
-  const { repo, identity, orchestrator, runner, embeddedBrowser, emit, onTrayRefresh } = deps
+  const { repo, identity, orchestrator, runner, embeddedBrowser, updater, emit, onTrayRefresh } =
+    deps
   const reportRunError = (error: unknown): void => {
     emit({
       type: 'state',
@@ -69,6 +72,7 @@ export function registerIpcHandlers(deps: {
         ? getNextScheduledTime(settings.scheduleTimes)
         : undefined,
       embeddedBrowser: embeddedBrowser.getState(),
+      update: updater.getState(),
       recovery: repo.getRecoveryState(),
       storageWarnings: repo.getStorageWarnings()
     }
@@ -378,5 +382,29 @@ export function registerIpcHandlers(deps: {
     const result = repo.importSitesWithSummary(jsonText)
     onTrayRefresh()
     return result
+  })
+
+  handle(IPC_CHANNELS.CHECK_FOR_UPDATES, async () => {
+    return await updater.checkForUpdates({ silent: false })
+  })
+
+  handle(IPC_CHANNELS.DOWNLOAD_UPDATE, async () => {
+    return await updater.downloadUpdate()
+  })
+
+  handle(IPC_CHANNELS.CANCEL_UPDATE_DOWNLOAD, async () => {
+    return updater.cancelDownload()
+  })
+
+  handle(IPC_CHANNELS.INSTALL_UPDATE, async () => {
+    return await updater.installDownloadedUpdate()
+  })
+
+  handle(IPC_CHANNELS.OPEN_RELEASE_PAGE, async () => {
+    await updater.openReleasePage()
+  })
+
+  handle(IPC_CHANNELS.DISMISS_UPDATE_NOTICE, async () => {
+    return updater.dismissNotice()
   })
 }

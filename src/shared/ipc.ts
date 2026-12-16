@@ -1,6 +1,7 @@
 import type {
   AppSettings,
   AppSnapshot,
+  AppUpdateState,
   BackupConflictPolicy,
   BackupPreview,
   EmbeddedBrowserBounds,
@@ -54,6 +55,12 @@ export const IPC_CHANNELS = {
   READ_EVIDENCE_IMAGE: 'sitesign:read-evidence-image',
   EXPORT_SITES: 'sitesign:export-sites',
   IMPORT_SITES: 'sitesign:import-sites',
+  CHECK_FOR_UPDATES: 'sitesign:check-for-updates',
+  DOWNLOAD_UPDATE: 'sitesign:download-update',
+  CANCEL_UPDATE_DOWNLOAD: 'sitesign:cancel-update-download',
+  INSTALL_UPDATE: 'sitesign:install-update',
+  OPEN_RELEASE_PAGE: 'sitesign:open-release-page',
+  DISMISS_UPDATE_NOTICE: 'sitesign:dismiss-update-notice',
   PROGRESS_EVENT: 'sitesign:progress-event'
 } as const
 
@@ -98,5 +105,11 @@ export interface SiteSignApi {
   importBackup(jsonText: string, policy: BackupConflictPolicy): Promise<{ imported: number; updated: number }>
   restoreBackupCheckpoint(): Promise<void>
   importSites(jsonText: string): Promise<{ imported: number; updated?: number }>
+  checkForUpdates(): Promise<AppUpdateState>
+  downloadUpdate(): Promise<AppUpdateState>
+  cancelUpdateDownload(): Promise<AppUpdateState>
+  installUpdate(): Promise<{ launched: boolean; mode: 'installer' | 'folder' }>
+  openReleasePage(): Promise<void>
+  dismissUpdateNotice(): Promise<AppUpdateState>
   onProgress(listener: (event: LiveProgressEvent) => void): () => void
 }

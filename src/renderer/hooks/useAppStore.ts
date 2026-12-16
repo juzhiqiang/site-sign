@@ -237,7 +237,8 @@ export function useAppStore() {
           !event.dailyStatus &&
           !event.dailyStatusPatch &&
           !event.runRecord &&
-          !event.embeddedBrowser
+          !event.embeddedBrowser &&
+          !event.update
         ) {
           return
         }
@@ -283,6 +284,7 @@ export function useAppStore() {
         let nextDailyStatus = prev.dailyStatus
         let nextRuns = prev.runs
         let nextEmbeddedBrowser = prev.embeddedBrowser
+        let nextUpdate = prev.update
         let nextToday = prev.today
 
         if (currentDate !== prev.today) {
@@ -316,6 +318,10 @@ export function useAppStore() {
           nextEmbeddedBrowser = event.embeddedBrowser
           changed = true
         }
+        if (event.update) {
+          nextUpdate = event.update
+          changed = true
+        }
         if (!changed) return prev
         return {
           ...prev,
@@ -324,7 +330,8 @@ export function useAppStore() {
           identities: nextIdentities,
           dailyStatus: nextDailyStatus,
           runs: nextRuns,
-          embeddedBrowser: nextEmbeddedBrowser
+          embeddedBrowser: nextEmbeddedBrowser,
+          update: nextUpdate
         }
       })
     })
@@ -588,6 +595,38 @@ export function useAppStore() {
     })
   }, [performAction])
 
+  const checkForUpdates = useCallback(async () => {
+    const next = await window.siteSignApi.checkForUpdates()
+    setSnapshot((prev) => (prev ? { ...prev, update: next } : prev))
+    return next
+  }, [])
+
+  const downloadUpdate = useCallback(async () => {
+    const next = await window.siteSignApi.downloadUpdate()
+    setSnapshot((prev) => (prev ? { ...prev, update: next } : prev))
+    return next
+  }, [])
+
+  const cancelUpdateDownload = useCallback(async () => {
+    const next = await window.siteSignApi.cancelUpdateDownload()
+    setSnapshot((prev) => (prev ? { ...prev, update: next } : prev))
+    return next
+  }, [])
+
+  const installUpdate = useCallback(async () => {
+    return await window.siteSignApi.installUpdate()
+  }, [])
+
+  const openReleasePage = useCallback(async () => {
+    await window.siteSignApi.openReleasePage()
+  }, [])
+
+  const dismissUpdateNotice = useCallback(async () => {
+    const next = await window.siteSignApi.dismissUpdateNotice()
+    setSnapshot((prev) => (prev ? { ...prev, update: next } : prev))
+    return next
+  }, [])
+
   return {
     snapshot,
     doneDailyStatus,
@@ -626,6 +665,12 @@ export function useAppStore() {
     closeEmbeddedBrowser,
     markManualSigned,
     clearBrowserCache,
-    clearLogs
+    clearLogs,
+    checkForUpdates,
+    downloadUpdate,
+    cancelUpdateDownload,
+    installUpdate,
+    openReleasePage,
+    dismissUpdateNotice
   }
 }

@@ -52,6 +52,12 @@ const api: SiteSignApi = {
   importBackup: (jsonText, policy) => ipcRenderer.invoke(IPC_CHANNELS.IMPORT_BACKUP, jsonText, policy),
   restoreBackupCheckpoint: () => ipcRenderer.invoke(IPC_CHANNELS.RESTORE_CHECKPOINT),
   importSites: (jsonText) => ipcRenderer.invoke(IPC_CHANNELS.IMPORT_SITES, jsonText),
+  checkForUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.CHECK_FOR_UPDATES),
+  downloadUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.DOWNLOAD_UPDATE),
+  cancelUpdateDownload: () => ipcRenderer.invoke(IPC_CHANNELS.CANCEL_UPDATE_DOWNLOAD),
+  installUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.INSTALL_UPDATE),
+  openReleasePage: () => ipcRenderer.invoke(IPC_CHANNELS.OPEN_RELEASE_PAGE),
+  dismissUpdateNotice: () => ipcRenderer.invoke(IPC_CHANNELS.DISMISS_UPDATE_NOTICE),
   onProgress: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, payload: LiveProgressEvent): void => {
       listener(payload)

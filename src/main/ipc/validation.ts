@@ -79,6 +79,12 @@ export function validateIpcArguments(channel: string, args: unknown[]): void {
     case IPC_CHANNELS.EMBEDDED_BROWSER_CLOSE:
     case IPC_CHANNELS.CLEAR_LOGS:
     case IPC_CHANNELS.RESTORE_CHECKPOINT:
+    case IPC_CHANNELS.CHECK_FOR_UPDATES:
+    case IPC_CHANNELS.DOWNLOAD_UPDATE:
+    case IPC_CHANNELS.CANCEL_UPDATE_DOWNLOAD:
+    case IPC_CHANNELS.INSTALL_UPDATE:
+    case IPC_CHANNELS.OPEN_RELEASE_PAGE:
+    case IPC_CHANNELS.DISMISS_UPDATE_NOTICE:
       if (args.length) fail()
       break
     case IPC_CHANNELS.IMPORT_SITES:
