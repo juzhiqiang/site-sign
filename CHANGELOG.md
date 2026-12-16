@@ -2,6 +2,16 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.5.0] - 2026-12-16
+
+### Added
+- **GitHub Releases 版本检测与应用内下载更新**：
+  - 新增纯函数模块 [update-utils.ts](src/shared/update-utils.ts) 与主进程更新服务 [app-updater.ts](src/main/utils/app-updater.ts)，支持拉取 `juzhiqiang/site-sign` 的 GitHub Releases 最新正式版本、标准 SemVer 版本号比对、受信任 GitHub 域名白名单校验（严格限制 `https://github.com` / `api.github.com` / `*.githubusercontent.com`），并兼容开发/未打包环境正确读取 `package.json` 版本号；
+  - 按当前操作系统、CPU 架构与运行形态（Windows NSIS 安装版 / Windows 便携版 `PORTABLE_EXECUTABLE_FILE` / macOS arm64 & x64 `.dmg` / Linux `.AppImage` & `.deb`）自动匹配最佳安装包；
+  - 支持应用内流式原子下载到 `%APPDATA%\site-sign\updates\`（`.part` 临时文件写入 + 大小校验后原子重命名），实时推送下载进度、支持随时取消下载，以及一键启动安装（Windows NSIS 安装包自动唤起并平稳退出主进程以便覆盖安装且保留既有数据与安装盘符，macOS 打开 `.dmg`，Windows 便携版与 Linux 在文件管理器中定位安装包）；
+  - 新增零参安全 IPC 通道（`CHECK_FOR_UPDATES`、`DOWNLOAD_UPDATE`、`CANCEL_UPDATE_DOWNLOAD`、`INSTALL_UPDATE`、`OPEN_RELEASE_PAGE`、`DISMISS_UPDATE_NOTICE`）与 `autoCheckUpdateOnStartup` 设置项（默认开启启动后延迟静默检查，失败不打扰）；
+  - 在「定时与设置 -> 软件版本与 GitHub 更新」提供版本状态卡片、手动检查更新、更新日志预览、下载进度条与下载/取消/安装/打开发布页操作，并在检测到新版本或下载完成时展示可关闭的顶部更新提示条。
+
 ## [1.4.0] - 2026-12-16
 
 ### Added
