@@ -28,6 +28,7 @@ export function validateIpcArguments(channel: string, args: unknown[]): void {
       if (!ids(first) || (second !== undefined && !bool(second))) fail()
       break
     case IPC_CHANNELS.TOGGLE_SELECTED:
+    case IPC_CHANNELS.TOGGLE_SITES_AUTO_CHECKIN:
       if (!ids(first) || !bool(second)) fail()
       break
     case IPC_CHANNELS.RUN_ACCOUNT:
@@ -92,7 +93,12 @@ export function validateIpcArguments(channel: string, args: unknown[]): void {
       break
     default:
       if (!id(first)) fail()
-      if (channel === IPC_CHANNELS.TOGGLE_SITE && !bool(second)) fail()
+      if (
+        (channel === IPC_CHANNELS.TOGGLE_SITE ||
+          channel === IPC_CHANNELS.TOGGLE_SITE_AUTO_CHECKIN) &&
+        !bool(second)
+      )
+        fail()
       if (channel === IPC_CHANNELS.OPEN_MANUAL_QUEUE_ITEM && second !== undefined && !id(second))
         fail()
       if (channel === IPC_CHANNELS.MARK_MANUAL_SIGNED && second !== undefined && !bool(second))

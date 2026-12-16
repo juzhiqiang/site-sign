@@ -92,6 +92,7 @@ export function validateSiteInput(value: unknown): asserts value is SiteUpsertIn
       throw new Error(key + '只允许 http/https')
   if (!authTypes.includes(String(value.authType))) throw new Error('认证方式无效')
   if (typeof value.enabled !== 'boolean') throw new Error('启用状态无效')
+  booleanFields(value, ['autoCheckin'])
   if (!isRecord(value.loginRule) || !isRecord(value.checkinRule))
     throw new Error('登录与签到规则必须为对象')
   for (const key of [

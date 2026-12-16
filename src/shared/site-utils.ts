@@ -33,12 +33,21 @@ export function getEnabledAccounts(site: SiteConfig): SiteAccount[] {
   return site.accounts.filter((a) => a.enabled)
 }
 
-export function hasAutoCheckinTarget(site: SiteConfig): boolean {
-  if (!site.enabled) return false
+export function isSiteAutoCheckinEnabled(site: Pick<SiteConfig, 'autoCheckin'>): boolean {
+  return site.autoCheckin !== false
+}
+
+export function hasAutoCapableAccount(site: SiteConfig): boolean {
   if (site.accounts && site.accounts.length > 0) {
     return site.accounts.some((a) => a.enabled && a.authType !== 'manual')
   }
   return site.authType !== 'manual'
+}
+
+export function hasAutoCheckinTarget(site: SiteConfig): boolean {
+  if (!site.enabled) return false
+  if (!isSiteAutoCheckinEnabled(site)) return false
+  return hasAutoCapableAccount(site)
 }
 
 export function siteUsesProvider(site: SiteConfig, provider: IdentityProvider): boolean {
@@ -350,7 +359,8 @@ export function matchesSiteSearch(site: SiteConfig, rawQuery: string): boolean {
     site.loginUrl ?? '',
     site.notes ?? '',
     site.loginRule.username ?? '',
-    AUTH_SEARCH_ALIASES[site.authType] ?? site.authType
+    AUTH_SEARCH_ALIASES[site.authType] ?? site.authType,
+    site.autoCheckin === false ? '不自动 不参与自动签到' : ''
   ]
 
   if (site.accounts) {

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { AppSettings } from '../../../shared/types'
+import type { AppSettings, SiteConfig } from '../../../shared/types'
 import { CloudflareSettingsSection } from './CloudflareSettingsSection'
 import { DataMaintenanceSection } from './DataMaintenanceSection'
 import { ScheduleSettingsSection } from './ScheduleSettingsSection'
@@ -7,14 +7,22 @@ import { TrayNotificationSection } from './TrayNotificationSection'
 
 interface SettingsViewProps {
   settings: AppSettings
+  sites: SiteConfig[]
+  running: boolean
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>
+  onToggleSiteAutoCheckin: (siteId: string, autoCheckin: boolean) => Promise<void>
+  onToggleSitesAutoCheckin: (siteIds: string[], autoCheckin: boolean) => Promise<void>
   onClearBrowserCache: (scope: 'all' | 'cookies') => Promise<void>
   onRefreshSnapshot: () => Promise<void>
 }
 
 export function SettingsView({
   settings,
+  sites,
+  running,
   onUpdateSettings,
+  onToggleSiteAutoCheckin,
+  onToggleSitesAutoCheckin,
   onClearBrowserCache,
   onRefreshSnapshot
 }: SettingsViewProps) {
@@ -35,7 +43,11 @@ export function SettingsView({
       <div className="settings-stack">
         <ScheduleSettingsSection
           settings={settings}
+          sites={sites}
+          running={running}
           onUpdateSettings={onUpdateSettings}
+          onToggleSiteAutoCheckin={onToggleSiteAutoCheckin}
+          onToggleSitesAutoCheckin={onToggleSitesAutoCheckin}
           onFlash={flash}
         />
 

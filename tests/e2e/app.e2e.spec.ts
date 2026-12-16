@@ -1364,6 +1364,49 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     await mainPage.getByTestId('btn-reset-empty-search').click()
     await expect(searchInput).toHaveValue('')
     await expect(mainPage.getByTestId(`site-row-${modalTermsSite.id}`)).toBeVisible()
+
+    // 7i. Per-site autoCheckin switch in Settings + SiteDrawer sync + Workspace "不自动" badge
+    await mainPage.getByRole('tab', { name: '定时与设置' }).click()
+    await expect(mainPage.getByTestId('auto-checkin-scope-section')).toBeVisible()
+    const pwdAutoToggle = mainPage.getByTestId(`toggle-auto-checkin-${passwordSiteId}`)
+    await expect(pwdAutoToggle).toHaveAttribute('aria-checked', 'true')
+    await pwdAutoToggle.click()
+    await expect(pwdAutoToggle).toHaveAttribute('aria-checked', 'false')
+
+    await mainPage.getByRole('tab', { name: '站点工作台' }).click()
+    await expect(mainPage.getByTestId(`site-no-auto-badge-${passwordSiteId}`)).toHaveText('不自动')
+    await expect(mainPage.getByTestId(`btn-run-single-${passwordSiteId}`)).toBeEnabled()
+
+    // Quick search finds excluded sites by "不自动"
+    await searchInput.fill('不自动')
+    await expect(mainPage.getByTestId(`site-row-${passwordSiteId}`)).toBeVisible()
+    await expect(mainPage.getByTestId(`site-row-${modalTermsSite.id}`)).toBeHidden()
+    await mainPage.getByTestId('btn-clear-site-search').click()
+
+    // Verify SiteDrawer reflects autoCheckin=false and toggling back ON clears the badge
+    await mainPage
+      .getByTestId(`site-row-${passwordSiteId}`)
+      .getByRole('button', { name: /编辑/ })
+      .click()
+    await expect(mainPage.getByTestId('site-drawer')).toBeVisible()
+    const drawerAutoCheck = mainPage.getByTestId('checkbox-auto-checkin')
+    await expect(drawerAutoCheck).not.toBeChecked()
+    await drawerAutoCheck.check()
+    await mainPage.getByTestId('btn-save-site').click()
+    await expect(mainPage.getByTestId('site-drawer')).toBeHidden()
+    await expect(mainPage.getByTestId(`site-no-auto-badge-${passwordSiteId}`)).toHaveCount(0)
+
+    // Leave accordionSite excluded so Test 8 also audits both the "不自动" badge & Settings excluded card visually
+    await mainPage.getByRole('tab', { name: '定时与设置' }).click()
+    await mainPage.getByTestId(`toggle-auto-checkin-${accordionSite.id}`).click()
+    await expect(mainPage.getByTestId(`toggle-auto-checkin-${accordionSite.id}`)).toHaveAttribute(
+      'aria-checked',
+      'false'
+    )
+    await mainPage.getByRole('tab', { name: '站点工作台' }).click()
+    await expect(mainPage.getByTestId(`site-no-auto-badge-${accordionSite.id}`)).toHaveText(
+      '不自动'
+    )
   })
 
   test('8. Visual & design specification verification across 1200x780 and 960x640', async () => {

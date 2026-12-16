@@ -413,6 +413,106 @@
   border-bottom: none;
 }
 
+.setting-row-block {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--border-divider);
+}
+
+.setting-row-block:last-child {
+  border-bottom: none;
+}
+
+.auto-checkin-scope-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.auto-checkin-count {
+  margin-left: 8px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.auto-checkin-scope-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.auto-checkin-scope-search {
+  width: 170px;
+  padding: 6px 10px;
+  font-size: var(--text-sm);
+}
+
+.auto-checkin-site-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  max-height: 300px;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.auto-checkin-site-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--surface-tile-alt);
+  min-width: 0;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.auto-checkin-site-item.is-excluded {
+  border-color: var(--status-warn-border);
+  background-color: var(--status-warn-bg);
+}
+
+.auto-checkin-site-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.auto-checkin-site-name {
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auto-checkin-site-meta {
+  font-size: var(--text-sm);
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auto-checkin-empty {
+  font-size: var(--text-sm);
+  color: var(--text-tertiary);
+  margin: 0;
+}
+
 .setting-copy {
   display: flex;
   flex-direction: column;
@@ -542,5 +642,8 @@
   }
   .health-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .auto-checkin-site-list {
+    grid-template-columns: 1fr;
   }
 }

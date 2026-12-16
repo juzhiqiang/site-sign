@@ -95,6 +95,24 @@ export function registerIpcHandlers(deps: {
     return updated
   })
 
+  handle(IPC_CHANNELS.TOGGLE_SITE_AUTO_CHECKIN, (_e, siteId: string, autoCheckin: boolean) => {
+    const updated = repo.toggleSiteAutoCheckin(siteId, autoCheckin)
+    if (!autoCheckin) orchestrator.removeSkippedSite(siteId)
+    onTrayRefresh()
+    return updated
+  })
+
+  handle(IPC_CHANNELS.TOGGLE_SITES_AUTO_CHECKIN, (_e, siteIds: string[], autoCheckin: boolean) => {
+    const updated = repo.toggleSitesAutoCheckin(siteIds, autoCheckin)
+    if (!autoCheckin) {
+      for (const siteId of siteIds) {
+        orchestrator.removeSkippedSite(siteId)
+      }
+    }
+    onTrayRefresh()
+    return updated
+  })
+
   handle(IPC_CHANNELS.UPDATE_SETTINGS, (_e, patch: Partial<AppSettings>) => {
     const updated = repo.updateSettings(patch)
     if (typeof patch.openAtLogin === 'boolean' && app.isPackaged) {

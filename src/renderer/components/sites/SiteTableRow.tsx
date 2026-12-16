@@ -2,7 +2,7 @@ import { memo } from 'react'
 import { AlertTriangle, Check, ExternalLink, Pencil, Play, Trash2 } from 'lucide-react'
 import { formatLocalTimeWithSeconds } from '../../../shared/date'
 import type { SiteHealthSummary } from '../../../shared/health-utils'
-import { aggregateSiteDailyStatus, hasAutoCheckinTarget } from '../../../shared/site-utils'
+import { aggregateSiteDailyStatus, hasAutoCapableAccount } from '../../../shared/site-utils'
 import type { ActiveRunState, SiteConfig, SiteDailyStatus } from '../../../shared/types'
 import { getAuthTypeLabel, getSiteStatusMeta, getVerificationBadge } from '../status-meta'
 
@@ -132,10 +132,8 @@ function SiteTableRowInner({
     !isRunningThis && (effectiveStatus === 'success' || effectiveStatus === 'already_signed')
       ? getVerificationBadge(record?.verification)
       : null
-  const isManual =
-    site.accounts && site.accounts.length > 0
-      ? !hasAutoCheckinTarget({ ...site, enabled: true })
-      : site.authType === 'manual'
+  const isManual = !hasAutoCapableAccount(site)
+  const isExcludedFromAuto = !isManual && site.autoCheckin === false
   const isDone = effectiveStatus === 'success' || effectiveStatus === 'already_signed'
 
   const rowClassName =
@@ -178,15 +176,28 @@ function SiteTableRowInner({
           <span className="site-cell-name">{site.name}</span>
           <span className="site-cell-url">{site.checkinUrl || site.siteUrl}</span>
         </button>
-        {hasFailStreak && health && (
-          <span
-            className="health-streak-pill danger tabular"
-            title={`近 7 天连续失败 ${health.consecutiveFailures} 次${health.lastFailureReason ? `: ${health.lastFailureReason}` : ''}`}
-            data-testid={`health-streak-badge-${site.id}`}
-          >
-            <AlertTriangle size={12} strokeWidth={2.2} />
-            连败 {health.consecutiveFailures} 次
-          </span>
+        {(hasFailStreak || isExcludedFromAuto) && (
+          <div className="site-inline-badges">
+            {isExcludedFromAuto && (
+              <span
+                className="site-no-auto-badge"
+                title="已设为不参与定时自动签到与一键全部签到，仍可手动单点签到或勾选运行"
+                data-testid={`site-no-auto-badge-${site.id}`}
+              >
+                不自动
+              </span>
+            )}
+            {hasFailStreak && health && (
+              <span
+                className="health-streak-pill danger tabular"
+                title={`近 7 天连续失败 ${health.consecutiveFailures} 次${health.lastFailureReason ? `: ${health.lastFailureReason}` : ''}`}
+                data-testid={`health-streak-badge-${site.id}`}
+              >
+                <AlertTriangle size={12} strokeWidth={2.2} />
+                连败 {health.consecutiveFailures} 次
+              </span>
+            )}
+          </div>
         )}
       </td>
       <td>

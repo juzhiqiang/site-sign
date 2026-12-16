@@ -231,6 +231,7 @@ function isStoredSite(value: unknown): boolean {
   )
     return false
   return (
+    optional(value, 'autoCheckin', isBoolean) &&
     optionalTexts(value, ['partition', 'sessionScope', 'notes']) &&
     ['loginUrl', 'checkinUrl'].every((key) =>
       optional(value, key, (url) => typeof url === 'string' && (!url || isHttpOrHttpsUrl(url)))
@@ -625,6 +626,7 @@ export class AppRepository {
       checkinUrl: trimmedCheckinUrl,
       authType: input.authType,
       enabled: input.enabled,
+      autoCheckin: input.autoCheckin === false ? false : undefined,
       sessionScope,
       partition: input.partition?.trim() || undefined,
       cfAutoWaitSeconds: input.cfAutoWaitSeconds,
@@ -729,6 +731,37 @@ export class AppRepository {
     writeJsonAtomic(this.sitesPath, next, false, true)
     this.sites = next
     return this.sanitizeSiteForRenderer(this.sites[idx])
+  }
+
+  toggleSiteAutoCheckin(siteId: string, autoCheckin: boolean): SiteConfig {
+    const idx = this.sites.findIndex((s) => s.id === siteId)
+    if (idx < 0) throw new Error(`站点不存在: ${siteId}`)
+    const normalized = autoCheckin ? undefined : false
+    const next = this.sites.map((site, index) =>
+      index === idx
+        ? { ...site, autoCheckin: normalized, updatedAt: new Date().toISOString() }
+        : site
+    )
+    writeJsonAtomic(this.sitesPath, next, false, true)
+    this.sites = next
+    return this.sanitizeSiteForRenderer(this.sites[idx])
+  }
+
+  toggleSitesAutoCheckin(siteIds: string[], autoCheckin: boolean): SiteConfig[] {
+    const ids = new Set(siteIds)
+    const existingIds = new Set(this.sites.map((site) => site.id))
+    if (siteIds.some((id) => !existingIds.has(id)))
+      throw new Error('部分站点已不存在，请刷新列表')
+    const normalized = autoCheckin ? undefined : false
+    const now = new Date().toISOString()
+    const next = this.sites.map((site) =>
+      ids.has(site.id) ? { ...site, autoCheckin: normalized, updatedAt: now } : site
+    )
+    writeJsonAtomic(this.sitesPath, next, false, true)
+    this.sites = next
+    return next
+      .filter((site) => ids.has(site.id))
+      .map((site) => this.sanitizeSiteForRenderer(site))
   }
 
   getSettings(): AppSettings {
@@ -1001,6 +1034,7 @@ export class AppRepository {
       checkinUrl: s.checkinUrl,
       authType: s.authType,
       enabled: s.enabled,
+      autoCheckin: s.autoCheckin,
       sessionScope: s.sessionScope,
       partition: s.partition,
       cfAutoWaitSeconds: s.cfAutoWaitSeconds,
@@ -1081,6 +1115,7 @@ export class AppRepository {
           checkinUrl: item.checkinUrl,
           authType: item.authType,
           enabled: item.enabled ?? true,
+          autoCheckin: item.autoCheckin,
           sessionScope: item.sessionScope,
           partition: item.partition,
           cfAutoWaitSeconds: item.cfAutoWaitSeconds,

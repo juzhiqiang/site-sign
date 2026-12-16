@@ -17,7 +17,11 @@ import type {
   StepLogEntry
 } from '../../shared/types'
 import { getPartitionForSite } from '../../shared/session-utils'
-import { countConsecutiveSiteFaultDays, isHttpOrHttpsUrl } from '../../shared/site-utils'
+import {
+  countConsecutiveSiteFaultDays,
+  hasAutoCheckinTarget,
+  isHttpOrHttpsUrl
+} from '../../shared/site-utils'
 import type { AppRepository } from '../storage/repository'
 import type { SiteExecutionContext } from './site-executor'
 
@@ -313,13 +317,7 @@ export class CheckinOrchestrator {
   }
 
   async runAll(trigger: RunRecord['trigger'] = 'manual_all'): Promise<RunRecord | null> {
-    const sites = this.repo.getSitesRaw().filter((s) => {
-      if (!s.enabled) return false
-      if (s.accounts && s.accounts.length > 0) {
-        return s.accounts.some((a) => a.enabled && a.authType !== 'manual')
-      }
-      return s.authType !== 'manual'
-    })
+    const sites = this.repo.getSitesRaw().filter((s) => hasAutoCheckinTarget(s))
     return await this.runSites(sites, trigger, { resetSkipped: true, resetManualQueue: false })
   }
 

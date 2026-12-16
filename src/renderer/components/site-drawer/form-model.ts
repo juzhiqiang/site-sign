@@ -37,6 +37,7 @@ export interface DrawerFormState {
   checkinUrl: string
   authType: AuthType
   enabled: boolean
+  autoCheckin: boolean
   sessionScope: SessionScope
   sitePartition: string
   cfAutoWaitSeconds: string
@@ -125,6 +126,7 @@ export function buildFormFromTemplate(
     checkinUrl: blankIdentityFields ? '' : (tpl.checkinUrl ?? ''),
     authType: tpl.authType,
     enabled: tpl.enabled,
+    autoCheckin: tpl.autoCheckin !== false,
     sessionScope: tpl.sessionScope ?? 'shared',
     sitePartition: tpl.partition ?? '',
     cfAutoWaitSeconds: tpl.cfAutoWaitSeconds ? String(tpl.cfAutoWaitSeconds) : '',
@@ -216,6 +218,7 @@ export function buildInitialFormState(
       checkinUrl: editingSite.checkinUrl ?? '',
       authType: editingSite.authType,
       enabled: editingSite.enabled,
+      autoCheckin: editingSite.autoCheckin !== false,
       sessionScope: editingSite.sessionScope ?? 'shared',
       sitePartition: editingSite.partition ?? '',
       cfAutoWaitSeconds: editingSite.cfAutoWaitSeconds ? String(editingSite.cfAutoWaitSeconds) : '',
@@ -488,6 +491,7 @@ export function validateAndBuildSitePayload(
     checkinUrl: form.checkinUrl.trim() || undefined,
     authType: form.authType,
     enabled: form.enabled,
+    autoCheckin: form.authType === 'manual' ? undefined : form.autoCheckin,
     sessionScope:
       form.authType === 'linuxdo' || form.authType === 'github' ? 'shared' : form.sessionScope,
     partition: form.sitePartition.trim() || undefined,

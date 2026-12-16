@@ -299,6 +299,32 @@
   white-space: nowrap;
 }
 
+.site-inline-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.site-inline-badges .health-streak-pill {
+  margin-top: 0;
+}
+
+.site-no-auto-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--status-warn-border);
+  background-color: var(--status-warn-bg);
+  color: var(--status-warn-fg);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
 .auth-plain {
   font-size: var(--text-body);
   color: var(--text-primary);

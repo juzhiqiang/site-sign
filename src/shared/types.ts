@@ -188,6 +188,8 @@ export interface SiteConfig {
   checkinUrl?: string
   authType: AuthType
   enabled: boolean
+  /** Whether this site participates in scheduled / catch-up / Run All automatic check-in (default: true) */
+  autoCheckin?: boolean
   sessionScope?: SessionScope
   /** Optional explicit partition override (e.g. persist:ag-github) */
   partition?: string
@@ -219,6 +221,8 @@ export interface SiteUpsertInput {
   checkinUrl?: string
   authType: AuthType
   enabled: boolean
+  /** Whether this site participates in scheduled / catch-up / Run All automatic check-in (default: true) */
+  autoCheckin?: boolean
   sessionScope?: SessionScope
   partition?: string
   cfAutoWaitSeconds?: number

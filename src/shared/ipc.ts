@@ -18,6 +18,8 @@ export const IPC_CHANNELS = {
   UPSERT_SITE: 'sitesign:upsert-site',
   DELETE_SITE: 'sitesign:delete-site',
   TOGGLE_SITE: 'sitesign:toggle-site',
+  TOGGLE_SITE_AUTO_CHECKIN: 'sitesign:toggle-site-auto-checkin',
+  TOGGLE_SITES_AUTO_CHECKIN: 'sitesign:toggle-sites-auto-checkin',
   UPDATE_SETTINGS: 'sitesign:update-settings',
   CHECK_IDENTITY: 'sitesign:check-identity',
   CHECK_ALL_IDENTITIES: 'sitesign:check-all-identities',
@@ -60,6 +62,8 @@ export interface SiteSignApi {
   upsertSite(input: SiteUpsertInput): Promise<SiteConfig>
   deleteSite(siteId: string): Promise<void>
   toggleSite(siteId: string, enabled: boolean): Promise<SiteConfig>
+  toggleSiteAutoCheckin(siteId: string, autoCheckin: boolean): Promise<SiteConfig>
+  toggleSitesAutoCheckin(siteIds: string[], autoCheckin: boolean): Promise<SiteConfig[]>
   updateSettings(patch: Partial<AppSettings>): Promise<AppSettings>
   checkIdentity(provider: IdentityProvider): Promise<IdentityState>
   checkAllIdentities(): Promise<Record<IdentityProvider, IdentityState>>

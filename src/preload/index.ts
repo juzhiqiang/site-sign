@@ -7,6 +7,10 @@ const api: SiteSignApi = {
   upsertSite: (input) => ipcRenderer.invoke(IPC_CHANNELS.UPSERT_SITE, input),
   deleteSite: (siteId) => ipcRenderer.invoke(IPC_CHANNELS.DELETE_SITE, siteId),
   toggleSite: (siteId, enabled) => ipcRenderer.invoke(IPC_CHANNELS.TOGGLE_SITE, siteId, enabled),
+  toggleSiteAutoCheckin: (siteId, autoCheckin) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TOGGLE_SITE_AUTO_CHECKIN, siteId, autoCheckin),
+  toggleSitesAutoCheckin: (siteIds, autoCheckin) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TOGGLE_SITES_AUTO_CHECKIN, siteIds, autoCheckin),
   updateSettings: (patch) => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_SETTINGS, patch),
   checkIdentity: (provider) => ipcRenderer.invoke(IPC_CHANNELS.CHECK_IDENTITY, provider),
   checkAllIdentities: () => ipcRenderer.invoke(IPC_CHANNELS.CHECK_ALL_IDENTITIES),

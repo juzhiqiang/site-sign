@@ -148,6 +148,23 @@ export function BasicInfoSection({
             </div>
           )}
         </div>
+
+        {form.authType !== 'manual' && (
+          <div className="field">
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={form.autoCheckin}
+                onChange={(e) => onPatch({ autoCheckin: e.target.checked })}
+                data-testid="checkbox-auto-checkin"
+              />
+              <span>参与自动签到（定时任务、漏签补跑与一键全部签到）</span>
+            </label>
+            <span className="field-hint">
+              关闭后站点保持启用状态，仅不参与自动批量执行，仍可手动单点签到或勾选运行。
+            </span>
+          </div>
+        )}
       </div>
     </>
   )

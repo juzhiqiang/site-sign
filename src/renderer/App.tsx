@@ -334,6 +334,7 @@ export function App() {
       checkinUrl: site.checkinUrl,
       authType: site.authType,
       enabled: site.enabled,
+      autoCheckin: site.autoCheckin,
       sessionScope: site.sessionScope,
       partition: site.partition,
       cfAutoWaitSeconds: site.cfAutoWaitSeconds,
@@ -509,7 +510,11 @@ export function App() {
         {activeView === 'settings' && (
           <SettingsView
             settings={snapshot.settings}
+            sites={snapshot.sites}
+            running={interfaceRun.running}
             onUpdateSettings={store.updateSettings}
+            onToggleSiteAutoCheckin={store.toggleSiteAutoCheckin}
+            onToggleSitesAutoCheckin={store.toggleSitesAutoCheckin}
             onClearBrowserCache={store.clearBrowserCache}
             onRefreshSnapshot={store.refreshSnapshot}
           />

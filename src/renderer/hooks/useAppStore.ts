@@ -406,6 +406,35 @@ export function useAppStore() {
     [performAction]
   )
 
+  const toggleSiteAutoCheckin = useCallback(
+    async (siteId: string, autoCheckin: boolean) => {
+      await performAction(async () => {
+        const updated = await window.siteSignApi.toggleSiteAutoCheckin(siteId, autoCheckin)
+        setSnapshot((prev) =>
+          prev
+            ? { ...prev, sites: prev.sites.map((s) => (s.id === updated.id ? updated : s)) }
+            : prev
+        )
+      })
+    },
+    [performAction]
+  )
+
+  const toggleSitesAutoCheckin = useCallback(
+    async (siteIds: string[], autoCheckin: boolean) => {
+      await performAction(async () => {
+        const updatedList = await window.siteSignApi.toggleSitesAutoCheckin(siteIds, autoCheckin)
+        const byId = new Map(updatedList.map((s) => [s.id, s]))
+        setSnapshot((prev) =>
+          prev
+            ? { ...prev, sites: prev.sites.map((s) => byId.get(s.id) ?? s) }
+            : prev
+        )
+      })
+    },
+    [performAction]
+  )
+
   const updateSettings = useCallback(async (patch: Partial<AppSettings>) => {
     const updated = await window.siteSignApi.updateSettings(patch)
     setSnapshot((prev) =>
@@ -570,6 +599,8 @@ export function useAppStore() {
     upsertSite,
     deleteSite,
     toggleSite,
+    toggleSiteAutoCheckin,
+    toggleSitesAutoCheckin,
     updateSettings,
     checkIdentity,
     openIdentityLogin,
