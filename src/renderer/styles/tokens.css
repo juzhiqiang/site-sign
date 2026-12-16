@@ -3,28 +3,28 @@
 
   /* Apple Desktop Frosted Glass & Ceramic Material System */
   --bg-canvas: light-dark(#eef1f7, #08090e);
-  --bg-ambient-1: light-dark(rgba(0, 113, 227, 0.115), rgba(41, 151, 255, 0.18));
-  --bg-ambient-2: light-dark(rgba(99, 102, 241, 0.08), rgba(94, 92, 230, 0.14));
-  --bg-ambient-3: light-dark(rgba(56, 189, 248, 0.07), rgba(48, 176, 199, 0.095));
+  --bg-ambient-1: light-dark(rgba(0, 113, 227, 0.085), rgba(41, 151, 255, 0.12));
+  --bg-ambient-2: light-dark(rgba(99, 102, 241, 0.055), rgba(94, 92, 230, 0.085));
+  --bg-ambient-3: light-dark(rgba(56, 189, 248, 0.045), rgba(48, 176, 199, 0.06));
 
-  /* Dedicated Frosted Glass Floating Bar Tokens (topbar, floating identity strip, toolbars, drawer chrome) */
-  --glass-bar-bg: light-dark(rgba(255, 255, 255, 0.58), rgba(22, 25, 34, 0.56));
-  --glass-bar-bg-strong: light-dark(rgba(252, 253, 255, 0.68), rgba(20, 23, 31, 0.66));
-  --glass-bar-border: light-dark(rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0.14));
-  --glass-bar-outer-ring: light-dark(rgba(15, 23, 42, 0.08), rgba(255, 255, 255, 0.08));
+  /* Dedicated Frosted Glass Surface Tokens (calibrated opacity so scrolled content diffuses cleanly) */
+  --glass-bar-bg: light-dark(rgba(255, 255, 255, 0.8), rgba(22, 25, 34, 0.8));
+  --glass-bar-bg-strong: light-dark(rgba(252, 253, 255, 0.88), rgba(24, 28, 38, 0.88));
+  --glass-bar-border: light-dark(rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.12));
+  --glass-bar-outer-ring: light-dark(rgba(15, 23, 42, 0.07), rgba(255, 255, 255, 0.06));
 
   /* Layered Frosted & Ceramic Surfaces */
-  --surface-chrome: light-dark(rgba(252, 253, 255, 0.64), rgba(14, 16, 23, 0.62));
-  --surface-elevated: light-dark(rgba(255, 255, 255, 0.86), rgba(24, 27, 35, 0.82));
+  --surface-chrome: light-dark(rgba(246, 248, 252, 0.8), rgba(14, 16, 23, 0.8));
+  --surface-elevated: light-dark(rgba(255, 255, 255, 0.92), rgba(24, 27, 35, 0.9));
   --surface-elevated-solid: light-dark(#ffffff, #181b23);
   --surface-tile: light-dark(#ffffff, #1e212a);
-  --surface-tile-alt: light-dark(rgba(246, 248, 252, 0.72), rgba(28, 31, 41, 0.68));
+  --surface-tile-alt: light-dark(rgba(245, 247, 251, 0.92), rgba(28, 31, 41, 0.9));
   --surface-subtle: light-dark(rgba(15, 23, 42, 0.052), rgba(255, 255, 255, 0.065));
-  --surface-control: light-dark(rgba(255, 255, 255, 0.82), rgba(38, 42, 54, 0.78));
+  --surface-control: light-dark(rgba(255, 255, 255, 0.86), rgba(38, 42, 54, 0.84));
   --surface-hover: light-dark(rgba(15, 23, 42, 0.05), rgba(255, 255, 255, 0.085));
   --surface-row-hover: light-dark(rgba(0, 102, 204, 0.036), rgba(41, 151, 255, 0.07));
-  --surface-drawer: light-dark(rgba(252, 253, 255, 0.86), rgba(18, 20, 28, 0.84));
-  --surface-scrim: light-dark(rgba(15, 23, 42, 0.24), rgba(0, 0, 0, 0.56));
+  --surface-drawer: light-dark(rgba(250, 251, 254, 0.92), rgba(18, 20, 28, 0.9));
+  --surface-scrim: light-dark(rgba(15, 23, 42, 0.26), rgba(0, 0, 0, 0.58));
 
   /* Hairlines & Specular Rim Edges */
   --border-subtle: light-dark(rgba(15, 23, 42, 0.085), rgba(255, 255, 255, 0.1));
@@ -79,6 +79,11 @@
   --status-neutral-bg: light-dark(rgba(100, 116, 139, 0.1), rgba(142, 142, 147, 0.16));
   --status-neutral-border: light-dark(rgba(100, 116, 139, 0.2), rgba(142, 142, 147, 0.26));
 
+  --banner-warn-bg: light-dark(rgba(255, 249, 236, 0.9), rgba(46, 36, 14, 0.86));
+  --banner-danger-bg: light-dark(rgba(254, 242, 242, 0.9), rgba(50, 18, 22, 0.86));
+  --banner-success-bg: light-dark(rgba(240, 253, 245, 0.9), rgba(16, 44, 28, 0.86));
+  --banner-info-bg: light-dark(rgba(240, 247, 255, 0.9), rgba(16, 34, 54, 0.86));
+
   /* Scrollbars */
   --scrollbar-thumb: light-dark(#b8bec8, #484c57);
   --scrollbar-track: transparent;
@@ -110,9 +115,9 @@
   --dur-drawer: 320ms;
 
   /* Translucent Material Blur */
-  --blur-chrome: saturate(200%) blur(26px);
-  --blur-glass: saturate(210%) blur(28px);
-  --blur-sheet: saturate(175%) blur(20px);
+  --blur-chrome: saturate(175%) blur(22px);
+  --blur-glass: saturate(175%) blur(20px);
+  --blur-sheet: saturate(160%) blur(16px);
   --blur-scrim: blur(8px);
 }
 
@@ -154,6 +159,10 @@
     --surface-chrome: light-dark(#f5f5f7, #0e1016);
     --surface-elevated: light-dark(#ffffff, #181b23);
     --surface-drawer: light-dark(#ffffff, #14161d);
+    --banner-warn-bg: light-dark(#fff9ec, #2e240e);
+    --banner-danger-bg: light-dark(#fef2f2, #321216);
+    --banner-success-bg: light-dark(#f0fdf5, #102c1c);
+    --banner-info-bg: light-dark(#f0f7ff, #102236);
     --blur-chrome: none;
     --blur-glass: none;
     --blur-sheet: none;

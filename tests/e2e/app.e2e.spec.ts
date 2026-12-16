@@ -75,6 +75,10 @@ async function assertDesignSpecOnPage(page: Page, label: string): Promise<void> 
 
     const topbar = document.querySelector('.topbar') as HTMLElement | null
     const topbarHeight = topbar ? topbar.getBoundingClientRect().height : 0
+    const reducedTransparency = window.matchMedia('(prefers-reduced-transparency: reduce)').matches
+    const topbarBackdrop = topbar ? window.getComputedStyle(topbar).backdropFilter : ''
+    const shellBand = document.querySelector('.shell-band') as HTMLElement | null
+    const shellBandPosition = shellBand ? window.getComputedStyle(shellBand).position : 'static'
     const navTabs = Array.from(document.querySelectorAll('.nav-tab')) as HTMLElement[]
     const navTops = navTabs.map((el) => Math.round(el.getBoundingClientRect().top))
     const navSingleLine = navTops.length > 0 && navTops.every((t) => Math.abs(t - navTops[0]) <= 2)
@@ -111,6 +115,9 @@ async function assertDesignSpecOnPage(page: Page, label: string): Promise<void> 
       overflow,
       tableOverflow,
       topbarHeight,
+      reducedTransparency,
+      topbarBackdrop,
+      shellBandPosition,
       navSingleLine,
       smallFontViolations,
       hasEmDash,
@@ -121,6 +128,11 @@ async function assertDesignSpecOnPage(page: Page, label: string): Promise<void> 
   expect(audit.overflow, `${label}: horizontal overflow`).toBeLessThanOrEqual(0)
   expect(audit.tableOverflow, `${label}: table horizontal overflow`).toBeLessThanOrEqual(0)
   expect(audit.topbarHeight, `${label}: topbar single-line height`).toBeLessThanOrEqual(62)
+  if (!audit.reducedTransparency) {
+    expect(audit.topbarBackdrop, `${label}: topbar frosted glass blur active`).toContain('blur(')
+  }
+  expect(audit.shellBandPosition, `${label}: shell-band does not stack sticky over content`).not.toBe('sticky')
+  expect(audit.shellBandPosition, `${label}: shell-band is not fixed over content`).not.toBe('fixed')
   expect(audit.navSingleLine, `${label}: nav tabs single line`).toBe(true)
   expect(audit.smallFontViolations, `${label}: font-size >= 13px`).toEqual([])
   expect(audit.hasEmDash, `${label}: zero em-dash`).toBe(false)

@@ -6,6 +6,7 @@
 
 html {
   height: 100%;
+  scroll-padding-top: 64px;
   accent-color: var(--accent-primary);
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
