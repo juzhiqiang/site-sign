@@ -2,6 +2,15 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.7.1] - 2026-12-17
+
+### Fixed
+- **严格遵循 [design.md](design.md) 重塑全界面视觉体系并建立静态与运行时防回归守卫**：
+  - **纯正中性材质与色彩对齐**：将全站 Token（[tokens.css](src/renderer/styles/tokens.css)）重构为两层语义体系，浅色模式对齐 Parchment 画布（`#f5f5f7`）+ Pure White 卡片（`#ffffff`）+ Pearl 按钮（`#fafafc`）+ Hairline（`#e0e0e0`），深色模式对齐 Pure Black 画布（`#000000`）+ 中性深灰微阶瓦片（`#252527` / `#272729` / `#2a2a2c`），移除偏蓝灰背景色调；单品牌交互色严格收敛为 Action Blue（`#0066cc`）、Focus Blue（`#0071e3`）与仅用于深色表面的 Sky Link Blue（`#2997ff`），同时补充 `@media (forced-colors: active)` 高对比度系统色适配；
+  - **清除全站装饰性渐变与界面投影**：移除 `body` 径向环境光晕、主按钮/开关/进度条/身份条/内置浏览器工具栏及 [BrandIcon.tsx](src/renderer/components/BrandIcon.tsx) 中的全部装饰性渐变；彻底移除顶栏、卡片、按钮、输入框与胶囊上的投影，仅在日志失败截图证据 `.evidence-img` 保留规范唯一的产品图像投影（`3px 5px 30px 0 rgba(0, 0, 0, 0.22)`），并将顶栏精确校准为 52px `sub-nav-frosted`（`saturate(180%) blur(20px)`）；
+  - **统一字重阶梯、圆角语法与跨视图组件状态**：全站清除违规 `font-weight: 500`（严格遵守 `300 / 400 / 600 / 700` 阶梯）与非标准圆角（如 `14px`），统一全部搜索输入为 Pill（`9999px`）、卡片为 `18px`、次按钮为 `11px`、顶栏与筛选分段为统一平面胶囊轨道；修复日志视图分段按钮图标与文案贴靠、960px 窄窗设置页横栏多余滚动条与抽屉半透明透字问题；工作台批量操作栏（[SitesWorkspace.tsx](src/renderer/components/sites/SitesWorkspace.tsx)）改为勾选站点后按需浮现，释放主列表首屏视野；
+  - **防回归守卫**：新增 [design-spec-css.test.ts](tests/unit/design-spec-css.test.ts) 与 E2E 运行时断言（[app.e2e.spec.ts](tests/e2e/app.e2e.spec.ts)），自动拦截渐变、违规投影、字重 `500` 与非规范圆角回归。
+
 ## [1.7.0] - 2026-12-17
 
 ### Added
