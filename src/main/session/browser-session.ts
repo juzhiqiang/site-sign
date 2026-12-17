@@ -36,13 +36,19 @@ export function configureGlobalBrowserIdentity(): void {
   })
 }
 
+const SAFE_WEB_PERMISSIONS = new Set(['clipboard-sanitized-write'])
+
 export function getConfiguredBrowserSession(partition: string = SHARED_BROWSER_PARTITION): Session {
   const ses = session.fromPartition(partition)
   if (!configuredPartitions.has(partition)) {
     const cleanUa = buildCleanUserAgent(ses.getUserAgent(), process.versions.chrome)
     ses.setUserAgent(cleanUa, DEFAULT_ACCEPT_LANGUAGES)
-    ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
-    ses.setPermissionCheckHandler(() => false)
+    ses.setPermissionRequestHandler((_contents, permission, callback) =>
+      callback(SAFE_WEB_PERMISSIONS.has(permission))
+    )
+    ses.setPermissionCheckHandler((_contents, permission) =>
+      SAFE_WEB_PERMISSIONS.has(permission)
+    )
     configuredPartitions.add(partition)
   }
   return ses

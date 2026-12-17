@@ -23,5 +23,38 @@ describe('IPC boundary', () => {
     expect(() => validateIpcArguments(IPC_CHANNELS.CHECK_FOR_UPDATES, [])).not.toThrow()
     expect(() => validateIpcArguments(IPC_CHANNELS.DOWNLOAD_UPDATE, ['https://evil'])).toThrow()
     expect(() => validateIpcArguments(IPC_CHANNELS.INSTALL_UPDATE, ['/tmp/x'])).toThrow()
+    expect(() =>
+      validateIpcArguments(IPC_CHANNELS.EMBEDDED_BROWSER_ACTION, ['zoom_in'])
+    ).not.toThrow()
+    expect(() =>
+      validateIpcArguments(IPC_CHANNELS.EMBEDDED_BROWSER_ACTION, ['evil_cmd'])
+    ).toThrow()
+    expect(() =>
+      validateIpcArguments(IPC_CHANNELS.EMBEDDED_BROWSER_FIND, ['keyword', { forward: true }])
+    ).not.toThrow()
+    expect(() =>
+      validateIpcArguments(IPC_CHANNELS.EMBEDDED_BROWSER_FIND, ['keyword', { forward: 'yes' }])
+    ).toThrow()
+    expect(() =>
+      validateIpcArguments(IPC_CHANNELS.EMBEDDED_BROWSER_SESSION_INFO, [])
+    ).not.toThrow()
+    expect(() =>
+      validateIpcArguments(IPC_CHANNELS.EMBEDDED_BROWSER_SESSION_INFO, ['extra'])
+    ).toThrow()
+    expect(() =>
+      validateIpcArguments(IPC_CHANNELS.EMBEDDED_BROWSER_SESSION_ACTION, ['clear_site_cookies'])
+    ).not.toThrow()
+    expect(() =>
+      validateIpcArguments(IPC_CHANNELS.EMBEDDED_BROWSER_SESSION_ACTION, ['rm_rf'])
+    ).toThrow()
+    expect(() =>
+      validateIpcArguments(IPC_CHANNELS.EMBEDDED_BROWSER_RECORDING, [true])
+    ).not.toThrow()
+    expect(() =>
+      validateIpcArguments(IPC_CHANNELS.EMBEDDED_BROWSER_RECORDING_EDIT, ['undo'])
+    ).not.toThrow()
+    expect(() =>
+      validateIpcArguments(IPC_CHANNELS.EMBEDDED_BROWSER_RECORDING_EDIT, ['drop'])
+    ).toThrow()
   })
 })

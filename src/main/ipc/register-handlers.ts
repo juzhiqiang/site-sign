@@ -4,7 +4,9 @@ import { IPC_CHANNELS } from '../../shared/ipc'
 import type {
   AppSettings,
   AppSnapshot,
+  EmbeddedBrowserActionType,
   EmbeddedBrowserBounds,
+  EmbeddedBrowserSessionActionType,
   IdentityProvider,
   LiveProgressEvent,
   SiteUpsertInput
@@ -219,6 +221,8 @@ export function registerIpcHandlers(deps: {
     embeddedBrowser.openSite(site, {
       url: item.url,
       partition: item.partition,
+      accountId,
+      accountLabel: item.accountLabel,
       isManualCheckin: true,
       onManualKeywordDetected: (detectedStatus, message) => {
         recordManualCompletion({
@@ -309,10 +313,10 @@ export function registerIpcHandlers(deps: {
     })
   })
 
-  handle(IPC_CHANNELS.OPEN_SITE_BROWSER, async (_e, siteId: string) => {
+  handle(IPC_CHANNELS.OPEN_SITE_BROWSER, async (_e, siteId: string, accountId?: string) => {
     const site = repo.getSiteByIdRaw(siteId)
     if (!site) return embeddedBrowser.getState()
-    return embeddedBrowser.openSite(site)
+    return embeddedBrowser.openSite(site, accountId ? { accountId } : undefined)
   })
 
   handle(IPC_CHANNELS.EMBEDDED_BROWSER_BOUNDS, async (_e, bounds: EmbeddedBrowserBounds) => {
@@ -329,14 +333,56 @@ export function registerIpcHandlers(deps: {
 
   handle(
     IPC_CHANNELS.EMBEDDED_BROWSER_ACTION,
-    async (_e, action: 'back' | 'forward' | 'reload') => {
-      embeddedBrowser.performAction(action)
+    async (_e, action: EmbeddedBrowserActionType) => {
+      return embeddedBrowser.performAction(action)
     }
   )
 
   handle(IPC_CHANNELS.EMBEDDED_BROWSER_PICKER, async (_e, enabled: boolean) => {
     return await embeddedBrowser.setPickerActive(Boolean(enabled))
   })
+
+  handle(IPC_CHANNELS.EMBEDDED_BROWSER_HIGHLIGHT, async (_e, selector: string) => {
+    return await embeddedBrowser.highlightSelector(selector)
+  })
+
+  handle(IPC_CHANNELS.EMBEDDED_BROWSER_RECORDING, async (_e, enabled: boolean) => {
+    return await embeddedBrowser.setRecordingActive(Boolean(enabled))
+  })
+
+  handle(IPC_CHANNELS.EMBEDDED_BROWSER_RECORDING_EDIT, async (_e, action: 'undo' | 'clear') => {
+    return embeddedBrowser.editRecording(action)
+  })
+
+  handle(IPC_CHANNELS.EMBEDDED_BROWSER_SWITCH_TAB, async (_e, tabId: string) => {
+    return embeddedBrowser.switchTab(tabId)
+  })
+
+  handle(IPC_CHANNELS.EMBEDDED_BROWSER_CLOSE_TAB, async (_e, tabId: string) => {
+    return await embeddedBrowser.closeTab(tabId)
+  })
+
+  handle(
+    IPC_CHANNELS.EMBEDDED_BROWSER_FIND,
+    async (_e, query: string, options?: { forward?: boolean; findNext?: boolean }) => {
+      embeddedBrowser.findInPage(query, options)
+    }
+  )
+
+  handle(IPC_CHANNELS.EMBEDDED_BROWSER_SESSION_INFO, async () => {
+    const st = embeddedBrowser.getState()
+    const site = st.siteId ? repo.getSiteByIdRaw(st.siteId) : undefined
+    return await embeddedBrowser.getSessionInfo(site)
+  })
+
+  handle(
+    IPC_CHANNELS.EMBEDDED_BROWSER_SESSION_ACTION,
+    async (_e, action: EmbeddedBrowserSessionActionType) => {
+      const st = embeddedBrowser.getState()
+      const site = st.siteId ? repo.getSiteByIdRaw(st.siteId) : undefined
+      return await embeddedBrowser.performSessionAction(action, site)
+    }
+  )
 
   handle(IPC_CHANNELS.EMBEDDED_BROWSER_CLOSE, async () => {
     await embeddedBrowser.close()

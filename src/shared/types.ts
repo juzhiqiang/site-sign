@@ -463,19 +463,97 @@ export interface PickedElementResult {
   suggestedStep: RecipeStep
 }
 
+export interface EmbeddedBrowserTabInfo {
+  tabId: string
+  siteId: string
+  siteName: string
+  accountId?: string
+  accountLabel?: string
+  partition: string
+  url: string
+  title: string
+  loading: boolean
+  isManualCheckin?: boolean
+}
+
+export interface EmbeddedBrowserLoadError {
+  errorCode: number
+  errorDescription: string
+  validatedURL: string
+}
+
+export interface EmbeddedBrowserFindState {
+  active: boolean
+  query: string
+  activeMatchOrdinal: number
+  matches: number
+}
+
+export interface EmbeddedBrowserDownloadState {
+  fileName: string
+  state: 'progressing' | 'completed' | 'cancelled' | 'interrupted'
+  receivedBytes: number
+  totalBytes: number
+  savePath?: string
+}
+
+export interface EmbeddedBrowserSessionInfo {
+  partition: string
+  partitionLabel: string
+  siteCookieCount: number
+  hasCfClearance: boolean
+  cfClearanceExpiresAt?: string
+  otherAccountPartitionsCount: number
+}
+
+export interface SelectorHighlightResult {
+  selector: string
+  matchCount: number
+  frameCount: number
+  error?: string
+}
+
+export type EmbeddedBrowserActionType =
+  | 'back'
+  | 'forward'
+  | 'reload'
+  | 'stop'
+  | 'zoom_in'
+  | 'zoom_out'
+  | 'zoom_reset'
+  | 'devtools'
+  | 'open_external'
+
+export type EmbeddedBrowserSessionActionType =
+  | 'clear_site_cookies'
+  | 'sync_cf_clearance'
+  | 'show_download_in_folder'
+  | 'dismiss_download'
+
 export interface EmbeddedBrowserState {
   open: boolean
   visible: boolean
+  activeTabId?: string
   siteId?: string
   siteName?: string
+  accountId?: string
+  accountLabel?: string
+  partition?: string
   url: string
   title: string
   loading: boolean
   canGoBack: boolean
   canGoForward: boolean
+  zoomFactor: number
+  tabs: EmbeddedBrowserTabInfo[]
   isManualCheckin?: boolean
   pickerActive?: boolean
   lastPicked?: PickedElementResult
+  recordingActive?: boolean
+  recordedSteps?: RecipeStep[]
+  find?: EmbeddedBrowserFindState
+  loadError?: EmbeddedBrowserLoadError
+  lastDownload?: EmbeddedBrowserDownloadState
 }
 
 export interface EmbeddedBrowserBounds {

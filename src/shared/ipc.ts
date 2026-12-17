@@ -4,11 +4,15 @@ import type {
   AppUpdateState,
   BackupConflictPolicy,
   BackupPreview,
+  EmbeddedBrowserActionType,
   EmbeddedBrowserBounds,
+  EmbeddedBrowserSessionActionType,
+  EmbeddedBrowserSessionInfo,
   EmbeddedBrowserState,
   IdentityProvider,
   IdentityState,
   LiveProgressEvent,
+  SelectorHighlightResult,
   SiteConfig,
   SiteRunResult,
   SiteUpsertInput
@@ -48,6 +52,14 @@ export const IPC_CHANNELS = {
   EMBEDDED_BROWSER_NAVIGATE: 'sitesign:embedded-browser-navigate',
   EMBEDDED_BROWSER_ACTION: 'sitesign:embedded-browser-action',
   EMBEDDED_BROWSER_PICKER: 'sitesign:embedded-browser-picker',
+  EMBEDDED_BROWSER_HIGHLIGHT: 'sitesign:embedded-browser-highlight',
+  EMBEDDED_BROWSER_RECORDING: 'sitesign:embedded-browser-recording',
+  EMBEDDED_BROWSER_RECORDING_EDIT: 'sitesign:embedded-browser-recording-edit',
+  EMBEDDED_BROWSER_SWITCH_TAB: 'sitesign:embedded-browser-switch-tab',
+  EMBEDDED_BROWSER_CLOSE_TAB: 'sitesign:embedded-browser-close-tab',
+  EMBEDDED_BROWSER_FIND: 'sitesign:embedded-browser-find',
+  EMBEDDED_BROWSER_SESSION_INFO: 'sitesign:embedded-browser-session-info',
+  EMBEDDED_BROWSER_SESSION_ACTION: 'sitesign:embedded-browser-session-action',
   EMBEDDED_BROWSER_CLOSE: 'sitesign:embedded-browser-close',
   MARK_MANUAL_SIGNED: 'sitesign:mark-manual-signed',
   CLEAR_BROWSER_CACHE: 'sitesign:clear-browser-cache',
@@ -88,12 +100,25 @@ export interface SiteSignApi {
   cancelRun(): Promise<void>
   focusRunnerWindow(): Promise<void>
   openManualSite(siteId: string): Promise<void>
-  openSiteInBrowser(siteId: string): Promise<EmbeddedBrowserState>
+  openSiteInBrowser(siteId: string, accountId?: string): Promise<EmbeddedBrowserState>
   setEmbeddedBrowserBounds(bounds: EmbeddedBrowserBounds): Promise<void>
   setEmbeddedBrowserVisible(visible: boolean): Promise<void>
   navigateEmbeddedBrowser(url: string): Promise<void>
-  embeddedBrowserAction(action: 'back' | 'forward' | 'reload'): Promise<void>
+  embeddedBrowserAction(action: EmbeddedBrowserActionType): Promise<EmbeddedBrowserState>
   setEmbeddedBrowserPicker(enabled: boolean): Promise<EmbeddedBrowserState>
+  highlightEmbeddedBrowserSelector(selector: string): Promise<SelectorHighlightResult>
+  setEmbeddedBrowserRecording(enabled: boolean): Promise<EmbeddedBrowserState>
+  editEmbeddedBrowserRecording(action: 'undo' | 'clear'): Promise<EmbeddedBrowserState>
+  switchEmbeddedBrowserTab(tabId: string): Promise<EmbeddedBrowserState>
+  closeEmbeddedBrowserTab(tabId: string): Promise<EmbeddedBrowserState>
+  findInEmbeddedBrowser(
+    query: string,
+    options?: { forward?: boolean; findNext?: boolean }
+  ): Promise<void>
+  getEmbeddedBrowserSessionInfo(): Promise<EmbeddedBrowserSessionInfo | null>
+  embeddedBrowserSessionAction(
+    action: EmbeddedBrowserSessionActionType
+  ): Promise<{ ok: boolean; message: string; sessionInfo?: EmbeddedBrowserSessionInfo | null }>
   closeEmbeddedBrowser(): Promise<void>
   markManualSigned(siteId: string, alreadySigned?: boolean): Promise<void>
   clearBrowserCache(scope: 'all' | 'cookies'): Promise<void>

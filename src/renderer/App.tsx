@@ -1,7 +1,16 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { hasAutoCheckinTarget } from '../shared/site-utils'
 import { buildPreLoginStepFromPicked } from '../shared/selector-utils'
-import type { PickedElementResult, SiteConfig, SitePreset, SiteUpsertInput } from '../shared/types'
+import type {
+  EmbeddedBrowserActionType,
+  EmbeddedBrowserSessionActionType,
+  PickedElementResult,
+  PreLoginStep,
+  RecipeStep,
+  SiteConfig,
+  SitePreset,
+  SiteUpsertInput
+} from '../shared/types'
 import { ActionBanner } from './components/ActionBanner'
 import { IdentityHealthStrip } from './components/IdentityHealthStrip'
 import type { SettingsCategoryId } from './components/settings/settings-search'
@@ -106,6 +115,14 @@ export function App() {
     navigateEmbeddedBrowser,
     embeddedBrowserAction,
     setEmbeddedBrowserPicker,
+    highlightEmbeddedBrowserSelector,
+    setEmbeddedBrowserRecording,
+    editEmbeddedBrowserRecording,
+    switchEmbeddedBrowserTab,
+    closeEmbeddedBrowserTab,
+    findInEmbeddedBrowser,
+    getEmbeddedBrowserSessionInfo,
+    embeddedBrowserSessionAction,
     setEmbeddedBrowserBounds,
     downloadUpdate,
     cancelUpdateDownload,
@@ -158,8 +175,8 @@ export function App() {
   )
 
   const handleOpenSiteEmbedded = useCallback(
-    async (siteId: string): Promise<void> => {
-      await openSiteInBrowser(siteId)
+    async (siteId: string, accountId?: string): Promise<void> => {
+      await openSiteInBrowser(siteId, accountId)
       setActiveView('browser')
     },
     [openSiteInBrowser]
@@ -174,21 +191,23 @@ export function App() {
   )
 
   const embeddedOpen = Boolean(store.snapshot?.embeddedBrowser?.open)
-  const embeddedSiteId = store.snapshot?.embeddedBrowser?.siteId
+  const embeddedActiveTabId = store.snapshot?.embeddedBrowser?.activeTabId
   const prevEmbeddedOpenRef = useRef(false)
-  const prevEmbeddedSiteIdRef = useRef<string | undefined>(undefined)
+  const prevEmbeddedTabIdRef = useRef<string | undefined>(undefined)
 
   // Automatically switch to the embedded browser tab when main process opens a site (e.g. after auto-login+manual handoff)
   useEffect(() => {
     const openedNow = embeddedOpen && !prevEmbeddedOpenRef.current
     const switchedWhileOpen =
-      embeddedOpen && Boolean(embeddedSiteId) && embeddedSiteId !== prevEmbeddedSiteIdRef.current
+      embeddedOpen &&
+      Boolean(embeddedActiveTabId) &&
+      embeddedActiveTabId !== prevEmbeddedTabIdRef.current
     if (openedNow || switchedWhileOpen) {
       setActiveView('browser')
     }
     prevEmbeddedOpenRef.current = embeddedOpen
-    prevEmbeddedSiteIdRef.current = embeddedSiteId
-  }, [embeddedOpen, embeddedSiteId])
+    prevEmbeddedTabIdRef.current = embeddedActiveTabId
+  }, [embeddedOpen, embeddedActiveTabId])
 
   // Keep native WebContentsView hidden whenever drawer is open or user switches to another tab
   useEffect(() => {
@@ -302,7 +321,7 @@ export function App() {
   )
 
   const handleEmbeddedAction = useCallback(
-    (action: 'back' | 'forward' | 'reload'): void => {
+    (action: EmbeddedBrowserActionType): void => {
       void embeddedBrowserAction(action)
     },
     [embeddedBrowserAction]
@@ -313,6 +332,50 @@ export function App() {
       void setEmbeddedBrowserPicker(enabled)
     },
     [setEmbeddedBrowserPicker]
+  )
+
+  const handleToggleRecording = useCallback(
+    (enabled: boolean): void => {
+      void setEmbeddedBrowserRecording(enabled)
+    },
+    [setEmbeddedBrowserRecording]
+  )
+
+  const handleEditRecording = useCallback(
+    (action: 'undo' | 'clear'): void => {
+      void editEmbeddedBrowserRecording(action)
+    },
+    [editEmbeddedBrowserRecording]
+  )
+
+  const handleSwitchTab = useCallback(
+    (tabId: string): void => {
+      void switchEmbeddedBrowserTab(tabId)
+    },
+    [switchEmbeddedBrowserTab]
+  )
+
+  const handleCloseTab = useCallback(
+    (tabId: string): void => {
+      void closeEmbeddedBrowserTab(tabId).then((nextState) => {
+        if (!nextState.open) {
+          setActiveView('sites')
+        }
+      })
+    },
+    [closeEmbeddedBrowserTab]
+  )
+
+  const handleFindInPage = useCallback(
+    (query: string, options?: { forward?: boolean; findNext?: boolean }): void => {
+      void findInEmbeddedBrowser(query, options)
+    },
+    [findInEmbeddedBrowser]
+  )
+
+  const handleSessionAction = useCallback(
+    (action: EmbeddedBrowserSessionActionType) => embeddedBrowserSessionAction(action),
+    [embeddedBrowserSessionAction]
   )
 
   const handleBoundsChange = useCallback(
@@ -347,12 +410,58 @@ export function App() {
 
   const messageMeta = getSiteStatusMeta(store.stateMessage?.status)
 
+  const buildSiteUpsertPayload = (site: SiteConfig): SiteUpsertInput => ({
+    id: site.id,
+    name: site.name,
+    siteUrl: site.siteUrl,
+    loginUrl: site.loginUrl,
+    checkinUrl: site.checkinUrl,
+    authType: site.authType,
+    enabled: site.enabled,
+    autoCheckin: site.autoCheckin,
+    sessionScope: site.sessionScope,
+    partition: site.partition,
+    cfAutoWaitSeconds: site.cfAutoWaitSeconds,
+    notes: site.notes,
+    template: site.template,
+    loginRule: {
+      oauthButtonSelector: site.loginRule.oauthButtonSelector,
+      oauthButtonText: site.loginRule.oauthButtonText,
+      autoApproveOAuth: site.loginRule.autoApproveOAuth,
+      username: site.loginRule.username,
+      usernameSelector: site.loginRule.usernameSelector,
+      passwordSelector: site.loginRule.passwordSelector,
+      submitSelector: site.loginRule.submitSelector,
+      loggedInSelector: site.loginRule.loggedInSelector,
+      loginRedirectPatterns: site.loginRule.loginRedirectPatterns,
+      preLoginSteps: site.loginRule.preLoginSteps
+        ? site.loginRule.preLoginSteps.map((st) => ({ ...st }))
+        : undefined
+    },
+    checkinRule: { ...site.checkinRule },
+    accounts: site.accounts?.map((a) => ({
+      id: a.id,
+      label: a.label,
+      authType: a.authType,
+      partition: a.partition,
+      enabled: a.enabled,
+      username: a.username,
+      oauthButtonSelector: a.oauthButtonSelector,
+      oauthButtonText: a.oauthButtonText
+    })),
+    rules: site.rules ? { ...site.rules } : undefined,
+    verify: site.verify ? { ...site.verify } : undefined,
+    challenge: site.challenge ? { ...site.challenge } : undefined,
+    steps: site.steps ? site.steps.map((st) => ({ ...st })) : undefined
+  })
+
   const handleApplyPickedElement = async (
     siteId: string,
     target:
       | 'checkin_button'
       | 'oauth_button'
       | 'logged_in_selector'
+      | 'balance_selector'
       | 'append_step'
       | 'append_pre_login_step',
     picked: PickedElementResult
@@ -360,51 +469,7 @@ export function App() {
     const site = snapshot.sites.find((s) => s.id === siteId)
     if (!site) return
 
-    const basePayload: SiteUpsertInput = {
-      id: site.id,
-      name: site.name,
-      siteUrl: site.siteUrl,
-      loginUrl: site.loginUrl,
-      checkinUrl: site.checkinUrl,
-      authType: site.authType,
-      enabled: site.enabled,
-      autoCheckin: site.autoCheckin,
-      sessionScope: site.sessionScope,
-      partition: site.partition,
-      cfAutoWaitSeconds: site.cfAutoWaitSeconds,
-      notes: site.notes,
-      template: site.template,
-      loginRule: {
-        oauthButtonSelector: site.loginRule.oauthButtonSelector,
-        oauthButtonText: site.loginRule.oauthButtonText,
-        autoApproveOAuth: site.loginRule.autoApproveOAuth,
-        username: site.loginRule.username,
-        usernameSelector: site.loginRule.usernameSelector,
-        passwordSelector: site.loginRule.passwordSelector,
-        submitSelector: site.loginRule.submitSelector,
-        loggedInSelector: site.loginRule.loggedInSelector,
-        loginRedirectPatterns: site.loginRule.loginRedirectPatterns,
-        preLoginSteps: site.loginRule.preLoginSteps
-          ? site.loginRule.preLoginSteps.map((st) => ({ ...st }))
-          : undefined
-      },
-      checkinRule: { ...site.checkinRule },
-      accounts: site.accounts?.map((a) => ({
-        id: a.id,
-        label: a.label,
-        authType: a.authType,
-        partition: a.partition,
-        enabled: a.enabled,
-        username: a.username,
-        oauthButtonSelector: a.oauthButtonSelector,
-        oauthButtonText: a.oauthButtonText
-      })),
-      rules: site.rules ? { ...site.rules } : undefined,
-      verify: site.verify ? { ...site.verify } : undefined,
-      challenge: site.challenge ? { ...site.challenge } : undefined,
-      steps: site.steps ? site.steps.map((st) => ({ ...st })) : undefined
-    }
-
+    const basePayload = buildSiteUpsertPayload(site)
     const shortText = picked.text.trim().length <= 24 ? picked.text.trim() : ''
     if (target === 'checkin_button') {
       basePayload.checkinRule.buttonSelector = picked.selector
@@ -418,6 +483,14 @@ export function App() {
       }
     } else if (target === 'logged_in_selector') {
       basePayload.loginRule.loggedInSelector = picked.selector
+    } else if (target === 'balance_selector') {
+      basePayload.verify = {
+        ...site.verify,
+        enabled: true,
+        mode: 'dom_selector',
+        selector: picked.selector,
+        requirePositiveDelta: site.verify?.requirePositiveDelta ?? true
+      }
     } else if (target === 'append_step') {
       basePayload.checkinRule.mode = 'steps'
       basePayload.steps = [...(basePayload.steps ?? []), picked.suggestedStep]
@@ -428,6 +501,38 @@ export function App() {
       ]
     }
 
+    await store.upsertSite(basePayload)
+  }
+
+  const handleSaveRecordedSteps = async (
+    siteId: string,
+    target: 'steps' | 'preLoginSteps',
+    recorded: RecipeStep[]
+  ): Promise<void> => {
+    const site = snapshot.sites.find((s) => s.id === siteId)
+    if (!site || recorded.length === 0) return
+
+    const basePayload = buildSiteUpsertPayload(site)
+    if (target === 'steps') {
+      basePayload.checkinRule.mode = 'steps'
+      basePayload.steps = [...(basePayload.steps ?? []), ...recorded]
+    } else {
+      const converted: PreLoginStep[] = []
+      for (const st of recorded) {
+        if (st.type === 'click') {
+          converted.push({ type: 'click', selector: st.selector, text: st.text })
+        } else if (st.type === 'fill') {
+          converted.push({ type: 'fill', selector: st.selector, value: st.value })
+        } else if (st.type === 'wait') {
+          converted.push({ type: 'wait', ms: st.ms })
+        }
+      }
+      if (converted.length === 0) return
+      basePayload.loginRule.preLoginSteps = [
+        ...(basePayload.loginRule.preLoginSteps ?? []),
+        ...converted
+      ]
+    }
     await store.upsertSite(basePayload)
   }
 
@@ -526,10 +631,19 @@ export function App() {
             dailyStatus={snapshot.dailyStatus}
             onBackToSites={handleBackToSites}
             onSelectSite={handleOpenSiteEmbedded}
+            onSwitchTab={handleSwitchTab}
+            onCloseTab={handleCloseTab}
             onNavigate={handleNavigateEmbedded}
             onAction={handleEmbeddedAction}
+            onFindInPage={handleFindInPage}
             onTogglePicker={handleTogglePicker}
+            onHighlightSelector={highlightEmbeddedBrowserSelector}
+            onToggleRecording={handleToggleRecording}
+            onEditRecording={handleEditRecording}
+            onSaveRecordedSteps={handleSaveRecordedSteps}
             onApplyPicked={handleApplyPickedElement}
+            onLoadSessionInfo={getEmbeddedBrowserSessionInfo}
+            onSessionAction={handleSessionAction}
             onClose={handleCloseEmbeddedBrowser}
             onMarkManualSigned={handleMarkManualSigned}
             onBoundsChange={handleBoundsChange}

@@ -3,7 +3,9 @@ import { formatLocalDate, getNextScheduledTime } from '../../shared/date'
 import type {
   AppSettings,
   AppSnapshot,
+  EmbeddedBrowserActionType,
   EmbeddedBrowserBounds,
+  EmbeddedBrowserSessionActionType,
   IdentityProvider,
   LiveProgressEvent,
   SiteDailyStatus,
@@ -549,8 +551,8 @@ export function useAppStore() {
     await window.siteSignApi.openManualSite(siteId)
   }, [])
 
-  const openSiteInBrowser = useCallback(async (siteId: string) => {
-    const nextState = await window.siteSignApi.openSiteInBrowser(siteId)
+  const openSiteInBrowser = useCallback(async (siteId: string, accountId?: string) => {
+    const nextState = await window.siteSignApi.openSiteInBrowser(siteId, accountId)
     setSnapshot((prev) => (prev ? { ...prev, embeddedBrowser: nextState } : prev))
   }, [])
 
@@ -566,14 +568,58 @@ export function useAppStore() {
     await window.siteSignApi.navigateEmbeddedBrowser(url)
   }, [])
 
-  const embeddedBrowserAction = useCallback(async (action: 'back' | 'forward' | 'reload') => {
-    await window.siteSignApi.embeddedBrowserAction(action)
+  const embeddedBrowserAction = useCallback(async (action: EmbeddedBrowserActionType) => {
+    const nextState = await window.siteSignApi.embeddedBrowserAction(action)
+    setSnapshot((prev) => (prev ? { ...prev, embeddedBrowser: nextState } : prev))
   }, [])
 
   const setEmbeddedBrowserPicker = useCallback(async (enabled: boolean) => {
     const nextState = await window.siteSignApi.setEmbeddedBrowserPicker(enabled)
     setSnapshot((prev) => (prev ? { ...prev, embeddedBrowser: nextState } : prev))
   }, [])
+
+  const highlightEmbeddedBrowserSelector = useCallback(async (selector: string) => {
+    return await window.siteSignApi.highlightEmbeddedBrowserSelector(selector)
+  }, [])
+
+  const setEmbeddedBrowserRecording = useCallback(async (enabled: boolean) => {
+    const nextState = await window.siteSignApi.setEmbeddedBrowserRecording(enabled)
+    setSnapshot((prev) => (prev ? { ...prev, embeddedBrowser: nextState } : prev))
+  }, [])
+
+  const editEmbeddedBrowserRecording = useCallback(async (action: 'undo' | 'clear') => {
+    const nextState = await window.siteSignApi.editEmbeddedBrowserRecording(action)
+    setSnapshot((prev) => (prev ? { ...prev, embeddedBrowser: nextState } : prev))
+  }, [])
+
+  const switchEmbeddedBrowserTab = useCallback(async (tabId: string) => {
+    const nextState = await window.siteSignApi.switchEmbeddedBrowserTab(tabId)
+    setSnapshot((prev) => (prev ? { ...prev, embeddedBrowser: nextState } : prev))
+  }, [])
+
+  const closeEmbeddedBrowserTab = useCallback(async (tabId: string) => {
+    const nextState = await window.siteSignApi.closeEmbeddedBrowserTab(tabId)
+    setSnapshot((prev) => (prev ? { ...prev, embeddedBrowser: nextState } : prev))
+    return nextState
+  }, [])
+
+  const findInEmbeddedBrowser = useCallback(
+    async (query: string, options?: { forward?: boolean; findNext?: boolean }) => {
+      await window.siteSignApi.findInEmbeddedBrowser(query, options)
+    },
+    []
+  )
+
+  const getEmbeddedBrowserSessionInfo = useCallback(async () => {
+    return await window.siteSignApi.getEmbeddedBrowserSessionInfo()
+  }, [])
+
+  const embeddedBrowserSessionAction = useCallback(
+    async (action: EmbeddedBrowserSessionActionType) => {
+      return await window.siteSignApi.embeddedBrowserSessionAction(action)
+    },
+    []
+  )
 
   const closeEmbeddedBrowser = useCallback(async () => {
     await window.siteSignApi.closeEmbeddedBrowser()
@@ -662,6 +708,14 @@ export function useAppStore() {
     navigateEmbeddedBrowser,
     embeddedBrowserAction,
     setEmbeddedBrowserPicker,
+    highlightEmbeddedBrowserSelector,
+    setEmbeddedBrowserRecording,
+    editEmbeddedBrowserRecording,
+    switchEmbeddedBrowserTab,
+    closeEmbeddedBrowserTab,
+    findInEmbeddedBrowser,
+    getEmbeddedBrowserSessionInfo,
+    embeddedBrowserSessionAction,
     closeEmbeddedBrowser,
     markManualSigned,
     clearBrowserCache,

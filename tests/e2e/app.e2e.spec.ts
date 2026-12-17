@@ -973,6 +973,7 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     await expect(mainPage.getByTestId('picked-selector-value')).toHaveText(
       '[data-testid="picker-demo-btn"]'
     )
+    await expect(mainPage.getByTestId('picker-match-count')).toHaveText('唯一命中 (1)')
     await assertDesignSpecOnPage(mainPage, 'picker-result-bar')
 
     // Apply directly to pre-login steps (must NOT alter checkinRule.mode), check-in button, and recipe steps, then verify persisted snapshot
@@ -1250,6 +1251,123 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
       return child?.webContents?.getURL().includes('/external-app-demo') ?? false
     })
     expect(stayedOnDemo).toBe(true)
+
+    // 7d-5. Upgraded embedded browser: multi-tab pool, anti-hijack picker + balance verify, step recorder, find-in-page, zoom & session bar
+    await mainPage.getByTestId('select-browser-site').selectOption(passwordSiteId)
+    await expect(mainPage.getByTestId(`browser-tab-${modalTermsSite.id}`)).toBeVisible()
+    await expect(mainPage.getByTestId(`browser-tab-${passwordSiteId}`)).toBeVisible()
+
+    // Switch back to modalTermsSite tab instantly & close second tab without closing the browser
+    await mainPage.getByTestId(`browser-tab-${modalTermsSite.id}`).getByRole('tab').click()
+    await mainPage.getByTestId(`btn-close-tab-${passwordSiteId}`).click()
+    await expect(mainPage.getByTestId(`browser-tab-${passwordSiteId}`)).toBeHidden()
+    await expect(mainPage.getByTestId('embedded-browser-view')).toBeVisible()
+
+    // Navigate back to modal-terms-site and verify anti-hijack picker (even after page wipes console.debug) + balance selector
+    await mainPage.getByTestId('embedded-browser-url').fill(`${mock.sitesBaseUrl}/modal-terms-site`)
+    await mainPage.getByTestId('embedded-browser-url').press('Enter')
+    await expect
+      .poll(
+        () =>
+          electronApp.evaluate(async ({ BrowserWindow }) => {
+            const mainWin = BrowserWindow.getAllWindows().find(
+              (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
+            )
+            const child = mainWin?.contentView.children[0] as
+              | { webContents?: Electron.WebContents }
+              | undefined
+            if (!child?.webContents || child.webContents.isDestroyed()) return false
+            if (!child.webContents.getURL().endsWith('/modal-terms-site')) return false
+            return Boolean(
+              await child.webContents.executeJavaScript(
+                `Boolean(document.getElementById('base-ui-_r_picker_'))`,
+                true
+              )
+            )
+          }),
+        { timeout: 10_000 }
+      )
+      .toBe(true)
+
+    await electronApp.evaluate(async ({ BrowserWindow }) => {
+      const mainWin = BrowserWindow.getAllWindows().find(
+        (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
+      )
+      const child = mainWin?.contentView.children[0] as
+        | { webContents?: Electron.WebContents }
+        | undefined
+      if (child?.webContents && !child.webContents.isDestroyed()) {
+        await child.webContents.executeJavaScript(`window.console.debug = () => {}; true`, true)
+      }
+    })
+    await mainPage.getByTestId('btn-browser-picker').click()
+    await expect(mainPage.getByTestId('picker-active-banner')).toBeVisible()
+    await electronApp.evaluate(async ({ BrowserWindow }) => {
+      const mainWin = BrowserWindow.getAllWindows().find(
+        (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
+      )
+      const child = mainWin?.contentView.children[0] as
+        | { webContents?: Electron.WebContents }
+        | undefined
+      if (child?.webContents && !child.webContents.isDestroyed()) {
+        await child.webContents.executeJavaScript(
+          `document.getElementById('base-ui-_r_picker_')?.click()`,
+          true
+        )
+      }
+    })
+    await expect(mainPage.getByTestId('picker-result-bar')).toBeVisible({ timeout: 5_000 })
+    await mainPage.getByTestId('btn-apply-balance-sel').click()
+    await expect(mainPage.getByTestId('picker-feedback')).toContainText('已设为余额验账元素')
+    const afterBalancePick = await mainPage.evaluate(async (siteId: string) => {
+      const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+      return (await api.getSnapshot()).sites.find((s) => s.id === siteId)
+    }, modalTermsSite.id)
+    expect(afterBalancePick?.verify?.mode).toBe('dom_selector')
+    expect(afterBalancePick?.verify?.selector).toBe('[data-testid="picker-demo-btn"]')
+
+    // Continuous step recording captures clicks without blocking interaction
+    await mainPage.getByTestId('btn-browser-record').click()
+    await expect(mainPage.getByTestId('browser-recording-bar')).toBeVisible()
+    await electronApp.evaluate(async ({ BrowserWindow }) => {
+      const mainWin = BrowserWindow.getAllWindows().find(
+        (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
+      )
+      const child = mainWin?.contentView.children[0] as
+        | { webContents?: Electron.WebContents }
+        | undefined
+      if (child?.webContents && !child.webContents.isDestroyed()) {
+        await child.webContents.executeJavaScript(
+          `document.getElementById('base-ui-_r_picker_')?.click()`,
+          true
+        )
+      }
+    })
+    await expect(mainPage.getByTestId('recorded-steps-list')).toContainText('拾取目标按钮', {
+      timeout: 5_000
+    })
+    await mainPage.getByTestId('btn-record-save-steps').click()
+    await expect(mainPage.getByTestId('recording-saved-feedback')).toContainText('已将 1 步保存')
+
+    // Find-in-page bar
+    await mainPage.getByTestId('btn-browser-find').click()
+    await expect(mainPage.getByTestId('browser-find-bar')).toBeVisible()
+    await mainPage.getByTestId('input-browser-find').fill('拾取目标')
+    await expect(mainPage.getByTestId('browser-find-count')).toContainText('/ 1', {
+      timeout: 5_000
+    })
+    await mainPage.getByTestId('btn-close-find').click()
+    await expect(mainPage.getByTestId('browser-find-bar')).toBeHidden()
+
+    // Session panel & Zoom controls
+    await mainPage.getByTestId('btn-browser-session').click()
+    await expect(mainPage.getByTestId('browser-session-bar')).toBeVisible()
+    await expect(mainPage.getByTestId('session-partition-badge')).toBeVisible()
+    await mainPage.getByTestId('btn-browser-zoom-in').click()
+    await expect(mainPage.getByTestId('btn-browser-zoom-pill')).toHaveText('110%')
+    await mainPage.getByTestId('btn-browser-zoom-pill').click()
+    await expect(mainPage.getByTestId('btn-browser-zoom-pill')).toBeHidden()
+    await assertDesignSpecOnPage(mainPage, 'embedded-browser-upgraded')
 
     await mainPage.getByTestId('btn-browser-close').click()
 

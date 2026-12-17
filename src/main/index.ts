@@ -161,6 +161,8 @@ if (!gotSingleInstanceLock) {
         embeddedBrowser.openSite(targetSite, {
           url: item.url,
           partition: item.partition,
+          accountId: item.accountId,
+          accountLabel: item.accountLabel,
           isManualCheckin: true,
           onManualKeywordDetected: (detectedStatus, message) => {
             recordManualCompletion({

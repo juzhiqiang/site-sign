@@ -46,10 +46,49 @@ export function validateIpcArguments(channel: string, args: unknown[]): void {
       if (first !== 'all' && first !== 'cookies') fail()
       break
     case IPC_CHANNELS.EMBEDDED_BROWSER_ACTION:
-      if (!['back', 'forward', 'reload'].includes(String(first))) fail()
+      if (
+        ![
+          'back',
+          'forward',
+          'reload',
+          'stop',
+          'zoom_in',
+          'zoom_out',
+          'zoom_reset',
+          'devtools',
+          'open_external'
+        ].includes(String(first))
+      )
+        fail()
       break
     case IPC_CHANNELS.EMBEDDED_BROWSER_NAVIGATE:
       if (typeof first !== 'string' || !isHttpOrHttpsUrl(first)) fail()
+      break
+    case IPC_CHANNELS.EMBEDDED_BROWSER_HIGHLIGHT:
+      if (typeof first !== 'string' || first.length > 1024) fail()
+      break
+    case IPC_CHANNELS.EMBEDDED_BROWSER_RECORDING_EDIT:
+      if (first !== 'undo' && first !== 'clear') fail()
+      break
+    case IPC_CHANNELS.EMBEDDED_BROWSER_SESSION_ACTION:
+      if (
+        ![
+          'clear_site_cookies',
+          'sync_cf_clearance',
+          'show_download_in_folder',
+          'dismiss_download'
+        ].includes(String(first))
+      )
+        fail()
+      break
+    case IPC_CHANNELS.EMBEDDED_BROWSER_FIND:
+      if (typeof first !== 'string' || first.length > 256) fail()
+      if (second !== undefined) {
+        if (!second || typeof second !== 'object') fail()
+        const opts = second as Record<string, unknown>
+        if (opts.forward !== undefined && !bool(opts.forward)) fail()
+        if (opts.findNext !== undefined && !bool(opts.findNext)) fail()
+      }
       break
     case IPC_CHANNELS.EMBEDDED_BROWSER_BOUNDS: {
       if (!first || typeof first !== 'object') fail()
@@ -66,6 +105,7 @@ export function validateIpcArguments(channel: string, args: unknown[]): void {
     }
     case IPC_CHANNELS.EMBEDDED_BROWSER_VISIBLE:
     case IPC_CHANNELS.EMBEDDED_BROWSER_PICKER:
+    case IPC_CHANNELS.EMBEDDED_BROWSER_RECORDING:
       if (!bool(first)) fail()
       break
     case IPC_CHANNELS.EXPORT_SITES:
@@ -77,6 +117,7 @@ export function validateIpcArguments(channel: string, args: unknown[]): void {
     case IPC_CHANNELS.CLEAR_MANUAL_QUEUE:
     case IPC_CHANNELS.FOCUS_RUNNER_WINDOW:
     case IPC_CHANNELS.EMBEDDED_BROWSER_CLOSE:
+    case IPC_CHANNELS.EMBEDDED_BROWSER_SESSION_INFO:
     case IPC_CHANNELS.CLEAR_LOGS:
     case IPC_CHANNELS.RESTORE_CHECKPOINT:
     case IPC_CHANNELS.CHECK_FOR_UPDATES:
@@ -105,7 +146,12 @@ export function validateIpcArguments(channel: string, args: unknown[]): void {
         !bool(second)
       )
         fail()
-      if (channel === IPC_CHANNELS.OPEN_MANUAL_QUEUE_ITEM && second !== undefined && !id(second))
+      if (
+        (channel === IPC_CHANNELS.OPEN_MANUAL_QUEUE_ITEM ||
+          channel === IPC_CHANNELS.OPEN_SITE_BROWSER) &&
+        second !== undefined &&
+        !id(second)
+      )
         fail()
       if (channel === IPC_CHANNELS.MARK_MANUAL_SIGNED && second !== undefined && !bool(second))
         fail()

@@ -29,7 +29,8 @@ const api: SiteSignApi = {
   cancelRun: () => ipcRenderer.invoke(IPC_CHANNELS.CANCEL_RUN),
   focusRunnerWindow: () => ipcRenderer.invoke(IPC_CHANNELS.FOCUS_RUNNER_WINDOW),
   openManualSite: (siteId) => ipcRenderer.invoke(IPC_CHANNELS.OPEN_MANUAL_SITE, siteId),
-  openSiteInBrowser: (siteId) => ipcRenderer.invoke(IPC_CHANNELS.OPEN_SITE_BROWSER, siteId),
+  openSiteInBrowser: (siteId, accountId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.OPEN_SITE_BROWSER, siteId, accountId),
   setEmbeddedBrowserBounds: (bounds) =>
     ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_BOUNDS, bounds),
   setEmbeddedBrowserVisible: (visible) =>
@@ -40,6 +41,22 @@ const api: SiteSignApi = {
     ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_ACTION, action),
   setEmbeddedBrowserPicker: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_PICKER, enabled),
+  highlightEmbeddedBrowserSelector: (selector) =>
+    ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_HIGHLIGHT, selector),
+  setEmbeddedBrowserRecording: (enabled) =>
+    ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_RECORDING, enabled),
+  editEmbeddedBrowserRecording: (action) =>
+    ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_RECORDING_EDIT, action),
+  switchEmbeddedBrowserTab: (tabId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_SWITCH_TAB, tabId),
+  closeEmbeddedBrowserTab: (tabId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_CLOSE_TAB, tabId),
+  findInEmbeddedBrowser: (query, options) =>
+    ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_FIND, query, options),
+  getEmbeddedBrowserSessionInfo: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_SESSION_INFO),
+  embeddedBrowserSessionAction: (action) =>
+    ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_SESSION_ACTION, action),
   closeEmbeddedBrowser: () => ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_CLOSE),
   markManualSigned: (siteId, alreadySigned) =>
     ipcRenderer.invoke(IPC_CHANNELS.MARK_MANUAL_SIGNED, siteId, alreadySigned),
