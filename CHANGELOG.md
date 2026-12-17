@@ -2,6 +2,15 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.8.0] - 2026-12-17
+
+### Changed
+- **全界面重构为 macOS 原生质感侧边栏桌面控制台**：
+  - **经典桌面双栏骨架（[AppSidebar.tsx](src/renderer/components/AppSidebar.tsx)、[TopBar.tsx](src/renderer/components/TopBar.tsx)、[App.tsx](src/renderer/App.tsx)）**：将原先顶部堆叠的全宽导航栏与横向身份长条重构为左侧固定 macOS 侧边栏（`236px` / 窄窗 `206px`，内聚主导航、Linux.do / GitHub 紧凑身份状态卡与今日完成进度）+ 右侧 `52px` 精简毛玻璃统一顶栏，显著释放主工作台首屏视野；进入「内置浏览」时左侧栏自动收窄为 `64px` 图标轨以最大化网页宽度；
+  - **温润瓷白浅色与细腻石墨深色分层（[tokens.css](src/renderer/styles/tokens.css)、[base.css](src/renderer/styles/base.css)）**：引入浅色瓷白（`#f2f3f6` 侧栏 / `#f7f8fa` 画布 / `#ffffff` 卡片）与深色石墨黑（`#141518` / `#191a1e` / `#202227` / `#2e3139`）分层质感与标准化柔和投影 Token，告别生硬纯黑对比；修复 Windows 中文字体在负字距与全列加粗下的厚重黏连；
+  - **站点列表去后台表格化精修（[SitesWorkspace.tsx](src/renderer/components/sites/SitesWorkspace.tsx)、[SiteTableRow.tsx](src/renderer/components/sites/SiteTableRow.tsx)、[workspace.css](src/renderer/styles/workspace.css)）**：新增纯离线 30px 域名首字母徽章、柔和绿紧凑开关（让 Apple Blue 专注主 CTA）、无硬边框圆点状态指示（`● 已签到`）、精简网址展示与悬停亮起的静默次级操作图标；
+  - **全子视图细节统一（[LogsView.tsx](src/renderer/components/logs/LogsView.tsx)、[SettingsView.tsx](src/renderer/components/settings/SettingsView.tsx)、[drawer.css](src/renderer/styles/drawer.css)、[browser.css](src/renderer/styles/browser.css)）**：执行日志历史列表新增批次语义状态点与时间线详情；设置页取消重复双侧边栏，改为顶部单行 macOS 偏好标签条 + 与副标题同行对齐的实时搜索框；编辑抽屉升级为圆角悬浮 macOS 面板并支持渐进式 `base-select` 品牌下拉菜单；内置浏览器升级为悬浮标签胶囊与自定义箭头下拉选择器。
+
 ## [1.7.2] - 2026-12-17
 
 ### Fixed
