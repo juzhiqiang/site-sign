@@ -1,23 +1,21 @@
-/* Tactile Apple Action Blue & Pearl Capsule buttons */
+/* design.md button-primary: solid Action Blue (#0066cc), pill radius, scale(0.95) active, zero gradient/shadow */
 .btn-primary {
-  height: 34px;
-  padding: 0 18px;
+  height: 36px;
+  padding: 0 20px;
   border: 1px solid transparent;
   border-radius: var(--radius-pill);
-  background: linear-gradient(180deg, var(--accent-primary-top) 0%, var(--accent-primary) 100%);
+  background-color: var(--accent-primary);
   color: var(--text-on-accent);
-  box-shadow: var(--shadow-accent);
   font-size: var(--text-sm);
   font-weight: 600;
-  letter-spacing: -0.012em;
+  letter-spacing: -0.224px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   white-space: nowrap;
   transition:
-    filter var(--dur-fast) var(--ease-out),
-    box-shadow var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out),
     transform var(--dur-press) var(--ease-out);
 }
 
@@ -25,17 +23,17 @@
   transform: scale(0.95);
 }
 
+/* design.md button-pearl-capsule: Pearl #fafafc / Tile 2 dark, rounded.md (11px), hairline border, zero shadow */
 .btn-secondary {
-  height: 34px;
+  height: 36px;
   padding: 0 14px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-hairline);
   border-radius: var(--radius-md);
   background-color: var(--surface-control);
-  color: var(--text-primary);
-  box-shadow: var(--shadow-control);
+  color: light-dark(var(--apple-ink-muted-80), var(--apple-body-on-dark));
   font-size: var(--text-sm);
   font-weight: 400;
-  letter-spacing: -0.014em;
+  letter-spacing: -0.224px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -44,6 +42,7 @@
   transition:
     background-color var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
     transform var(--dur-press) var(--ease-out);
 }
 
@@ -51,15 +50,15 @@
   transform: scale(0.95);
 }
 
+/* Circular surface icon button */
 .btn-icon-surface {
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   padding: 0;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-hairline);
   border-radius: var(--radius-pill);
   background-color: var(--surface-control);
   color: var(--text-primary);
-  box-shadow: var(--shadow-control);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -76,14 +75,15 @@
 }
 
 .btn-danger-outline {
-  height: 34px;
-  padding: 0 15px;
+  height: 36px;
+  padding: 0 16px;
   border: 1px solid var(--status-danger-border);
   border-radius: var(--radius-pill);
   background-color: var(--status-danger-bg);
   color: var(--status-danger-fg);
   font-size: var(--text-sm);
   font-weight: 600;
+  letter-spacing: -0.224px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -100,15 +100,15 @@
 }
 
 .btn-ghost {
-  height: 30px;
+  height: 32px;
   padding: 0 10px;
-  border: none;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--accent-link);
   font-size: var(--text-sm);
   font-weight: 400;
-  letter-spacing: -0.014em;
+  letter-spacing: -0.224px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -129,10 +129,10 @@
 }
 
 .btn-icon-ghost {
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   padding: 0;
-  border: none;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
@@ -141,6 +141,7 @@
   justify-content: center;
   transition:
     background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
     color var(--dur-fast) var(--ease-out),
     transform var(--dur-press) var(--ease-out);
 }
@@ -149,33 +150,36 @@
   transform: scale(0.95);
 }
 
-/* Tactile segmented filter bar */
+/* Flat pill segmented control (zero inset/drop shadow) */
 .segmented {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   padding: 3px;
   border-radius: var(--radius-pill);
-  background-color: var(--surface-subtle);
-  border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-inset);
+  background-color: var(--surface-recessed);
+  border: 1px solid var(--border-divider);
 }
 
 .segmented-item {
-  height: 28px;
-  padding: 0 13px;
+  height: 30px;
+  padding: 0 14px;
   border: 1px solid transparent;
   border-radius: var(--radius-pill);
   background: transparent;
   color: var(--text-secondary);
   font-size: var(--text-sm);
   font-weight: 400;
-  letter-spacing: -0.012em;
+  letter-spacing: -0.224px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   white-space: nowrap;
   transition:
     background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
     color var(--dur-fast) var(--ease-out),
-    box-shadow var(--dur-fast) var(--ease-out),
     transform var(--dur-press) var(--ease-out);
 }
 
@@ -185,52 +189,44 @@
 
 .segmented-item[aria-selected='true'],
 .segmented-item[aria-checked='true'] {
-  background-color: var(--surface-control);
-  border-color: var(--border-subtle);
+  background-color: var(--surface-active-pill);
+  border-color: var(--border-hairline);
   color: var(--text-primary);
   font-weight: 600;
-  box-shadow: var(--shadow-pill);
 }
 
-/* Apple tactile toggle switch */
+/* Flat Apple toggle switch (solid Action Blue when checked, zero gradient/shadow) */
 .switch {
   position: relative;
-  width: 38px;
-  height: 22px;
-  border: 1px solid var(--border-subtle);
+  width: 40px;
+  height: 24px;
+  border: 1px solid transparent;
   border-radius: var(--radius-pill);
-  background-color: var(--surface-subtle);
-  box-shadow: var(--shadow-inset);
+  background-color: var(--surface-switch-off);
   padding: 0;
   flex-shrink: 0;
   transition:
     background-color var(--dur-base) var(--ease-out),
     border-color var(--dur-base) var(--ease-out),
-    box-shadow var(--dur-base) var(--ease-out),
     transform var(--dur-press) var(--ease-out);
 }
 
-.switch:active {
+.switch:active:not(:disabled) {
   transform: scale(0.95);
 }
 
 .switch[aria-checked='true'] {
-  background: linear-gradient(180deg, var(--accent-primary-top) 0%, var(--accent-primary) 100%);
-  border-color: transparent;
-  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.14);
+  background-color: var(--accent-primary);
 }
 
 .switch-thumb {
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   background-color: #ffffff;
-  box-shadow:
-    0 1px 3px rgba(0, 0, 0, 0.26),
-    0 0.5px 1px rgba(0, 0, 0, 0.12);
   transition: transform var(--dur-base) var(--ease-out);
 }
 
@@ -271,12 +267,13 @@
     background-color: var(--surface-hover);
   }
   .btn-primary:hover:not(:disabled) {
-    filter: brightness(1.06);
+    background-color: var(--accent-primary-hover);
   }
   .btn-secondary:hover:not(:disabled),
   .btn-icon-surface:hover:not(:disabled) {
     border-color: var(--border-strong);
-    background-color: var(--surface-elevated-solid);
+    background-color: var(--surface-card);
+    color: var(--text-primary);
   }
   .btn-danger-outline:hover:not(:disabled) {
     border-color: var(--status-danger-fg);
@@ -290,7 +287,7 @@
     color: var(--status-danger-fg);
   }
   .identity-link-action:hover:not(:disabled) {
-    border-color: var(--accent-border);
+    border-color: var(--accent-link);
     background-color: var(--accent-soft);
   }
   .identity-link-action.urgent:hover:not(:disabled) {
@@ -312,5 +309,23 @@
   }
   .schedule-time-remove:hover {
     color: var(--status-danger-fg);
+  }
+}
+
+@media (forced-colors: active) {
+  .switch {
+    border-color: ButtonBorder;
+  }
+  .switch[aria-checked='true'] {
+    background-color: Highlight;
+  }
+  .switch-thumb {
+    background-color: ButtonText;
+    border: 1px solid Canvas;
+  }
+  .nav-tab[aria-selected='true'],
+  .segmented-item[aria-selected='true'],
+  .segmented-item[aria-checked='true'] {
+    border-color: Highlight;
   }
 }

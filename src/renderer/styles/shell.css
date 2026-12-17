@@ -5,7 +5,7 @@
   flex-direction: column;
 }
 
-/* Frosted glass sticky navigation bar (52px, single compact sticky chrome bar) */
+/* design.md sub-nav-frosted: 52px sticky bar, Parchment 80% + saturate(180%) blur(20px), zero shadow */
 .topbar {
   position: sticky;
   top: 0;
@@ -13,8 +13,7 @@
   height: 52px;
   background-color: var(--surface-chrome);
   backdrop-filter: var(--blur-chrome);
-  border-bottom: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-chrome);
+  border-bottom: 1px solid var(--border-hairline);
 }
 
 .topbar-inner {
@@ -46,7 +45,6 @@
   width: 28px;
   height: 28px;
   border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-accent);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -58,32 +56,31 @@
   font-family: var(--font-display);
   font-size: var(--text-brand);
   font-weight: 600;
-  letter-spacing: -0.024em;
+  letter-spacing: -0.28px;
   color: var(--text-primary);
 }
 
-/* Recessed segmented toolbar navigation with floating active pill */
+/* Flat pill-track segmented navigation matching .segmented grammar */
 .nav-tabs {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   padding: 3px;
-  border-radius: var(--radius-md);
-  background-color: var(--surface-subtle);
-  border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-inset);
+  border-radius: var(--radius-pill);
+  background-color: var(--surface-recessed);
+  border: 1px solid var(--border-divider);
 }
 
 .nav-tab {
   position: relative;
   height: 30px;
-  padding: 0 13px;
+  padding: 0 14px;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   background: transparent;
   font-size: var(--text-sm);
   font-weight: 400;
-  letter-spacing: -0.014em;
+  letter-spacing: -0.224px;
   color: var(--text-secondary);
   display: inline-flex;
   align-items: center;
@@ -92,7 +89,7 @@
   transition:
     color var(--dur-fast) var(--ease-out),
     background-color var(--dur-fast) var(--ease-out),
-    box-shadow var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
     transform var(--dur-press) var(--ease-out);
 }
 
@@ -101,11 +98,10 @@
 }
 
 .nav-tab[aria-selected='true'] {
-  background-color: var(--surface-control);
-  border-color: var(--border-subtle);
+  background-color: var(--surface-active-pill);
+  border-color: var(--border-hairline);
   color: var(--text-primary);
   font-weight: 600;
-  box-shadow: var(--shadow-pill);
 }
 
 .topbar-right {
@@ -117,13 +113,13 @@
 
 .topbar-date {
   font-size: var(--text-sm);
-  letter-spacing: -0.01em;
+  letter-spacing: -0.224px;
   color: var(--text-tertiary);
   white-space: nowrap;
   margin-right: 4px;
 }
 
-/* Top shell band (In-flow Identity Health Ribbon + conditional banners — never stacked sticky over content) */
+/* In-flow shell band (Identity Health Ribbon + conditional banners — never sticky over content) */
 .shell-band {
   width: 100%;
   margin: 0 auto;
@@ -137,18 +133,12 @@
   display: none;
 }
 
-/* Frosted ceramic-glass Identity Health Ribbon */
+/* Flat Apple utility card: Pure White on Parchment / Charcoal Tile on Black, 1px hairline, zero shadow */
 .identity-strip {
-  background: linear-gradient(
-    180deg,
-    var(--glass-bar-bg-strong) 0%,
-    var(--glass-bar-bg) 100%
-  );
-  backdrop-filter: var(--blur-glass);
-  border: 1px solid var(--glass-bar-border);
+  background-color: var(--surface-card);
+  border: 1px solid var(--border-hairline);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-card);
-  padding: 12px 20px;
+  padding: 13px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -178,13 +168,13 @@
 .identity-divider {
   width: 1px;
   height: 20px;
-  background-color: var(--border-subtle);
+  background-color: var(--border-hairline);
 }
 
 .identity-name {
   font-size: var(--text-body);
   font-weight: 600;
-  letter-spacing: -0.018em;
+  letter-spacing: -0.224px;
   color: var(--text-primary);
 }
 
@@ -199,16 +189,17 @@
   gap: 4px;
 }
 
+/* design.md button-secondary-pill (ghost Action Blue pill) */
 .identity-link-action {
   height: 30px;
-  padding: 0 12px;
+  padding: 0 13px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--border-subtle);
-  background-color: var(--surface-control);
-  box-shadow: var(--shadow-control);
+  border: 1px solid var(--accent-border);
+  background-color: transparent;
   color: var(--accent-link);
   font-size: var(--text-sm);
   font-weight: 400;
+  letter-spacing: -0.224px;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -227,7 +218,6 @@
 .identity-link-action.urgent {
   border-color: var(--status-danger-border);
   background-color: var(--status-danger-bg);
-  box-shadow: none;
   color: var(--status-danger-fg);
   font-weight: 600;
 }
@@ -247,11 +237,10 @@
 }
 
 .progress-track {
-  width: 64px;
+  width: 68px;
   height: 6px;
   border-radius: var(--radius-pill);
-  background-color: var(--surface-subtle);
-  box-shadow: var(--shadow-inset);
+  background-color: var(--surface-recessed);
   overflow: hidden;
   display: inline-block;
 }
@@ -260,7 +249,7 @@
   display: block;
   height: 100%;
   border-radius: var(--radius-pill);
-  background: linear-gradient(90deg, var(--accent-primary) 0%, var(--accent-primary-top) 100%);
+  background-color: var(--accent-primary);
   transition: width 320ms var(--ease-out);
 }
 
@@ -273,7 +262,7 @@
   color: var(--text-tertiary);
 }
 
-/* Conditional action banners */
+/* Conditional action banners (flat semantic surface + 1px border, zero shadow) */
 .banner-stack {
   display: flex;
   flex-direction: column;
@@ -283,9 +272,7 @@
 .action-banner {
   padding: 12px 18px;
   border-radius: var(--radius-lg);
-  border: 1px solid var(--border-subtle);
-  backdrop-filter: var(--blur-sheet);
-  box-shadow: var(--shadow-card);
+  border: 1px solid var(--border-hairline);
   display: flex;
   align-items: center;
   justify-content: space-between;

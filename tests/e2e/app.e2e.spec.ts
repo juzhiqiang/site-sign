@@ -83,7 +83,29 @@ async function assertDesignSpecOnPage(page: Page, label: string): Promise<void> 
     const navTops = navTabs.map((el) => Math.round(el.getBoundingClientRect().top))
     const navSingleLine = navTops.length > 0 && navTops.every((t) => Math.abs(t - navTops[0]) <= 2)
 
+    const bodyBgImage = window.getComputedStyle(document.body).backgroundImage
+    const shadowSelectors = [
+      '.topbar',
+      '.identity-strip',
+      '.table-shell',
+      '.settings-card',
+      '.logs-grid',
+      '.browser-shell',
+      '.btn-primary',
+      '.btn-secondary'
+    ]
+    const chromeShadowViolations: Array<{ selector: string; boxShadow: string }> = []
+    for (const sel of shadowSelectors) {
+      const el = document.querySelector(sel) as HTMLElement | null
+      if (!el) continue
+      const style = window.getComputedStyle(el)
+      if (style.display !== 'none' && style.boxShadow && style.boxShadow !== 'none') {
+        chromeShadowViolations.push({ selector: sel, boxShadow: style.boxShadow })
+      }
+    }
+
     const smallFontViolations: Array<{ text: string; fontSize: number }> = []
+    const weight500Violations: Array<{ text: string; fontWeight: string }> = []
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
     let node: Node | null = walker.nextNode()
     while (node) {
@@ -102,6 +124,9 @@ async function assertDesignSpecOnPage(page: Page, label: string): Promise<void> 
           if (px < 12.9) {
             smallFontViolations.push({ text: text.slice(0, 30), fontSize: px })
           }
+          if (style.fontWeight === '500') {
+            weight500Violations.push({ text: text.slice(0, 30), fontWeight: style.fontWeight })
+          }
         }
       }
       node = walker.nextNode()
@@ -119,7 +144,10 @@ async function assertDesignSpecOnPage(page: Page, label: string): Promise<void> 
       topbarBackdrop,
       shellBandPosition,
       navSingleLine,
+      bodyBgImage,
+      chromeShadowViolations,
       smallFontViolations,
+      weight500Violations,
       hasEmDash,
       hasSpacedEnDash
     }
@@ -134,7 +162,10 @@ async function assertDesignSpecOnPage(page: Page, label: string): Promise<void> 
   expect(audit.shellBandPosition, `${label}: shell-band does not stack sticky over content`).not.toBe('sticky')
   expect(audit.shellBandPosition, `${label}: shell-band is not fixed over content`).not.toBe('fixed')
   expect(audit.navSingleLine, `${label}: nav tabs single line`).toBe(true)
+  expect(audit.bodyBgImage, `${label}: zero decorative body background gradients`).toBe('none')
+  expect(audit.chromeShadowViolations, `${label}: zero shadows on UI chrome/cards/buttons`).toEqual([])
   expect(audit.smallFontViolations, `${label}: font-size >= 13px`).toEqual([])
+  expect(audit.weight500Violations, `${label}: zero font-weight 500`).toEqual([])
   expect(audit.hasEmDash, `${label}: zero em-dash`).toBe(false)
   expect(audit.hasSpacedEnDash, `${label}: zero spaced en-dash`).toBe(false)
 }
@@ -1610,10 +1641,12 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
       // 2. Add site drawer
       await mainPage.getByTestId('btn-add-site').click()
       await expect(mainPage.getByTestId('site-drawer')).toBeVisible()
+      await mainPage.waitForTimeout(320)
       await assertDesignSpecOnPage(mainPage, `drawer-${tag}`)
       await mainPage.screenshot({ path: path.join(SCREENSHOT_DIR, `drawer-${tag}.png`) })
       await mainPage.getByRole('button', { name: '关闭抽屉' }).click()
       await expect(mainPage.getByTestId('site-drawer')).toBeHidden()
+      await mainPage.waitForTimeout(320)
 
       // 3. Logs view
       await mainPage.getByRole('tab', { name: '执行日志' }).click()

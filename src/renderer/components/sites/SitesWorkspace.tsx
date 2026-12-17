@@ -203,65 +203,64 @@ export function SitesWorkspace({
         </div>
       </div>
 
-      <div className="bulk-actions" aria-label="选中站点批量操作">
-        <div className="bulk-scope" role="status">
-          <strong>已选 {selectedSites.length} 个站点</strong>
-          <span>
-            {selectedSites.length
-              ? `范围：${selectedSites.map((s) => s.name).join('、')}`
-              : '勾选站点后操作；表头仅选择当前筛选结果'}
-          </span>
-          {selectedSites.length > visibleSelectedCount && (
-            <span>含 {selectedSites.length - visibleSelectedCount} 个当前筛选隐藏的站点</span>
-          )}
+      {selectedSites.length > 0 && (
+        <div className="bulk-actions" aria-label="选中站点批量操作">
+          <div className="bulk-scope" role="status">
+            <strong>已选 {selectedSites.length} 个站点</strong>
+            <span className="bulk-scope-detail">
+              {selectedSites.map((s) => s.name).join('、')}
+            </span>
+            {selectedSites.length > visibleSelectedCount && (
+              <span className="bulk-scope-detail">
+                含 {selectedSites.length - visibleSelectedCount} 个当前筛选隐藏的站点
+              </span>
+            )}
+          </div>
+          <div className="bulk-action-buttons">
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={activeRun.running}
+              title="运行选中站点中已启用的自动账号"
+              onClick={() => onRunSelected(selectedSiteIds, false)}
+            >
+              运行选中站点
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={activeRun.running}
+              title="仅重试选中站点中失败、未验证、中断或取消的启用账号，成功账号不重跑"
+              onClick={() => onRunSelected(selectedSiteIds, true)}
+            >
+              仅重试失败账号
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={activeRun.running}
+              onClick={() => onToggleSelected(selectedSiteIds, true)}
+            >
+              启用选中
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={activeRun.running}
+              onClick={() => onToggleSelected(selectedSiteIds, false)}
+            >
+              停用选中
+            </button>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => setSelectedIds(new Set())}
+            >
+              清空选择
+            </button>
+          </div>
         </div>
-        <div className="bulk-action-buttons">
-          <button
-            type="button"
-            className="btn-secondary"
-            disabled={!selectedSites.length || activeRun.running}
-            onClick={() => onRunSelected(selectedSiteIds, false)}
-          >
-            运行选中站点
-          </button>
-          <button
-            type="button"
-            className="btn-secondary"
-            disabled={!selectedSites.length || activeRun.running}
-            title="仅重试选中站点中失败、未验证、中断或取消的启用账号，成功账号不重跑"
-            onClick={() => onRunSelected(selectedSiteIds, true)}
-          >
-            仅重试失败账号
-          </button>
-          <button
-            type="button"
-            className="btn-secondary"
-            disabled={!selectedSites.length || activeRun.running}
-            onClick={() => onToggleSelected(selectedSiteIds, true)}
-          >
-            启用选中
-          </button>
-          <button
-            type="button"
-            className="btn-secondary"
-            disabled={!selectedSites.length || activeRun.running}
-            onClick={() => onToggleSelected(selectedSiteIds, false)}
-          >
-            停用选中
-          </button>
-          <button
-            type="button"
-            className="btn-ghost"
-            disabled={!selectedSites.length}
-            onClick={() => setSelectedIds(new Set())}
-          >
-            清空选择
-          </button>
-        </div>
-        <span className="field-hint">
-          执行仅包含选中站点中的启用自动账号；仅失败模式排除成功账号。启停操作仅修改选中站点开关。
-        </span>
-      </div>
+      )}
 
       <div className="table-shell" tabIndex={0} role="region" aria-label="站点签到列表">
         {filteredSites.length === 0 ? (
