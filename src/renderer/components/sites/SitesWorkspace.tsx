@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Plus, Search, X } from 'lucide-react'
+import { Search, X } from 'lucide-react'
 import { computeSiteHealthSummaries } from '../../../shared/health-utils'
 import { matchesSiteSearch } from '../../../shared/site-utils'
 import type {
@@ -135,71 +135,57 @@ export function SitesWorkspace({
 
   return (
     <main className="workspace">
-      <div className="workspace-header">
-        <h1 className="page-title">站点签到列表</h1>
-
-        <div className="workspace-controls">
-          <div className="site-search-box">
-            <Search size={14} strokeWidth={2} className="site-search-icon" aria-hidden="true" />
-            <input
-              ref={searchInputRef}
-              type="text"
-              className="site-search-input"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape' && searchQuery) {
-                  e.preventDefault()
-                  setSearchQuery('')
-                }
+      <div className="workspace-toolbar">
+        <div className="site-search-box">
+          <Search size={14} strokeWidth={2} className="site-search-icon" aria-hidden="true" />
+          <input
+            ref={searchInputRef}
+            type="text"
+            className="site-search-input"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && searchQuery) {
+                e.preventDefault()
+                setSearchQuery('')
+              }
+            }}
+            placeholder="搜索站点 / 域名 / 备注 (Ctrl+K)"
+            aria-label="搜索已添加的站点"
+            data-testid="input-site-search"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              className="site-search-clear"
+              onClick={() => {
+                setSearchQuery('')
+                searchInputRef.current?.focus()
               }}
-              placeholder="搜索站点 / 域名 / 备注 (Ctrl+K)"
-              aria-label="搜索已添加的站点"
-              data-testid="input-site-search"
-            />
-            {searchQuery && (
+              aria-label="清空搜索"
+              data-testid="btn-clear-site-search"
+            >
+              <X size={13} strokeWidth={2} />
+            </button>
+          )}
+        </div>
+
+        <div className="segmented" role="tablist" aria-label="按认证方式筛选">
+          {FILTERS.map((item) => {
+            const count = filterCounts[item.key]
+            return (
               <button
+                key={item.key}
                 type="button"
-                className="site-search-clear"
-                onClick={() => {
-                  setSearchQuery('')
-                  searchInputRef.current?.focus()
-                }}
-                aria-label="清空搜索"
-                data-testid="btn-clear-site-search"
+                role="tab"
+                className="segmented-item tabular"
+                aria-selected={filter === item.key}
+                onClick={() => setFilter(item.key)}
               >
-                <X size={14} strokeWidth={2} />
+                {item.label} ({count})
               </button>
-            )}
-          </div>
-
-          <div className="segmented" role="tablist" aria-label="按认证方式筛选">
-            {FILTERS.map((item) => {
-              const count = filterCounts[item.key]
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  role="tab"
-                  className="segmented-item tabular"
-                  aria-selected={filter === item.key}
-                  onClick={() => setFilter(item.key)}
-                >
-                  {item.label} ({count})
-                </button>
-              )
-            })}
-          </div>
-
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={() => onAddSite()}
-            data-testid="btn-add-site"
-          >
-            <Plus size={15} strokeWidth={2} />
-            <span>添加站点</span>
-          </button>
+            )
+          })}
         </div>
       </div>
 
@@ -301,7 +287,7 @@ export function SitesWorkspace({
                   启用
                 </th>
                 <th scope="col" className="col-name">
-                  站点名称
+                  站点
                 </th>
                 <th scope="col" className="col-auth">
                   认证方式

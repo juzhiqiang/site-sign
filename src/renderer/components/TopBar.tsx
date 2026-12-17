@@ -1,35 +1,32 @@
 import { memo } from 'react'
-import { FileText, Globe, LayoutList, Moon, Play, Settings, Square, Sun } from 'lucide-react'
+import { Moon, Play, Plus, Square, Sun } from 'lucide-react'
 import type { ActiveRunState } from '../../shared/types'
-import { BrandIcon } from './BrandIcon'
 
 export type AppView = 'sites' | 'logs' | 'settings' | 'browser'
 export type ThemePreference = 'system' | 'light' | 'dark'
 
 interface TopBarProps {
   activeView: AppView
-  onSelectView: (view: AppView) => void
-  today: string
+  title: string
+  subtitle?: string
   activeRun: ActiveRunState
   hasEnabledAutoSites: boolean
-  hasEmbeddedBrowser: boolean
-  embeddedSiteName?: string
   effectiveTheme: 'light' | 'dark'
   onToggleTheme: () => void
+  onAddSite?: () => void
   onRunAll: () => void
   onCancelRun: () => void
 }
 
 export const TopBar = memo(function TopBar({
   activeView,
-  onSelectView,
-  today,
+  title,
+  subtitle,
   activeRun,
   hasEnabledAutoSites,
-  hasEmbeddedBrowser,
-  embeddedSiteName,
   effectiveTheme,
   onToggleTheme,
+  onAddSite,
   onRunAll,
   onCancelRun
 }: TopBarProps) {
@@ -37,63 +34,22 @@ export const TopBar = memo(function TopBar({
     <header className="topbar">
       <div className="topbar-inner">
         <div className="topbar-left">
-          <div className="brand-mark">
-            <span className="brand-glyph" aria-hidden="true">
-              <BrandIcon size={28} />
-            </span>
-            <span className="brand-title">SiteSign</span>
-          </div>
-
-          <nav className="nav-tabs" role="tablist" aria-label="主工作区导航">
-            <button
-              type="button"
-              role="tab"
-              className="nav-tab"
-              aria-selected={activeView === 'sites'}
-              onClick={() => onSelectView('sites')}
-            >
-              <LayoutList size={15} strokeWidth={1.8} />
-              <span>站点工作台</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className="nav-tab"
-              aria-selected={activeView === 'logs'}
-              onClick={() => onSelectView('logs')}
-            >
-              <FileText size={15} strokeWidth={1.8} />
-              <span>执行日志</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className="nav-tab"
-              aria-selected={activeView === 'settings'}
-              onClick={() => onSelectView('settings')}
-            >
-              <Settings size={15} strokeWidth={1.8} />
-              <span>定时与设置</span>
-            </button>
-            {hasEmbeddedBrowser && (
-              <button
-                type="button"
-                role="tab"
-                className="nav-tab"
-                aria-selected={activeView === 'browser'}
-                onClick={() => onSelectView('browser')}
-                title={embeddedSiteName || '内置浏览'}
-                data-testid="tab-embedded-browser"
-              >
-                <Globe size={15} strokeWidth={1.8} />
-                <span>内置浏览</span>
-              </button>
-            )}
-          </nav>
+          <h1 className="page-title">{title}</h1>
+          {subtitle && <span className="topbar-subtitle tabular">{subtitle}</span>}
         </div>
 
         <div className="topbar-right">
-          <span className="topbar-date tabular">{today}</span>
+          {activeView === 'sites' && onAddSite && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={onAddSite}
+              data-testid="btn-add-site"
+            >
+              <Plus size={15} strokeWidth={2} />
+              <span>添加站点</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -117,7 +73,7 @@ export const TopBar = memo(function TopBar({
               onClick={onCancelRun}
               data-testid="btn-cancel-run"
             >
-              <Square size={14} strokeWidth={2} />
+              <Square size={13} strokeWidth={2.2} />
               <span>停止任务</span>
             </button>
           ) : (
@@ -128,7 +84,7 @@ export const TopBar = memo(function TopBar({
               onClick={onRunAll}
               data-testid="btn-run-all"
             >
-              <Play size={14} strokeWidth={2.2} />
+              <Play size={13} strokeWidth={2.3} />
               <span>一键签到</span>
             </button>
           )}

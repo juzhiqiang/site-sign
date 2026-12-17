@@ -38,6 +38,29 @@ function getCheckinModeSummary(site: SiteConfig): string {
   }
 }
 
+function formatDisplayUrl(rawUrl: string): string {
+  return rawUrl.replace(/^https?:\/\//i, '').replace(/\/+$/, '')
+}
+
+function getSiteMonogram(site: SiteConfig): { char: string; tone: number } {
+  const trimmed = site.name.trim()
+  let char = trimmed ? trimmed.charAt(0).toUpperCase() : 'S'
+  if (!trimmed) {
+    try {
+      const host = new URL(site.siteUrl).hostname.replace(/^www\./i, '')
+      if (host) char = host.charAt(0).toUpperCase()
+    } catch {
+      // keep fallback
+    }
+  }
+  let hash = 0
+  const seed = site.id || site.name
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0
+  }
+  return { char, tone: hash % 6 }
+}
+
 function isRowRunning(siteId: string, activeRun: ActiveRunState): boolean {
   if (!activeRun.running) return false
   return activeRun.activeSiteIds
@@ -105,7 +128,6 @@ function SiteTableRowInner({
   const unresolved = enabledAccounts
     .map((a) => dailyStatus[`${site.id}::${a.id}`])
     .find((r) => r?.status === 'unverified' || r?.status === 'interrupted')
-  // Protect the interface while the shared aggregate is integrated in task 5.
   const record =
     unresolved && (aggregate?.status === 'success' || aggregate?.status === 'already_signed')
       ? {
@@ -135,6 +157,8 @@ function SiteTableRowInner({
   const isManual = !hasAutoCapableAccount(site)
   const isExcludedFromAuto = !isManual && site.autoCheckin === false
   const isDone = effectiveStatus === 'success' || effectiveStatus === 'already_signed'
+  const monogram = getSiteMonogram(site)
+  const fullUrl = site.checkinUrl || site.siteUrl
 
   const rowClassName =
     [!site.enabled ? 'row-disabled' : '', hasFailStreak ? 'row-attention' : '']
@@ -170,11 +194,16 @@ function SiteTableRowInner({
           type="button"
           className="site-cell-trigger"
           onClick={() => (isManual ? onOpenManualSite(site.id) : onOpenSite(site.id))}
-          title={`在内置浏览器中打开 ${site.name}`}
+          title={`在内置浏览器中打开 ${site.name} (${fullUrl})`}
           data-testid={`site-open-title-${site.id}`}
         >
-          <span className="site-cell-name">{site.name}</span>
-          <span className="site-cell-url">{site.checkinUrl || site.siteUrl}</span>
+          <span className={`site-avatar tone-${monogram.tone}`} aria-hidden="true">
+            {monogram.char}
+          </span>
+          <span className="site-cell-text">
+            <span className="site-cell-name">{site.name}</span>
+            <span className="site-cell-url">{formatDisplayUrl(fullUrl)}</span>
+          </span>
         </button>
         {(hasFailStreak || isExcludedFromAuto) && (
           <div className="site-inline-badges">
@@ -215,7 +244,8 @@ function SiteTableRowInner({
       </td>
       <td>
         <span className={`status-cell ${statusMeta.tone}`} data-testid={`site-status-${site.id}`}>
-          {statusMeta.label}
+          <span className={`status-dot ${statusMeta.tone}`} aria-hidden="true" />
+          <span>{statusMeta.label}</span>
         </span>
       </td>
       <td>
@@ -226,7 +256,7 @@ function SiteTableRowInner({
           <div className="result-time tabular">
             {formatLocalTimeWithSeconds(record.updatedAt)}
             {record.balance?.delta !== undefined && (
-              <span style={{ marginLeft: '8px', color: 'var(--accent-primary)', fontWeight: 600 }}>
+              <span className="result-balance-delta">
                 {record.balance.delta > 0 ? '+' : ''}
                 {record.balance.delta}
                 {record.balance.unit ? ` ${record.balance.unit}` : ''}
@@ -257,7 +287,10 @@ function SiteTableRowInner({
                   className={`account-status-chip ${acctMeta.tone}`}
                   title={acctRec?.message || `${acct.label}: ${acctMeta.label}`}
                 >
-                  {acct.label}: {acctMeta.label}
+                  <span className={`status-dot ${acctMeta.tone}`} aria-hidden="true" />
+                  <span>
+                    {acct.label}: {acctMeta.label}
+                  </span>
                   {site.enabled &&
                     acct.authType !== 'manual' &&
                     acctRec &&
@@ -287,17 +320,17 @@ function SiteTableRowInner({
             <>
               <button
                 type="button"
-                className="btn-ghost"
+                className="btn-ghost row-primary-action"
                 onClick={() => onOpenManualSite(site.id)}
                 data-testid={`btn-manual-open-${site.id}`}
               >
-                <ExternalLink size={14} strokeWidth={1.8} />
+                <ExternalLink size={14} strokeWidth={1.85} />
                 <span>打开签到</span>
               </button>
               {!isDone && (
                 <button
                   type="button"
-                  className="btn-ghost"
+                  className="btn-ghost row-primary-action"
                   onClick={() => onMarkManualSigned(site.id)}
                   data-testid={`btn-manual-mark-${site.id}`}
                 >
@@ -310,17 +343,17 @@ function SiteTableRowInner({
             <>
               <button
                 type="button"
-                className="btn-ghost"
+                className="btn-ghost row-primary-action"
                 disabled={activeRun.running}
                 onClick={() => onRunSingle(site.id)}
                 data-testid={`btn-run-single-${site.id}`}
               >
-                <Play size={14} strokeWidth={1.8} />
+                <Play size={13} strokeWidth={2} />
                 <span>签到</span>
               </button>
               <button
                 type="button"
-                className="btn-ghost"
+                className="btn-ghost row-icon-btn"
                 onClick={() => onOpenSite(site.id)}
                 aria-label={`打开 ${site.name}`}
                 title={`在内置浏览器中打开 ${site.name}`}
@@ -332,19 +365,21 @@ function SiteTableRowInner({
           )}
           <button
             type="button"
-            className="btn-ghost"
+            className="btn-ghost row-icon-btn"
             onClick={() => onEditSite(site)}
             aria-label={`编辑 ${site.name}`}
+            title={`编辑 ${site.name}`}
             data-testid={`btn-edit-${site.id}`}
           >
             <Pencil size={14} strokeWidth={1.8} />
           </button>
           <button
             type="button"
-            className="btn-ghost btn-ghost-danger"
+            className="btn-ghost row-icon-btn btn-ghost-danger"
             disabled={activeRun.running}
             onClick={() => onDeleteSite(site)}
             aria-label={`删除 ${site.name}`}
+            title={`删除 ${site.name}`}
             data-testid={`btn-delete-${site.id}`}
           >
             <Trash2 size={14} strokeWidth={1.8} />

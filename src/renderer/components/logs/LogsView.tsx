@@ -31,6 +31,9 @@ const RunListItem = memo(function RunListItem({
   active: boolean
   onSelect: (id: string) => void
 }) {
+  const tone =
+    summary.failedCount > 0 ? 'danger' : summary.blockedCount > 0 ? 'warn' : 'success'
+
   return (
     <button
       type="button"
@@ -40,8 +43,11 @@ const RunListItem = memo(function RunListItem({
       onClick={() => onSelect(summary.id)}
     >
       <div className="run-item-top">
-        <span>{summary.triggerLabel}</span>
-        <span className="tabular">{summary.startedTime}</span>
+        <span className="run-item-title">
+          <span className={`status-dot ${tone}`} aria-hidden="true" />
+          <span>{summary.triggerLabel}</span>
+        </span>
+        <span className="run-item-time tabular">{summary.startedTime}</span>
       </div>
       <div className="run-item-meta tabular">
         {summary.date} · 成功 {summary.okCount}/{summary.totalCount}
@@ -130,43 +136,40 @@ export function LogsView({
 
   return (
     <main className="workspace">
-      <div className="workspace-header">
-        <h1 className="page-title">执行日志与历史批次</h1>
-        <div className="workspace-controls">
-          <div className="segmented" role="tablist" aria-label="日志视图切换">
-            <button
-              type="button"
-              role="tab"
-              className="segmented-item"
-              aria-selected={subTab === 'runs'}
-              onClick={() => setSubTab('runs')}
-              data-testid="tab-logs-runs"
-            >
-              <ListChecks size={14} strokeWidth={2} />
-              <span>执行批次</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className="segmented-item tabular"
-              aria-selected={subTab === 'health'}
-              onClick={() => setSubTab('health')}
-              data-testid="tab-site-health"
-            >
-              <HeartPulse size={14} strokeWidth={2} />
-              <span>
-                站点健康 (7天){attentionCount > 0 ? ` · ${attentionCount}` : ''}
-              </span>
-            </button>
-          </div>
-
-          {subTab === 'runs' && (runs.length > 0 || liveLogs.length > 0) && (
-            <button type="button" className="btn-secondary" onClick={onClearLogs}>
-              <Trash2 size={14} strokeWidth={1.8} />
-              <span>清空历史记录</span>
-            </button>
-          )}
+      <div className="workspace-toolbar">
+        <div className="segmented" role="tablist" aria-label="日志视图切换">
+          <button
+            type="button"
+            role="tab"
+            className="segmented-item"
+            aria-selected={subTab === 'runs'}
+            onClick={() => setSubTab('runs')}
+            data-testid="tab-logs-runs"
+          >
+            <ListChecks size={14} strokeWidth={2} />
+            <span>执行批次</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className="segmented-item tabular"
+            aria-selected={subTab === 'health'}
+            onClick={() => setSubTab('health')}
+            data-testid="tab-site-health"
+          >
+            <HeartPulse size={14} strokeWidth={2} />
+            <span>
+              站点健康 (7天){attentionCount > 0 ? ` · ${attentionCount}` : ''}
+            </span>
+          </button>
         </div>
+
+        {subTab === 'runs' && (runs.length > 0 || liveLogs.length > 0) && (
+          <button type="button" className="btn-secondary" onClick={onClearLogs}>
+            <Trash2 size={14} strokeWidth={1.8} />
+            <span>清空历史记录</span>
+          </button>
+        )}
       </div>
 
       {subTab === 'health' ? (
@@ -202,11 +205,11 @@ export function LogsView({
                 data-testid="log-live-item"
               >
                 <div className="run-item-top">
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                  <span className="run-item-title">
                     <Activity size={14} strokeWidth={2} />
                     <span>{activeRun.running ? '实时执行流（进行中）' : '最近一次实时流'}</span>
                   </span>
-                  <span className="tabular">{liveLogs.length} 条</span>
+                  <span className="run-item-time tabular">{liveLogs.length} 条</span>
                 </div>
                 <div className="run-item-meta">
                   {activeRun.running

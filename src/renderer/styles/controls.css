@@ -1,14 +1,14 @@
-/* design.md button-primary: solid Action Blue (#0066cc), pill radius, scale(0.95) active, zero gradient/shadow */
+/* macOS Primary Action Button */
 .btn-primary {
-  height: 36px;
-  padding: 0 20px;
+  height: 34px;
+  padding: 0 16px;
   border: 1px solid transparent;
   border-radius: var(--radius-pill);
   background-color: var(--accent-primary);
   color: var(--text-on-accent);
+  box-shadow: var(--shadow-btn-primary);
   font-size: var(--text-sm);
   font-weight: 600;
-  letter-spacing: -0.224px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -20,20 +20,20 @@
 }
 
 .btn-primary:active:not(:disabled) {
-  transform: scale(0.95);
+  transform: scale(0.96);
 }
 
-/* design.md button-pearl-capsule: Pearl #fafafc / Tile 2 dark, rounded.md (11px), hairline border, zero shadow */
+/* macOS Secondary Raised Button */
 .btn-secondary {
-  height: 36px;
-  padding: 0 14px;
-  border: 1px solid var(--border-hairline);
+  height: 34px;
+  padding: 0 13px;
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-md);
   background-color: var(--surface-control);
-  color: light-dark(var(--apple-ink-muted-80), var(--apple-body-on-dark));
+  color: var(--text-primary);
+  box-shadow: var(--shadow-control);
   font-size: var(--text-sm);
   font-weight: 400;
-  letter-spacing: -0.224px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -47,18 +47,19 @@
 }
 
 .btn-secondary:active:not(:disabled) {
-  transform: scale(0.95);
+  transform: scale(0.96);
 }
 
-/* Circular surface icon button */
+/* Circular Surface Icon Button */
 .btn-icon-surface {
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   padding: 0;
-  border: 1px solid var(--border-hairline);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-pill);
   background-color: var(--surface-control);
-  color: var(--text-primary);
+  color: var(--text-secondary);
+  box-shadow: var(--shadow-control);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -75,15 +76,14 @@
 }
 
 .btn-danger-outline {
-  height: 36px;
-  padding: 0 16px;
+  height: 34px;
+  padding: 0 15px;
   border: 1px solid var(--status-danger-border);
   border-radius: var(--radius-pill);
   background-color: var(--status-danger-bg);
   color: var(--status-danger-fg);
   font-size: var(--text-sm);
   font-weight: 600;
-  letter-spacing: -0.224px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -96,19 +96,18 @@
 }
 
 .btn-danger-outline:active:not(:disabled) {
-  transform: scale(0.95);
+  transform: scale(0.96);
 }
 
 .btn-ghost {
-  height: 32px;
-  padding: 0 10px;
+  height: 30px;
+  padding: 0 9px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--accent-link);
   font-size: var(--text-sm);
   font-weight: 400;
-  letter-spacing: -0.224px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -117,11 +116,12 @@
   transition:
     background-color var(--dur-fast) var(--ease-out),
     color var(--dur-fast) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out),
     transform var(--dur-press) var(--ease-out);
 }
 
 .btn-ghost:active:not(:disabled) {
-  transform: scale(0.95);
+  transform: scale(0.96);
 }
 
 .btn-ghost-danger {
@@ -129,8 +129,8 @@
 }
 
 .btn-icon-ghost {
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   padding: 0;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
@@ -150,27 +150,26 @@
   transform: scale(0.95);
 }
 
-/* Flat pill segmented control (zero inset/drop shadow) */
+/* Tactile macOS Segmented Control */
 .segmented {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   padding: 3px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background-color: var(--surface-recessed);
   border: 1px solid var(--border-divider);
 }
 
 .segmented-item {
-  height: 30px;
-  padding: 0 14px;
+  height: 28px;
+  padding: 0 11px;
   border: 1px solid transparent;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
   font-size: var(--text-sm);
   font-weight: 400;
-  letter-spacing: -0.224px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -184,22 +183,49 @@
 }
 
 .segmented-item:active {
-  transform: scale(0.95);
+  transform: scale(0.97);
 }
 
 .segmented-item[aria-selected='true'],
 .segmented-item[aria-checked='true'] {
   background-color: var(--surface-active-pill);
   border-color: var(--border-hairline);
+  box-shadow: var(--shadow-pill);
   color: var(--text-primary);
   font-weight: 600;
 }
 
-/* Flat Apple toggle switch (solid Action Blue when checked, zero gradient/shadow) */
+/* Calm Semantic Status Dot */
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--status-neutral-dot);
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+.status-dot.success {
+  background-color: var(--status-success-dot);
+}
+
+.status-dot.warn {
+  background-color: var(--status-warn-dot);
+}
+
+.status-dot.danger {
+  background-color: var(--status-danger-dot);
+}
+
+.status-dot.info {
+  background-color: var(--status-info-dot);
+}
+
+/* Refined macOS Toggle Switch (calm emerald green when active) */
 .switch {
   position: relative;
-  width: 40px;
-  height: 24px;
+  width: 36px;
+  height: 20px;
   border: 1px solid transparent;
   border-radius: var(--radius-pill);
   background-color: var(--surface-switch-off);
@@ -216,17 +242,18 @@
 }
 
 .switch[aria-checked='true'] {
-  background-color: var(--accent-primary);
+  background-color: var(--switch-on-bg);
 }
 
 .switch-thumb {
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 18px;
-  height: 18px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   background-color: #ffffff;
+  box-shadow: var(--shadow-thumb);
   transition: transform var(--dur-base) var(--ease-out);
 }
 
@@ -234,13 +261,28 @@
   transform: translateX(16px);
 }
 
+/* Compact low-profile switch inside dense site table rows */
+.sites-table .switch {
+  width: 32px;
+  height: 18px;
+}
+
+.sites-table .switch-thumb {
+  width: 12px;
+  height: 12px;
+}
+
+.sites-table .switch[aria-checked='true'] .switch-thumb {
+  transform: translateX(14px);
+}
+
 .spin {
   animation: sitesign-spin 0.9s linear infinite;
 }
 
 .site-checkbox {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
   margin: 0;
   accent-color: var(--accent-primary);
   vertical-align: middle;
@@ -266,14 +308,24 @@
     color: var(--text-primary);
     background-color: var(--surface-hover);
   }
+  .sidebar-id-action:hover:not(:disabled) {
+    background-color: var(--accent-soft);
+  }
+  .sidebar-id-action.urgent:hover:not(:disabled) {
+    background-color: var(--status-danger-border);
+  }
+  .sidebar-id-refresh:hover:not(:disabled) {
+    background-color: var(--surface-hover);
+    color: var(--text-primary);
+  }
   .btn-primary:hover:not(:disabled) {
     background-color: var(--accent-primary-hover);
   }
   .btn-secondary:hover:not(:disabled),
   .btn-icon-surface:hover:not(:disabled) {
     border-color: var(--border-strong);
-    background-color: var(--surface-card);
     color: var(--text-primary);
+    background-color: var(--surface-card);
   }
   .btn-danger-outline:hover:not(:disabled) {
     border-color: var(--status-danger-fg);
@@ -286,20 +338,14 @@
     background-color: var(--status-danger-bg);
     color: var(--status-danger-fg);
   }
-  .identity-link-action:hover:not(:disabled) {
-    border-color: var(--accent-link);
-    background-color: var(--accent-soft);
-  }
-  .identity-link-action.urgent:hover:not(:disabled) {
-    border-color: var(--status-danger-fg);
-    background-color: var(--status-danger-bg);
-    color: var(--status-danger-fg);
-  }
   .segmented-item:hover:not([aria-selected='true']):not([aria-checked='true']) {
     color: var(--text-primary);
   }
   .sites-table tbody tr:hover {
     background-color: var(--surface-row-hover);
+  }
+  .sites-table tbody tr:hover .row-icon-btn {
+    opacity: 1;
   }
   .site-cell-trigger:hover .site-cell-name {
     color: var(--accent-link);

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { computeSiteHealthSummaries } from '../shared/health-utils'
 import { hasAutoCheckinTarget } from '../shared/site-utils'
 import { buildPreLoginStepFromPicked } from '../shared/selector-utils'
 import type {
@@ -12,7 +13,7 @@ import type {
   SiteUpsertInput
 } from '../shared/types'
 import { ActionBanner } from './components/ActionBanner'
-import { IdentityHealthStrip } from './components/IdentityHealthStrip'
+import { AppSidebar } from './components/AppSidebar'
 import type { SettingsCategoryId } from './components/settings/settings-search'
 import { SitesWorkspace } from './components/sites/SitesWorkspace'
 import { TopBar, type AppView, type ThemePreference } from './components/TopBar'
@@ -396,6 +397,22 @@ export function App() {
     [snapshot]
   )
 
+  const attentionCount = useMemo(() => {
+    if (!snapshot) return 0
+    return computeSiteHealthSummaries(
+      snapshot.sites,
+      snapshot.runs,
+      snapshot.today,
+      7,
+      store.doneDailyStatus
+    ).filter((h) => h.needsAttention).length
+  }, [snapshot, store.doneDailyStatus])
+
+  const hasUpdateAvailable = Boolean(
+    snapshot?.update &&
+      (snapshot.update.status === 'available' || snapshot.update.status === 'downloaded')
+  )
+
   if (store.loading || !snapshot || !interfaceRun) {
     return (
       <div className="app-shell">
@@ -536,167 +553,189 @@ export function App() {
     await store.upsertSite(basePayload)
   }
 
+  const viewTitle =
+    activeView === 'sites'
+      ? '站点签到列表'
+      : activeView === 'logs'
+        ? '执行日志与历史批次'
+        : activeView === 'settings'
+          ? '定时与系统设置'
+          : snapshot.embeddedBrowser.siteName || '内置浏览'
+
+  const viewSubtitle =
+    activeView === 'sites'
+      ? `${snapshot.sites.length} 个站点`
+      : activeView === 'logs'
+        ? `${snapshot.runs.length} 条记录`
+        : undefined
+
   return (
     <div className="app-shell">
-      <TopBar
+      <AppSidebar
         activeView={activeView}
         onSelectView={handleSelectView}
         today={snapshot.today}
-        activeRun={interfaceRun}
-        hasEnabledAutoSites={hasEnabledAutoSites}
+        sites={snapshot.sites}
+        identities={snapshot.identities}
+        dailyStatus={snapshot.dailyStatus}
+        nextScheduledTime={snapshot.nextScheduledTime}
+        running={interfaceRun.running}
         hasEmbeddedBrowser={snapshot.embeddedBrowser.open}
         embeddedSiteName={snapshot.embeddedBrowser.siteName}
-        effectiveTheme={effectiveTheme}
-        onToggleTheme={handleCycleTheme}
-        onRunAll={handleRunAll}
-        onCancelRun={handleCancelRun}
+        attentionCount={attentionCount}
+        hasUpdateAvailable={hasUpdateAvailable}
+        onCheckIdentity={handleCheckIdentity}
+        onOpenLogin={handleOpenLogin}
       />
 
-      {store.error && (
-        <div className="app-notice action-banner danger" role="alert">
-          操作失败：{store.error}
-        </div>
-      )}
-      {(snapshot.storageWarnings ?? []).map((warning, index) => (
-        <div key={`${index}-${warning}`} className="app-notice action-banner warn" role="alert">
-          存储警告：{warning}
-        </div>
-      ))}
-      {store.stateMessage && (
-        <div className={`app-notice action-banner ${messageMeta.tone}`} role="status">
-          <span>{store.stateMessage.message}</span>
-        </div>
-      )}
-
-      {activeView !== 'browser' && (
-        <div className="shell-band">
-          {activeView !== 'settings' && (
-            <IdentityHealthStrip
-              identities={snapshot.identities}
-              sites={snapshot.sites}
-              dailyStatus={snapshot.dailyStatus}
-              nextScheduledTime={snapshot.nextScheduledTime}
-              running={snapshot.activeRun.running}
-              onCheckIdentity={handleCheckIdentity}
-              onOpenLogin={handleOpenLogin}
-            />
-          )}
-
-          <ActionBanner
-            activeRun={snapshot.activeRun}
-            update={snapshot.update}
-            onFocusRunner={handleFocusRunner}
-            onCancelRun={handleCancelRun}
-            onOpenLogin={handleOpenLogin}
-            onResumeSkipped={handleResumeSkipped}
-            onDismissSkipped={handleDismissSkipped}
-            onOpenManualQueueItem={handleOpenManualQueueEmbedded}
-            onClearManualQueue={handleClearManualQueue}
-            onDownloadUpdate={handleDownloadUpdate}
-            onCancelUpdateDownload={handleCancelUpdateDownload}
-            onInstallUpdate={handleInstallUpdate}
-            onViewUpdateDetails={handleViewUpdateDetails}
-            onDismissUpdate={handleDismissUpdate}
-          />
-        </div>
-      )}
-
-      {activeView === 'sites' && (
-        <SitesWorkspace
-          sites={snapshot.sites}
-          runs={snapshot.runs}
-          today={snapshot.today}
-          dailyStatus={snapshot.dailyStatus}
-          doneDailyStatus={store.doneDailyStatus}
+      <div className="app-main">
+        <TopBar
+          activeView={activeView}
+          title={viewTitle}
+          subtitle={viewSubtitle}
           activeRun={interfaceRun}
-          onAddSite={handleOpenAddSite}
-          onEditSite={handleOpenEditSite}
-          onDeleteSite={handleDeleteSite}
-          onToggleSite={handleToggleSite}
-          onRunSingle={handleRunSingle}
-          onRunSelected={store.runSelected}
-          onRunAccount={store.runAccount}
-          onToggleSelected={store.toggleSelected}
-          onOpenSite={handleOpenSiteEmbedded}
-          onOpenManualSite={handleOpenManualEmbedded}
-          onMarkManualSigned={handleMarkManualSigned}
+          hasEnabledAutoSites={hasEnabledAutoSites}
+          effectiveTheme={effectiveTheme}
+          onToggleTheme={handleCycleTheme}
+          onAddSite={() => handleOpenAddSite()}
+          onRunAll={handleRunAll}
+          onCancelRun={handleCancelRun}
         />
-      )}
 
-      <Suspense fallback={null}>
-        {activeView === 'browser' && snapshot.embeddedBrowser.open && (
-          <EmbeddedBrowserView
-            browser={snapshot.embeddedBrowser}
-            sites={snapshot.sites}
-            dailyStatus={snapshot.dailyStatus}
-            onBackToSites={handleBackToSites}
-            onSelectSite={handleOpenSiteEmbedded}
-            onSwitchTab={handleSwitchTab}
-            onCloseTab={handleCloseTab}
-            onNavigate={handleNavigateEmbedded}
-            onAction={handleEmbeddedAction}
-            onFindInPage={handleFindInPage}
-            onTogglePicker={handleTogglePicker}
-            onHighlightSelector={highlightEmbeddedBrowserSelector}
-            onToggleRecording={handleToggleRecording}
-            onEditRecording={handleEditRecording}
-            onSaveRecordedSteps={handleSaveRecordedSteps}
-            onApplyPicked={handleApplyPickedElement}
-            onLoadSessionInfo={getEmbeddedBrowserSessionInfo}
-            onSessionAction={handleSessionAction}
-            onClose={handleCloseEmbeddedBrowser}
-            onMarkManualSigned={handleMarkManualSigned}
-            onBoundsChange={handleBoundsChange}
-          />
+        {store.error && (
+          <div className="app-notice action-banner danger" role="alert">
+            操作失败：{store.error}
+          </div>
+        )}
+        {(snapshot.storageWarnings ?? []).map((warning, index) => (
+          <div key={`${index}-${warning}`} className="app-notice action-banner warn" role="alert">
+            存储警告：{warning}
+          </div>
+        ))}
+        {store.stateMessage && (
+          <div className={`app-notice action-banner ${messageMeta.tone}`} role="status">
+            <span>{store.stateMessage.message}</span>
+          </div>
         )}
 
-        {activeView === 'logs' && (
-          <LogsView
+        {activeView !== 'browser' && (
+          <div className="shell-band">
+            <ActionBanner
+              activeRun={snapshot.activeRun}
+              update={snapshot.update}
+              onFocusRunner={handleFocusRunner}
+              onCancelRun={handleCancelRun}
+              onOpenLogin={handleOpenLogin}
+              onResumeSkipped={handleResumeSkipped}
+              onDismissSkipped={handleDismissSkipped}
+              onOpenManualQueueItem={handleOpenManualQueueEmbedded}
+              onClearManualQueue={handleClearManualQueue}
+              onDownloadUpdate={handleDownloadUpdate}
+              onCancelUpdateDownload={handleCancelUpdateDownload}
+              onInstallUpdate={handleInstallUpdate}
+              onViewUpdateDetails={handleViewUpdateDetails}
+              onDismissUpdate={handleDismissUpdate}
+            />
+          </div>
+        )}
+
+        {activeView === 'sites' && (
+          <SitesWorkspace
             sites={snapshot.sites}
             runs={snapshot.runs}
             today={snapshot.today}
-            dailyStatus={store.doneDailyStatus}
-            activeRun={snapshot.activeRun}
-            onClearLogs={handleClearLogs}
-            onRunSingle={handleRunSingle}
+            dailyStatus={snapshot.dailyStatus}
+            doneDailyStatus={store.doneDailyStatus}
+            activeRun={interfaceRun}
+            onAddSite={handleOpenAddSite}
             onEditSite={handleOpenEditSite}
+            onDeleteSite={handleDeleteSite}
+            onToggleSite={handleToggleSite}
+            onRunSingle={handleRunSingle}
+            onRunSelected={store.runSelected}
+            onRunAccount={store.runAccount}
+            onToggleSelected={store.toggleSelected}
+            onOpenSite={handleOpenSiteEmbedded}
+            onOpenManualSite={handleOpenManualEmbedded}
+            onMarkManualSigned={handleMarkManualSigned}
           />
         )}
 
-        {activeView === 'settings' && (
-          <SettingsView
-            key={settingsSectionReq ? `req-${settingsSectionReq.seq}` : 'default'}
-            settings={snapshot.settings}
-            sites={snapshot.sites}
-            update={snapshot.update}
-            running={interfaceRun.running}
-            initialCategory={settingsSectionReq?.id ?? 'schedule'}
-            onUpdateSettings={store.updateSettings}
-            onToggleSiteAutoCheckin={store.toggleSiteAutoCheckin}
-            onToggleSitesAutoCheckin={store.toggleSitesAutoCheckin}
-            onCheckForUpdates={store.checkForUpdates}
-            onDownloadUpdate={store.downloadUpdate}
-            onCancelUpdateDownload={store.cancelUpdateDownload}
-            onInstallUpdate={store.installUpdate}
-            onOpenReleasePage={store.openReleasePage}
-            onClearBrowserCache={store.clearBrowserCache}
-            onRefreshSnapshot={store.refreshSnapshot}
-          />
-        )}
+        <Suspense fallback={null}>
+          {activeView === 'browser' && snapshot.embeddedBrowser.open && (
+            <EmbeddedBrowserView
+              browser={snapshot.embeddedBrowser}
+              sites={snapshot.sites}
+              dailyStatus={snapshot.dailyStatus}
+              onBackToSites={handleBackToSites}
+              onSelectSite={handleOpenSiteEmbedded}
+              onSwitchTab={handleSwitchTab}
+              onCloseTab={handleCloseTab}
+              onNavigate={handleNavigateEmbedded}
+              onAction={handleEmbeddedAction}
+              onFindInPage={handleFindInPage}
+              onTogglePicker={handleTogglePicker}
+              onHighlightSelector={highlightEmbeddedBrowserSelector}
+              onToggleRecording={handleToggleRecording}
+              onEditRecording={handleEditRecording}
+              onSaveRecordedSteps={handleSaveRecordedSteps}
+              onApplyPicked={handleApplyPickedElement}
+              onLoadSessionInfo={getEmbeddedBrowserSessionInfo}
+              onSessionAction={handleSessionAction}
+              onClose={handleCloseEmbeddedBrowser}
+              onMarkManualSigned={handleMarkManualSigned}
+              onBoundsChange={handleBoundsChange}
+            />
+          )}
 
-        {(drawerOpen || drawerSession > 0) && (
-          <SiteDrawer
-            open={drawerOpen}
-            sessionKey={drawerSession}
-            editingSite={editingSite}
-            initialPreset={drawerPreset}
-            isAnyRunActive={interfaceRun.running}
-            onClose={handleCloseDrawer}
-            onSave={store.upsertSite}
-            onDryRun={store.dryRunSite}
-          />
-        )}
-      </Suspense>
+          {activeView === 'logs' && (
+            <LogsView
+              sites={snapshot.sites}
+              runs={snapshot.runs}
+              today={snapshot.today}
+              dailyStatus={store.doneDailyStatus}
+              activeRun={snapshot.activeRun}
+              onClearLogs={handleClearLogs}
+              onRunSingle={handleRunSingle}
+              onEditSite={handleOpenEditSite}
+            />
+          )}
+
+          {activeView === 'settings' && (
+            <SettingsView
+              key={settingsSectionReq ? `req-${settingsSectionReq.seq}` : 'default'}
+              settings={snapshot.settings}
+              sites={snapshot.sites}
+              update={snapshot.update}
+              running={interfaceRun.running}
+              initialCategory={settingsSectionReq?.id ?? 'schedule'}
+              onUpdateSettings={store.updateSettings}
+              onToggleSiteAutoCheckin={store.toggleSiteAutoCheckin}
+              onToggleSitesAutoCheckin={store.toggleSitesAutoCheckin}
+              onCheckForUpdates={store.checkForUpdates}
+              onDownloadUpdate={store.downloadUpdate}
+              onCancelUpdateDownload={store.cancelUpdateDownload}
+              onInstallUpdate={store.installUpdate}
+              onOpenReleasePage={store.openReleasePage}
+              onClearBrowserCache={store.clearBrowserCache}
+              onRefreshSnapshot={store.refreshSnapshot}
+            />
+          )}
+
+          {(drawerOpen || drawerSession > 0) && (
+            <SiteDrawer
+              open={drawerOpen}
+              sessionKey={drawerSession}
+              editingSite={editingSite}
+              initialPreset={drawerPreset}
+              isAnyRunActive={interfaceRun.running}
+              onClose={handleCloseDrawer}
+              onSave={store.upsertSite}
+              onDryRun={store.dryRunSite}
+            />
+          )}
+        </Suspense>
+      </div>
     </div>
   )
 }

@@ -77,35 +77,13 @@ async function assertDesignSpecOnPage(page: Page, label: string): Promise<void> 
     const topbarHeight = topbar ? topbar.getBoundingClientRect().height : 0
     const reducedTransparency = window.matchMedia('(prefers-reduced-transparency: reduce)').matches
     const topbarBackdrop = topbar ? window.getComputedStyle(topbar).backdropFilter : ''
+    const sidebar = document.querySelector('.app-sidebar') as HTMLElement | null
+    const sidebarVisible = Boolean(sidebar && sidebar.getBoundingClientRect().width > 0)
     const shellBand = document.querySelector('.shell-band') as HTMLElement | null
     const shellBandPosition = shellBand ? window.getComputedStyle(shellBand).position : 'static'
-    const navTabs = Array.from(document.querySelectorAll('.nav-tab')) as HTMLElement[]
-    const navTops = navTabs.map((el) => Math.round(el.getBoundingClientRect().top))
-    const navSingleLine = navTops.length > 0 && navTops.every((t) => Math.abs(t - navTops[0]) <= 2)
-
     const bodyBgImage = window.getComputedStyle(document.body).backgroundImage
-    const shadowSelectors = [
-      '.topbar',
-      '.identity-strip',
-      '.table-shell',
-      '.settings-card',
-      '.logs-grid',
-      '.browser-shell',
-      '.btn-primary',
-      '.btn-secondary'
-    ]
-    const chromeShadowViolations: Array<{ selector: string; boxShadow: string }> = []
-    for (const sel of shadowSelectors) {
-      const el = document.querySelector(sel) as HTMLElement | null
-      if (!el) continue
-      const style = window.getComputedStyle(el)
-      if (style.display !== 'none' && style.boxShadow && style.boxShadow !== 'none') {
-        chromeShadowViolations.push({ selector: sel, boxShadow: style.boxShadow })
-      }
-    }
 
     const smallFontViolations: Array<{ text: string; fontSize: number }> = []
-    const weight500Violations: Array<{ text: string; fontWeight: string }> = []
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
     let node: Node | null = walker.nextNode()
     while (node) {
@@ -117,15 +95,13 @@ async function assertDesignSpecOnPage(page: Page, label: string): Promise<void> 
         if (
           rect.width > 0 &&
           rect.height > 0 &&
+          !el.classList.contains('sr-only') &&
           style.visibility !== 'hidden' &&
           style.display !== 'none'
         ) {
           const px = parseFloat(style.fontSize)
           if (px < 12.9) {
             smallFontViolations.push({ text: text.slice(0, 30), fontSize: px })
-          }
-          if (style.fontWeight === '500') {
-            weight500Violations.push({ text: text.slice(0, 30), fontWeight: style.fontWeight })
           }
         }
       }
@@ -142,12 +118,10 @@ async function assertDesignSpecOnPage(page: Page, label: string): Promise<void> 
       topbarHeight,
       reducedTransparency,
       topbarBackdrop,
+      sidebarVisible,
       shellBandPosition,
-      navSingleLine,
       bodyBgImage,
-      chromeShadowViolations,
       smallFontViolations,
-      weight500Violations,
       hasEmDash,
       hasSpacedEnDash
     }
@@ -159,13 +133,11 @@ async function assertDesignSpecOnPage(page: Page, label: string): Promise<void> 
   if (!audit.reducedTransparency) {
     expect(audit.topbarBackdrop, `${label}: topbar frosted glass blur active`).toContain('blur(')
   }
+  expect(audit.sidebarVisible, `${label}: macOS left sidebar visible`).toBe(true)
   expect(audit.shellBandPosition, `${label}: shell-band does not stack sticky over content`).not.toBe('sticky')
   expect(audit.shellBandPosition, `${label}: shell-band is not fixed over content`).not.toBe('fixed')
-  expect(audit.navSingleLine, `${label}: nav tabs single line`).toBe(true)
   expect(audit.bodyBgImage, `${label}: zero decorative body background gradients`).toBe('none')
-  expect(audit.chromeShadowViolations, `${label}: zero shadows on UI chrome/cards/buttons`).toEqual([])
   expect(audit.smallFontViolations, `${label}: font-size >= 13px`).toEqual([])
-  expect(audit.weight500Violations, `${label}: zero font-weight 500`).toEqual([])
   expect(audit.hasEmDash, `${label}: zero em-dash`).toBe(false)
   expect(audit.hasSpacedEnDash, `${label}: zero spaced en-dash`).toBe(false)
 }
@@ -1661,19 +1633,23 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
       await mainPage.screenshot({ path: path.join(SCREENSHOT_DIR, `settings-${tag}.png`) })
     }
 
-    // 5. Wide window expansion check (no 1440px hard cap)
+    // 5. Wide window expansion check (no 1440px hard cap inside right workspace)
     await setMainWindowSize(electronApp, 1680, 960)
     await mainPage.getByRole('tab', { name: '站点工作台' }).click()
     await mainPage.waitForTimeout(150)
     await assertDesignSpecOnPage(mainPage, 'workspace-wide')
     const wideMetrics = await mainPage.evaluate(() => {
       const shell = document.querySelector('.table-shell')
+      const sidebar = document.querySelector('.app-sidebar')
       return {
         innerWidth: window.innerWidth,
+        sidebarWidth: sidebar ? sidebar.getBoundingClientRect().width : 0,
         tableWidth: shell ? shell.getBoundingClientRect().width : 0
       }
     })
-    expect(wideMetrics.tableWidth).toBeGreaterThanOrEqual(wideMetrics.innerWidth - 96)
+    expect(wideMetrics.tableWidth).toBeGreaterThanOrEqual(
+      wideMetrics.innerWidth - wideMetrics.sidebarWidth - 96
+    )
 
     // 6. Dark mode visual audit at 1200x780
     await setMainWindowSize(electronApp, 1200, 780)
@@ -1682,6 +1658,11 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     await mainPage.waitForTimeout(250)
     await assertDesignSpecOnPage(mainPage, 'workspace-dark-1200x780')
     await mainPage.screenshot({ path: path.join(SCREENSHOT_DIR, 'workspace-dark-1200x780.png') })
+
+    await mainPage.getByRole('tab', { name: '执行日志' }).click()
+    await mainPage.waitForTimeout(150)
+    await assertDesignSpecOnPage(mainPage, 'logs-dark-1200x780')
+    await mainPage.screenshot({ path: path.join(SCREENSHOT_DIR, 'logs-dark-1200x780.png') })
 
     await mainPage.getByRole('tab', { name: '定时与设置' }).click()
     await mainPage.waitForTimeout(150)

@@ -81,7 +81,7 @@ export function FailureEvidenceBox({ evidence }: { evidence: FailureEvidence }) 
 export const RunRecordDetail = memo(function RunRecordDetail({ run }: RunRecordDetailProps) {
   return (
     <>
-      <div className="log-site-head" style={{ marginBottom: '14px' }}>
+      <div className="log-detail-header">
         <h2 className="section-heading">
           {getTriggerLabel(run.trigger)} ({run.date})
         </h2>
@@ -99,11 +99,11 @@ export const RunRecordDetail = memo(function RunRecordDetail({ run }: RunRecordD
             className="log-site-block"
           >
             <div className="log-site-head">
-              <div>
-                <span className="site-cell-name" style={{ display: 'inline' }}>
+              <div className="log-site-title-group">
+                <span className="log-site-name">
                   {item.accountLabel ? `${item.siteName} (${item.accountLabel})` : item.siteName}
                 </span>
-                <span className="field-hint" style={{ marginLeft: '10px' }}>
+                <span className="log-site-meta">
                   {getAuthTypeLabel(item.authType)} · 耗时 {(item.durationMs / 1000).toFixed(1)}s
                   {item.balance?.delta !== undefined
                     ? ` · 余额变化 ${item.balance.delta > 0 ? '+' : ''}${item.balance.delta}${item.balance.unit ? ` ${item.balance.unit}` : ''}`
@@ -112,7 +112,10 @@ export const RunRecordDetail = memo(function RunRecordDetail({ run }: RunRecordD
                   {item.siteFault ? ` · ${item.siteFault.label}` : ''}
                 </span>
               </div>
-              <span className={`status-cell ${meta.tone}`}>{meta.label}</span>
+              <span className={`status-cell ${meta.tone}`}>
+                <span className={`status-dot ${meta.tone}`} aria-hidden="true" />
+                <span>{meta.label}</span>
+              </span>
             </div>
 
             <div className="log-steps">

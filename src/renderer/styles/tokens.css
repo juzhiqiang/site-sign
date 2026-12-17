@@ -1,140 +1,142 @@
 :root {
   color-scheme: light dark;
 
-  /* Tier 1: Literal design.md tokens (Apple Design System) */
-  --apple-primary: #0066cc;
-  --apple-primary-focus: #0071e3;
-  --apple-primary-on-dark: #2997ff;
-  --apple-ink: #1d1d1f;
-  --apple-ink-muted-80: #333333;
-  --apple-ink-muted-48: #7a7a7a;
-  --apple-body-on-dark: #ffffff;
-  --apple-body-muted: #cccccc;
-  --apple-divider-soft: #f0f0f0;
-  --apple-hairline: #e0e0e0;
-  --apple-canvas: #ffffff;
-  --apple-canvas-parchment: #f5f5f7;
-  --apple-surface-pearl: #fafafc;
-  --apple-surface-tile-1: #272729;
-  --apple-surface-tile-2: #2a2a2c;
-  --apple-surface-tile-3: #252527;
-  --apple-surface-black: #000000;
-  --apple-chip-translucent: rgba(210, 210, 215, 0.64);
-  --apple-on-primary: #ffffff;
+  /* Tier 1: Literal macOS Sequoia Light Porcelain & Dark Obsidian Graphite palette */
+  --macos-blue: #0071e3;
+  --macos-blue-hover-light: #0062c4;
+  --macos-blue-hover-dark: #1c85ee;
+  --macos-blue-link-light: #0066cc;
+  --macos-blue-link-dark: #2997ff;
+  --macos-green-light: #2da44e;
+  --macos-green-dark: #2ea043;
 
-  /* Tier 2: Semantic surfaces (Parchment + Pure White light; Pure Black + Charcoal Tiles dark) */
-  --bg-canvas: light-dark(var(--apple-canvas-parchment), var(--apple-surface-black));
-  --surface-chrome: light-dark(rgba(245, 245, 247, 0.8), rgba(29, 29, 31, 0.82));
-  --surface-card: light-dark(var(--apple-canvas), var(--apple-surface-tile-3));
-  --surface-card-alt: light-dark(var(--apple-surface-pearl), var(--apple-surface-tile-1));
-  --surface-tile: light-dark(var(--apple-canvas), var(--apple-surface-tile-1));
-  --surface-control: light-dark(var(--apple-surface-pearl), var(--apple-surface-tile-2));
-  --surface-active-pill: light-dark(var(--apple-canvas), var(--apple-surface-tile-2));
-  --surface-input: light-dark(var(--apple-canvas), var(--apple-surface-tile-1));
-  --surface-recessed: light-dark(#e8e8ed, #161618);
-  --surface-switch-off: light-dark(#d2d2d7, #3a3a3c);
-  --surface-hover: light-dark(rgba(0, 0, 0, 0.045), rgba(255, 255, 255, 0.08));
-  --surface-row-hover: light-dark(rgba(0, 102, 204, 0.03), rgba(41, 151, 255, 0.06));
-  --surface-drawer: light-dark(var(--apple-canvas), var(--apple-surface-tile-3));
-  --surface-scrim: light-dark(rgba(0, 0, 0, 0.28), rgba(0, 0, 0, 0.62));
+  /* Tier 2: Semantic Layered Surfaces (Sidebar -> Canvas -> Card -> Control -> Active Pill) */
+  --surface-sidebar: light-dark(#f2f3f6, #141518);
+  --bg-canvas: light-dark(#f7f8fa, #191a1e);
+  --surface-chrome: light-dark(rgba(247, 248, 250, 0.84), rgba(25, 26, 30, 0.84));
+  --surface-card: light-dark(#ffffff, #202227);
+  --surface-card-alt: light-dark(#fafbfc, #1b1d21);
+  --surface-tile: light-dark(#ffffff, #23252b);
+  --surface-control: light-dark(#ffffff, #282b32);
+  --surface-active-pill: light-dark(#ffffff, #2e3139);
+  --surface-input: light-dark(#ffffff, #1b1d21);
+  --surface-recessed: light-dark(rgba(15, 23, 42, 0.05), rgba(255, 255, 255, 0.06));
+  --surface-switch-off: light-dark(#d4d6dc, #3a3d46);
+  --surface-hover: light-dark(rgba(15, 23, 42, 0.048), rgba(255, 255, 255, 0.065));
+  --surface-row-hover: light-dark(rgba(0, 113, 227, 0.028), rgba(255, 255, 255, 0.032));
+  --surface-drawer: light-dark(#ffffff, #1e2025);
+  --surface-scrim: light-dark(rgba(15, 23, 42, 0.28), rgba(0, 0, 0, 0.56));
 
-  /* Hairlines & dividers (elevation comes from surface contrast + 1px hairlines, never card shadows) */
-  --border-hairline: light-dark(var(--apple-hairline), rgba(255, 255, 255, 0.12));
-  --border-divider: light-dark(var(--apple-divider-soft), rgba(255, 255, 255, 0.07));
-  --border-control: light-dark(rgba(0, 0, 0, 0.15), rgba(255, 255, 255, 0.18));
-  --border-strong: light-dark(rgba(0, 0, 0, 0.24), rgba(255, 255, 255, 0.3));
+  /* Hairlines & Borders */
+  --border-hairline: light-dark(rgba(15, 23, 42, 0.08), rgba(255, 255, 255, 0.08));
+  --border-divider: light-dark(rgba(15, 23, 42, 0.055), rgba(255, 255, 255, 0.055));
+  --border-control: light-dark(rgba(15, 23, 42, 0.13), rgba(255, 255, 255, 0.13));
+  --border-strong: light-dark(rgba(15, 23, 42, 0.22), rgba(255, 255, 255, 0.22));
 
-  /* The ONLY drop-shadow in the system (design.md: photographic product imagery only) */
-  --shadow-photo: 3px 5px 30px 0 rgba(0, 0, 0, 0.22);
+  /* Calibrated macOS Ambient Depth Tokens (Light defaults; Dark overrides below) */
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 14px -4px rgba(15, 23, 42, 0.05);
+  --shadow-control: 0 1px 1.5px rgba(15, 23, 42, 0.05);
+  --shadow-pill: 0 1px 2.5px rgba(15, 23, 42, 0.09), 0 0.5px 1px rgba(15, 23, 42, 0.05);
+  --shadow-btn-primary:
+    0 1px 2px rgba(0, 113, 227, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  --shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.2);
+  --shadow-sheet:
+    -8px 0 32px -6px rgba(15, 23, 42, 0.16), 0 8px 28px -8px rgba(15, 23, 42, 0.12);
+  --shadow-photo: 0 6px 24px rgba(0, 0, 0, 0.16);
 
-  /* Typography ink hierarchy (WCAG AA >= 4.5:1 on both Parchment and White / Charcoal tiles) */
-  --text-primary: light-dark(var(--apple-ink), var(--apple-body-on-dark));
-  --text-secondary: light-dark(var(--apple-ink-muted-80), var(--apple-body-muted));
-  --text-tertiary: light-dark(#6e6e73, #98989d);
-  --text-disabled: light-dark(var(--apple-ink-muted-48), #8e8e93);
-  --text-on-accent: var(--apple-on-primary);
+  /* Typography Ink Hierarchy (WCAG AA >= 4.5:1 across all surfaces) */
+  --text-primary: light-dark(#18191c, #f2f3f5);
+  --text-secondary: light-dark(#4a4d55, #b5b8c2);
+  --text-tertiary: light-dark(#6c707a, #8b8f9c);
+  --text-disabled: light-dark(#8c9099, #676b76);
+  --text-on-accent: #ffffff;
 
-  /* Single Brand Interactive Accent: Action Blue (#0066cc), Focus Blue (#0071e3), Sky Link Blue on dark (#2997ff) */
-  --accent-primary: var(--apple-primary);
-  --accent-primary-hover: light-dark(#0055ad, var(--apple-primary-focus));
-  --accent-link: light-dark(var(--apple-primary), var(--apple-primary-on-dark));
-  --accent-focus: light-dark(var(--apple-primary-focus), var(--apple-primary-on-dark));
-  --accent-soft: light-dark(rgba(0, 102, 204, 0.09), rgba(41, 151, 255, 0.16));
-  --accent-border: light-dark(rgba(0, 102, 204, 0.28), rgba(41, 151, 255, 0.36));
+  /* Single Brand Interactive Accent + Restrained Switch Green */
+  --accent-primary: var(--macos-blue);
+  --accent-primary-hover: light-dark(
+    var(--macos-blue-hover-light),
+    var(--macos-blue-hover-dark)
+  );
+  --accent-link: light-dark(var(--macos-blue-link-light), var(--macos-blue-link-dark));
+  --accent-focus: light-dark(var(--macos-blue), var(--macos-blue-link-dark));
+  --accent-soft: light-dark(rgba(0, 113, 227, 0.085), rgba(41, 151, 255, 0.14));
+  --accent-border: light-dark(rgba(0, 113, 227, 0.24), rgba(41, 151, 255, 0.3));
+  --switch-on-bg: light-dark(var(--macos-green-light), var(--macos-green-dark));
 
-  /* Semantic Operational Statuses (restrained flat tints + WCAG AA contrast) */
-  --status-success-fg: light-dark(#156d37, #4ade80);
-  --status-success-bg: light-dark(rgba(21, 128, 61, 0.09), rgba(48, 209, 88, 0.14));
-  --status-success-border: light-dark(rgba(21, 128, 61, 0.22), rgba(48, 209, 88, 0.28));
+  /* Calm Low-Saturation Semantic Statuses & Status Dots */
+  --status-success-dot: light-dark(#16a34a, #34d399);
+  --status-success-fg: light-dark(#156d37, #6ee7b7);
+  --status-success-bg: light-dark(rgba(22, 163, 74, 0.085), rgba(52, 211, 153, 0.12));
+  --status-success-border: light-dark(rgba(22, 163, 74, 0.2), rgba(52, 211, 153, 0.24));
 
-  --status-warn-fg: light-dark(#8a5300, #ffd60a);
-  --status-warn-bg: light-dark(rgba(180, 110, 0, 0.09), rgba(255, 214, 10, 0.13));
-  --status-warn-border: light-dark(rgba(180, 110, 0, 0.24), rgba(255, 214, 10, 0.28));
+  --status-warn-dot: light-dark(#d97706, #fbbf24);
+  --status-warn-fg: light-dark(#92400e, #fcd34d);
+  --status-warn-bg: light-dark(rgba(217, 119, 6, 0.09), rgba(251, 191, 36, 0.12));
+  --status-warn-border: light-dark(rgba(217, 119, 6, 0.22), rgba(251, 191, 36, 0.24));
 
-  --status-danger-fg: light-dark(#b42318, #ff6961);
-  --status-danger-bg: light-dark(rgba(180, 35, 24, 0.08), rgba(255, 69, 58, 0.14));
-  --status-danger-border: light-dark(rgba(180, 35, 24, 0.24), rgba(255, 69, 58, 0.3));
+  --status-danger-dot: light-dark(#dc2626, #f87171);
+  --status-danger-fg: light-dark(#b42318, #fca5a5);
+  --status-danger-bg: light-dark(rgba(220, 38, 38, 0.08), rgba(248, 113, 113, 0.12));
+  --status-danger-border: light-dark(rgba(220, 38, 38, 0.22), rgba(248, 113, 113, 0.26));
 
-  --status-info-fg: light-dark(var(--apple-primary), var(--apple-primary-on-dark));
-  --status-info-bg: light-dark(rgba(0, 102, 204, 0.085), rgba(41, 151, 255, 0.14));
-  --status-info-border: light-dark(rgba(0, 102, 204, 0.24), rgba(41, 151, 255, 0.32));
+  --status-info-dot: light-dark(#0071e3, #38bdf8);
+  --status-info-fg: light-dark(#0066cc, #7dd3fc);
+  --status-info-bg: light-dark(rgba(0, 113, 227, 0.085), rgba(56, 189, 248, 0.12));
+  --status-info-border: light-dark(rgba(0, 113, 227, 0.22), rgba(56, 189, 248, 0.26));
 
-  --status-neutral-fg: light-dark(#515154, var(--apple-body-muted));
-  --status-neutral-bg: light-dark(rgba(0, 0, 0, 0.05), rgba(255, 255, 255, 0.09));
-  --status-neutral-border: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.14));
+  --status-neutral-dot: light-dark(#94a3b8, #717582);
+  --status-neutral-fg: light-dark(#525660, #a1a5b2);
+  --status-neutral-bg: light-dark(rgba(15, 23, 42, 0.05), rgba(255, 255, 255, 0.075));
+  --status-neutral-border: light-dark(rgba(15, 23, 42, 0.09), rgba(255, 255, 255, 0.11));
 
-  --banner-warn-bg: light-dark(#fff8eb, #302612);
-  --banner-danger-bg: light-dark(#fef2f2, #36191c);
-  --banner-success-bg: light-dark(#f0faf4, #142c1e);
-  --banner-info-bg: light-dark(#f0f6ff, #142538);
+  --banner-warn-bg: light-dark(#fff9ed, #2a2417);
+  --banner-danger-bg: light-dark(#fef3f2, #2e1b1d);
+  --banner-success-bg: light-dark(#f2fbf5, #172920);
+  --banner-info-bg: light-dark(#f2f7ff, #172334);
 
   /* Scrollbars (>= 3:1 contrast against canvas and cards) */
-  --scrollbar-thumb: light-dark(#86868b, #7a7a80);
+  --scrollbar-thumb: light-dark(#8b909a, #6e7382);
   --scrollbar-track: transparent;
 
-  /* SF Pro Display (>= 19px) & SF Pro Text (< 20px) system stacks */
+  /* Native Desktop Font Stacks (optimized for macOS SF Pro & Windows CJK legibility) */
   --font-display:
-    'SF Pro Display', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI Variable Display',
-    'Microsoft YaHei UI', system-ui, sans-serif;
+    'SF Pro Display', 'PingFang SC', 'Segoe UI Variable Display', 'HarmonyOS Sans SC',
+    'Microsoft YaHei UI', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --font-sans:
-    'SF Pro Text', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI Variable Text',
-    'Microsoft YaHei UI', system-ui, sans-serif;
-  --font-mono: 'SF Mono', ui-monospace, 'Cascadia Code', Consolas, monospace;
+    'SF Pro Text', 'PingFang SC', 'Segoe UI Variable Text', 'HarmonyOS Sans SC',
+    'Microsoft YaHei UI', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono: 'SF Mono', 'Cascadia Code', ui-monospace, Consolas, monospace;
 
-  /* Typography scale (strict weight ladder: 300 / 400 / 600 / 700; all visible UI >= 14px) */
-  --text-page-title: 1.75rem;   /* 28px */
-  --text-heading: 1.3125rem;    /* 21px — design.md tagline */
-  --text-brand: 1.1875rem;      /* 19px */
-  --text-body-lg: 1.0625rem;    /* 17px — design.md body */
-  --text-body: 0.9375rem;       /* 15px — console body */
-  --text-sm: 0.875rem;          /* 14px — design.md caption / button-utility */
+  /* Typography Scale (all visible labels >= 13.5px) */
+  --text-page-title: 1.1875rem; /* 19px — toolbar title */
+  --text-heading: 1.125rem;     /* 18px — section & drawer titles */
+  --text-brand: 1.0625rem;      /* 17px — sidebar brand wordmark */
+  --text-body-lg: 1rem;         /* 16px — prose & empty state */
+  --text-body: 0.90625rem;      /* 14.5px — desktop list rows & controls */
+  --text-sm: 0.84375rem;        /* 13.5px — metadata, buttons, table headers */
 
-  /* Shape scale (design.md: none 0 / xs 5 / sm 8 / md 11 / lg 18 / pill 9999) */
+  /* Shape Scale */
   --radius-none: 0px;
-  --radius-xs: 5px;
+  --radius-xs: 6px;
   --radius-sm: 8px;
-  --radius-md: 11px;
-  --radius-lg: 18px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 16px;
   --radius-pill: 9999px;
 
-  /* Spacing rhythm (8px base unit) */
-  --space-xxs: 4px;
-  --space-xs: 8px;
-  --space-sm: 12px;
-  --space-md: 17px;
-  --space-lg: 24px;
-  --space-xl: 32px;
-  --space-xxl: 48px;
+  /* Layout Dimensions */
+  --sidebar-width: 236px;
+  --topbar-height: 52px;
 
-  /* Motion timings */
-  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  /* Motion Timings */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
-  --dur-press: 110ms;
-  --dur-fast: 160ms;
-  --dur-base: 220ms;
-  --dur-drawer: 280ms;
+  --dur-press: 100ms;
+  --dur-fast: 150ms;
+  --dur-base: 210ms;
+  --dur-drawer: 260ms;
 
-  /* Functional translucency (design.md sub-nav-frosted baseline) */
+  /* Functional Translucency */
   --blur-chrome: saturate(180%) blur(20px);
   --blur-scrim: blur(6px);
 }
@@ -145,11 +147,38 @@
 
 :root[data-theme='dark'] {
   color-scheme: dark;
+  --shadow-card:
+    0 1px 2px rgba(0, 0, 0, 0.32), 0 6px 18px -6px rgba(0, 0, 0, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --shadow-pill: 0 1px 3px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-btn-primary: 0 1px 3px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  --shadow-thumb: 0 1px 2.5px rgba(0, 0, 0, 0.42);
+  --shadow-sheet:
+    -12px 0 40px -6px rgba(0, 0, 0, 0.58), 0 12px 32px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-photo: 0 8px 28px rgba(0, 0, 0, 0.48);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --shadow-card:
+      0 1px 2px rgba(0, 0, 0, 0.32), 0 6px 18px -6px rgba(0, 0, 0, 0.38),
+      inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    --shadow-pill: 0 1px 3px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    --shadow-btn-primary: 0 1px 3px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    --shadow-thumb: 0 1px 2.5px rgba(0, 0, 0, 0.42);
+    --shadow-sheet:
+      -12px 0 40px -6px rgba(0, 0, 0, 0.58), 0 12px 32px rgba(0, 0, 0, 0.45),
+      inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    --shadow-photo: 0 8px 28px rgba(0, 0, 0, 0.48);
+  }
 }
 
 @media (prefers-reduced-transparency: reduce) {
   :root {
-    --surface-chrome: light-dark(var(--apple-canvas-parchment), var(--apple-ink));
+    --surface-chrome: light-dark(#f7f8fa, #191a1e);
     --blur-chrome: none;
     --blur-scrim: none;
   }
@@ -157,20 +186,22 @@
 
 @media (prefers-contrast: more) {
   :root {
-    --border-hairline: light-dark(#86868b, rgba(255, 255, 255, 0.36));
-    --border-control: light-dark(#515154, rgba(255, 255, 255, 0.48));
-    --border-strong: light-dark(var(--apple-ink), rgba(255, 255, 255, 0.65));
+    --border-hairline: light-dark(#86868b, rgba(255, 255, 255, 0.32));
+    --border-control: light-dark(#515154, rgba(255, 255, 255, 0.44));
+    --border-strong: light-dark(#18191c, rgba(255, 255, 255, 0.65));
   }
 }
 
 @media (forced-colors: active) {
   :root {
+    --surface-sidebar: Canvas;
     --bg-canvas: Canvas;
     --surface-chrome: Canvas;
     --surface-card: Canvas;
     --surface-card-alt: Canvas;
     --surface-tile: Canvas;
     --surface-control: ButtonFace;
+    --surface-active-pill: Highlight;
     --surface-input: Field;
     --surface-recessed: Canvas;
     --surface-drawer: Canvas;
@@ -185,6 +216,13 @@
     --accent-primary: Highlight;
     --accent-link: LinkText;
     --accent-focus: Highlight;
+    --switch-on-bg: Highlight;
+    --shadow-card: none;
+    --shadow-control: none;
+    --shadow-pill: none;
+    --shadow-btn-primary: none;
+    --shadow-thumb: none;
+    --shadow-sheet: none;
     --blur-chrome: none;
     --blur-scrim: none;
   }

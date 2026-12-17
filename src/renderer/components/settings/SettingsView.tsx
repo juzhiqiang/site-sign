@@ -227,145 +227,129 @@ export function SettingsView({
     }
   }
 
-  return (
-    <main className="workspace workspace-settings">
-      <div className="workspace-header settings-workspace-header">
-        <h1 className="page-title">定时与系统设置</h1>
-        {feedback && (
-          <span className="inline-feedback" role="status">
-            {feedback}
-          </span>
+  const searchBox = (
+    <div className="settings-top-right">
+      {feedback && (
+        <span className="inline-feedback" role="status">
+          {feedback}
+        </span>
+      )}
+      <div className="settings-search-box">
+        <Search size={14} strokeWidth={2} className="settings-search-icon" aria-hidden="true" />
+        <input
+          type="text"
+          className="settings-search-input"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="搜索设置项..."
+          aria-label="搜索设置项"
+          data-testid="input-settings-search"
+        />
+        {isSearching && (
+          <button
+            type="button"
+            className="settings-search-clear"
+            aria-label="清除搜索"
+            onClick={() => setSearchQuery('')}
+          >
+            <X size={13} strokeWidth={2} />
+          </button>
         )}
       </div>
+    </div>
+  )
 
-      <div className="settings-layout">
-        <aside className="settings-sidebar" aria-label="设置分类与搜索">
-          <div className="settings-search-box">
-            <Search size={14} strokeWidth={2} className="settings-search-icon" aria-hidden="true" />
-            <input
-              type="text"
-              className="settings-search-input"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜索设置项..."
-              aria-label="搜索设置项"
-              data-testid="input-settings-search"
-            />
-            {isSearching && (
+  return (
+    <main className="workspace workspace-settings">
+      <div className="settings-top-bar" aria-label="设置分类">
+        <div className="settings-nav-list" role="tablist" aria-label="设置分类">
+          {SETTINGS_CATEGORIES.map((category, idx) => {
+            const selected = !isSearching && activeCategory === category.id
+            const badge = getCategoryMetaBadge(category.id)
+            const dimmed = isSearching && matchCounts[category.id] === 0
+
+            return (
               <button
+                key={category.id}
+                ref={(el) => {
+                  tabButtonRefs.current[category.id] = el
+                }}
                 type="button"
-                className="settings-search-clear"
-                aria-label="清除搜索"
-                onClick={() => setSearchQuery('')}
+                role="tab"
+                id={`settings-tab-${category.id}`}
+                aria-selected={selected}
+                tabIndex={selected || (isSearching && idx === 0) ? 0 : -1}
+                className={`settings-nav-item${dimmed ? ' is-dimmed' : ''}`}
+                data-testid={`settings-nav-${category.id}`}
+                onClick={() => handleSelectCategory(category.id)}
+                onKeyDown={(e) => handleNavKeyDown(e, idx)}
               >
-                <X size={13} strokeWidth={2} />
+                <span className="settings-nav-left">
+                  <span className="settings-nav-icon">
+                    <CategoryIcon id={category.id} />
+                  </span>
+                  <span className="settings-nav-label">{category.label}</span>
+                </span>
+                {badge && (
+                  <span
+                    className={`settings-nav-badge tabular${badge.accent ? ' is-accent' : ''}`}
+                  >
+                    {badge.text}
+                  </span>
+                )}
               </button>
+            )
+          })}
+        </div>
+      </div>
+
+      <div className="settings-content">
+        <div className="settings-pane-header">
+          <div>
+            <h2 className="settings-pane-title">
+              {isSearching ? `搜索结果：${trimmedQuery}` : activeCategoryMeta.label}
+            </h2>
+            <p className="settings-pane-desc tabular">
+              {isSearching
+                ? `共找到 ${totalMatches} 项匹配设置`
+                : activeCategoryMeta.description}
+            </p>
+          </div>
+          {searchBox}
+        </div>
+
+        {isSearching ? (
+          <div className="settings-search-results" data-testid="settings-search-results">
+            {totalMatches === 0 ? (
+              <div className="settings-card settings-search-empty">
+                <p className="settings-pane-desc">
+                  没有找到包含「{trimmedQuery}」的设置项，可尝试搜索「定时」「并发」「超时」「保留」「Cookie」「更新」。
+                </p>
+              </div>
+            ) : (
+              <div className="settings-search-groups">
+                {SETTINGS_CATEGORIES.filter((cat) => matchCounts[cat.id] > 0).map((cat) => (
+                  <div key={cat.id} className="settings-search-group">
+                    <div className="settings-search-group-label">
+                      <CategoryIcon id={cat.id} />
+                      <span>{cat.label}</span>
+                    </div>
+                    {renderCategoryContent(cat.id, trimmedQuery)}
+                  </div>
+                ))}
+              </div>
             )}
           </div>
-
+        ) : (
           <div
-            className="settings-nav-list"
-            role="tablist"
-            aria-label="设置分类"
+            role="tabpanel"
+            aria-labelledby={`settings-tab-${activeCategoryMeta.id}`}
+            className="settings-tabpanel"
+            data-testid={`settings-panel-${activeCategoryMeta.id}`}
           >
-            {SETTINGS_CATEGORIES.map((category, idx) => {
-              const selected = !isSearching && activeCategory === category.id
-              const badge = getCategoryMetaBadge(category.id)
-              const dimmed = isSearching && matchCounts[category.id] === 0
-
-              return (
-                <button
-                  key={category.id}
-                  ref={(el) => {
-                    tabButtonRefs.current[category.id] = el
-                  }}
-                  type="button"
-                  role="tab"
-                  id={`settings-tab-${category.id}`}
-                  aria-selected={selected}
-                  tabIndex={selected || (isSearching && idx === 0) ? 0 : -1}
-                  className={`settings-nav-item${dimmed ? ' is-dimmed' : ''}`}
-                  data-testid={`settings-nav-${category.id}`}
-                  onClick={() => handleSelectCategory(category.id)}
-                  onKeyDown={(e) => handleNavKeyDown(e, idx)}
-                >
-                  <span className="settings-nav-left">
-                    <span className="settings-nav-icon">
-                      <CategoryIcon id={category.id} />
-                    </span>
-                    <span className="settings-nav-label">{category.label}</span>
-                  </span>
-                  {badge && (
-                    <span
-                      className={`settings-nav-badge tabular${badge.accent ? ' is-accent' : ''}`}
-                    >
-                      {badge.text}
-                    </span>
-                  )}
-                </button>
-              )
-            })}
+            {renderCategoryContent(activeCategoryMeta.id, '')}
           </div>
-        </aside>
-
-        <div className="settings-content">
-          {isSearching ? (
-            <div className="settings-search-results" data-testid="settings-search-results">
-              <div className="settings-pane-header">
-                <div>
-                  <h2 className="settings-pane-title">
-                    搜索结果：{trimmedQuery}
-                  </h2>
-                  <p className="settings-pane-desc tabular">
-                    共找到 {totalMatches} 项匹配设置
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => setSearchQuery('')}
-                >
-                  清除搜索
-                </button>
-              </div>
-
-              {totalMatches === 0 ? (
-                <div className="settings-card settings-search-empty">
-                  <p className="settings-pane-desc">
-                    没有找到包含「{trimmedQuery}」的设置项，可尝试搜索「定时」「并发」「超时」「保留」「Cookie」「更新」。
-                  </p>
-                </div>
-              ) : (
-                <div className="settings-search-groups">
-                  {SETTINGS_CATEGORIES.filter((cat) => matchCounts[cat.id] > 0).map((cat) => (
-                    <div key={cat.id} className="settings-search-group">
-                      <div className="settings-search-group-label">
-                        <CategoryIcon id={cat.id} />
-                        <span>{cat.label}</span>
-                      </div>
-                      {renderCategoryContent(cat.id, trimmedQuery)}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          ) : (
-            <div
-              role="tabpanel"
-              aria-labelledby={`settings-tab-${activeCategoryMeta.id}`}
-              className="settings-tabpanel"
-              data-testid={`settings-panel-${activeCategoryMeta.id}`}
-            >
-              <div className="settings-pane-header">
-                <div>
-                  <h2 className="settings-pane-title">{activeCategoryMeta.label}</h2>
-                  <p className="settings-pane-desc">{activeCategoryMeta.description}</p>
-                </div>
-              </div>
-              {renderCategoryContent(activeCategoryMeta.id, '')}
-            </div>
-          )}
-        </div>
+        )}
       </div>
     </main>
   )
