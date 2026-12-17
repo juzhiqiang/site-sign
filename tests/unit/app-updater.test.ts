@@ -19,6 +19,7 @@ vi.mock('electron', () => ({
 
 import {
   compareSemver,
+  extractInstallerVersionFromFileName,
   formatBytes,
   isNewerVersion,
   isTrustedUpdateUrl,
@@ -296,5 +297,128 @@ describe('AppUpdater check, download, cancel, and install workflow', () => {
     expect(res).toEqual({ launched: true, mode: 'folder' })
     expect(showItemInFolderFn).toHaveBeenCalledTimes(1)
     expect(onRequestQuitForInstall).not.toHaveBeenCalled()
+  })
+
+  it('extracts SemVer only from SiteSign installer filenames and ignores unrelated or data files', () => {
+    expect(extractInstallerVersionFromFileName('SiteSign-1.7.1-win-x64-setup.exe')).toBe('1.7.1')
+    expect(extractInstallerVersionFromFileName('SiteSign-1.7.1-win-x64-portable.exe')).toBe('1.7.1')
+    expect(extractInstallerVersionFromFileName('SiteSign-1.7.1-mac-arm64.dmg')).toBe('1.7.1')
+    expect(extractInstallerVersionFromFileName('SiteSign-1.7.1-linux-x64.AppImage')).toBe('1.7.1')
+    expect(extractInstallerVersionFromFileName('SiteSign-1.7.1-linux-x64.deb')).toBe('1.7.1')
+    expect(extractInstallerVersionFromFileName('SiteSign-v1.8.0-rc.1-win-x64-setup.exe')).toBe(
+      '1.8.0-rc.1'
+    )
+
+    expect(extractInstallerVersionFromFileName('sites.json')).toBeNull()
+    expect(extractInstallerVersionFromFileName('settings.json')).toBeNull()
+    expect(extractInstallerVersionFromFileName('SiteSign-1.7.1-backup.json')).toBeNull()
+    expect(extractInstallerVersionFromFileName('OtherApp-1.0.0-win-x64-setup.exe')).toBeNull()
+    expect(extractInstallerVersionFromFileName('notes.txt')).toBeNull()
+  })
+
+  it('cleans up historical installers (<= currentVersion) and stale SiteSign .part files without touching user data or newer caches', () => {
+    const dir = makeTempDir()
+    const oldWin = path.join(dir, 'SiteSign-1.6.0-win-x64-setup.exe')
+    const currentWin = path.join(dir, 'SiteSign-1.7.1-win-x64-setup.exe')
+    const currentMac = path.join(dir, 'SiteSign-1.7.1-mac-arm64.dmg')
+    const stalePart = path.join(dir, 'SiteSign-1.8.0-win-x64-setup.exe.part')
+    const newerCached = path.join(dir, 'SiteSign-1.8.0-win-x64-setup.exe')
+    const userDataFile = path.join(dir, 'sites.json')
+    const otherExe = path.join(dir, 'OtherTool-1.0.0.exe')
+    const otherPart = path.join(dir, 'custom.part')
+    const subDir = path.join(dir, 'nested')
+    const nestedInstaller = path.join(subDir, 'SiteSign-1.5.0-win-x64-setup.exe')
+
+    fs.mkdirSync(subDir, { recursive: true })
+    for (const f of [
+      oldWin,
+      currentWin,
+      currentMac,
+      stalePart,
+      newerCached,
+      userDataFile,
+      otherExe,
+      otherPart,
+      nestedInstaller
+    ]) {
+      fs.writeFileSync(f, 'test-bytes')
+    }
+
+    const updater = new AppUpdater({
+      currentVersion: '1.7.1',
+      updatesDir: dir,
+      onChange: vi.fn()
+    })
+
+    const result = updater.cleanupStaleInstallers()
+    expect(result.removed.sort()).toEqual([
+      'SiteSign-1.6.0-win-x64-setup.exe',
+      'SiteSign-1.7.1-mac-arm64.dmg',
+      'SiteSign-1.7.1-win-x64-setup.exe',
+      'SiteSign-1.8.0-win-x64-setup.exe.part'
+    ])
+
+    expect(fs.existsSync(oldWin)).toBe(false)
+    expect(fs.existsSync(currentWin)).toBe(false)
+    expect(fs.existsSync(currentMac)).toBe(false)
+    expect(fs.existsSync(stalePart)).toBe(false)
+
+    // Newer installer cache, non-installer files, and nested directories remain untouched
+    expect(fs.existsSync(newerCached)).toBe(true)
+    expect(fs.existsSync(userDataFile)).toBe(true)
+    expect(fs.existsSync(otherExe)).toBe(true)
+    expect(fs.existsSync(otherPart)).toBe(true)
+    expect(fs.existsSync(nestedInstaller)).toBe(true)
+  })
+
+  it('prunes older cached installers automatically after downloading a newer release', async () => {
+    const dir = makeTempDir()
+    const olderCached = path.join(dir, 'SiteSign-1.8.0-win-x64-setup.exe')
+    const evenOlder = path.join(dir, 'SiteSign-1.6.0-win-x64-setup.exe')
+    const keepJson = path.join(dir, 'sites.json')
+    fs.writeFileSync(olderCached, 'old-1.8.0')
+    fs.writeFileSync(evenOlder, 'old-1.6.0')
+    fs.writeFileSync(keepJson, '{"sites":[]}')
+
+    const payload = Buffer.from('SITESIGN-1.9.0-INSTALLER')
+    const updater = new AppUpdater({
+      currentVersion: '1.7.1',
+      updatesDir: dir,
+      platform: 'win32',
+      arch: 'x64',
+      isPortableWin: false,
+      fetchFn: (async (url: string) => {
+        if (url.includes('/releases/latest')) {
+          return new Response(
+            JSON.stringify({
+              tag_name: 'v1.9.0',
+              html_url: 'https://github.com/juzhiqiang/site-sign/releases/tag/v1.9.0',
+              assets: [
+                {
+                  name: 'SiteSign-1.9.0-win-x64-setup.exe',
+                  browser_download_url:
+                    'https://github.com/juzhiqiang/site-sign/releases/download/v1.9.0/SiteSign-1.9.0-win-x64-setup.exe',
+                  size: payload.byteLength
+                }
+              ]
+            }),
+            { status: 200 }
+          )
+        }
+        return new Response(payload, {
+          status: 200,
+          headers: { 'content-length': String(payload.byteLength) }
+        })
+      }) as unknown as typeof fetch,
+      onChange: vi.fn()
+    })
+
+    await updater.checkForUpdates()
+    const downloaded = await updater.downloadUpdate()
+    expect(downloaded.status).toBe('downloaded')
+    expect(fs.existsSync(path.join(dir, 'SiteSign-1.9.0-win-x64-setup.exe'))).toBe(true)
+    expect(fs.existsSync(olderCached)).toBe(false)
+    expect(fs.existsSync(evenOlder)).toBe(false)
+    expect(fs.existsSync(keepJson)).toBe(true)
   })
 })

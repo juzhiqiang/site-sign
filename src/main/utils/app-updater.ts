@@ -3,11 +3,14 @@ import path from 'path'
 import { app, shell } from 'electron'
 import type { AppUpdateState } from '../../shared/types'
 import {
+  compareSemver,
+  extractInstallerVersionFromFileName,
   GITHUB_LATEST_RELEASE_API_URL,
   GITHUB_RELEASES_PAGE_URL,
   isNewerVersion,
   isTrustedUpdateUrl,
   normalizeVersionString,
+  parseSemver,
   sanitizeReleaseNotes,
   selectReleaseAssetForPlatform,
   type GithubReleaseAssetLike
@@ -108,7 +111,9 @@ export class AppUpdater {
 
   private state: AppUpdateState
   private startupTimer: NodeJS.Timeout | null = null
+  private cleanupTimer: NodeJS.Timeout | null = null
   private downloadAbort: AbortController | null = null
+  private activeDownloadPartPath: string | null = null
 
   constructor(options: AppUpdaterOptions = {}) {
     const envApiUrl = process.env.SITESIGN_UPDATE_API_URL?.trim()
@@ -162,6 +167,78 @@ export class AppUpdater {
     }, delayMs)
   }
 
+  /**
+   * Schedules a deferred cleanup of historical installer binaries in updatesDir after app boot
+   * (5s delay lets a freshly-exited Windows NSIS installer release its file handle).
+   * Strictly touches only recognized SiteSign installer packages inside updatesDir.
+   */
+  scheduleStartupCleanup(delayMs: number = 5_000): void {
+    this.stopCleanupTimer()
+    this.cleanupTimer = setTimeout(() => {
+      this.cleanupTimer = null
+      this.cleanupStaleInstallers()
+    }, delayMs)
+  }
+
+  cleanupStaleInstallers(options?: {
+    keepFileName?: string
+    maxVersionToRemove?: string
+  }): { removed: string[] } {
+    const removed: string[] = []
+    const resolvedDir = path.resolve(this.updatesDir)
+    if (!fs.existsSync(resolvedDir)) return { removed }
+
+    const thresholdVersion = normalizeVersionString(
+      options?.maxVersionToRemove ?? this.currentVersion
+    )
+    const hasValidThreshold = Boolean(parseSemver(thresholdVersion))
+    const keepLower = options?.keepFileName?.trim().toLowerCase()
+    const activePartResolved = this.activeDownloadPartPath
+      ? path.resolve(this.activeDownloadPartPath)
+      : null
+
+    let entries: fs.Dirent[]
+    try {
+      entries = fs.readdirSync(resolvedDir, { withFileTypes: true })
+    } catch {
+      return { removed }
+    }
+
+    for (const entry of entries) {
+      // Never touch subdirectories, symlinks, or non-regular files
+      if (!entry.isFile()) continue
+      if (keepLower && entry.name.toLowerCase() === keepLower) continue
+
+      const fullPath = path.resolve(resolvedDir, entry.name)
+      if (!fullPath.startsWith(`${resolvedDir}${path.sep}`)) continue
+
+      let shouldDelete = false
+      if (entry.name.toLowerCase().endsWith('.part')) {
+        if (!this.downloadAbort && fullPath !== activePartResolved) {
+          const baseName = entry.name.slice(0, -'.part'.length)
+          if (extractInstallerVersionFromFileName(baseName) !== null) {
+            shouldDelete = true
+          }
+        }
+      } else if (hasValidThreshold) {
+        const fileVersion = extractInstallerVersionFromFileName(entry.name)
+        if (fileVersion && compareSemver(fileVersion, thresholdVersion) <= 0) {
+          shouldDelete = true
+        }
+      }
+
+      if (!shouldDelete) continue
+      try {
+        fs.rmSync(fullPath, { force: true })
+        removed.push(entry.name)
+      } catch {
+        // Ignore transient OS locks (e.g. NSIS installer still exiting); retried on next check/boot
+      }
+    }
+
+    return { removed }
+  }
+
   private stopStartupTimer(): void {
     if (this.startupTimer) {
       clearTimeout(this.startupTimer)
@@ -169,12 +246,21 @@ export class AppUpdater {
     }
   }
 
+  private stopCleanupTimer(): void {
+    if (this.cleanupTimer) {
+      clearTimeout(this.cleanupTimer)
+      this.cleanupTimer = null
+    }
+  }
+
   stop(): void {
     this.stopStartupTimer()
+    this.stopCleanupTimer()
     if (this.downloadAbort && !this.downloadAbort.signal.aborted) {
       this.downloadAbort.abort()
     }
     this.downloadAbort = null
+    this.activeDownloadPartPath = null
   }
 
   dismissNotice(): AppUpdateState {
@@ -243,6 +329,7 @@ export class AppUpdater {
       const checkedAt = new Date().toISOString()
 
       if (data.draft || !latestVersion || !isNewerVersion(latestVersion, this.currentVersion)) {
+        this.cleanupStaleInstallers()
         return this.setState({
           status: 'up_to_date',
           currentVersion: this.currentVersion,
@@ -278,6 +365,9 @@ export class AppUpdater {
       }
 
       const keepDismissed = silent && prev.dismissed && prev.latestVersion === latestVersion
+      this.cleanupStaleInstallers({
+        keepFileName: existingDownloadedPath ? path.basename(existingDownloadedPath) : undefined
+      })
       return this.setState({
         status: existingDownloadedPath ? 'downloaded' : 'available',
         currentVersion: this.currentVersion,
@@ -344,6 +434,7 @@ export class AppUpdater {
 
     const controller = new AbortController()
     this.downloadAbort = controller
+    this.activeDownloadPartPath = partPath
 
     this.setState({
       ...this.state,
@@ -439,6 +530,17 @@ export class AppUpdater {
         fs.rmSync(finalPath, { force: true })
       }
       fs.renameSync(partPath, finalPath)
+      if (this.downloadAbort === controller) {
+        this.downloadAbort = null
+        this.activeDownloadPartPath = null
+      }
+      this.cleanupStaleInstallers({
+        keepFileName: safeName,
+        maxVersionToRemove:
+          this.state.latestVersion ||
+          extractInstallerVersionFromFileName(safeName) ||
+          this.currentVersion
+      })
 
       return this.setState({
         ...this.state,
@@ -484,6 +586,7 @@ export class AppUpdater {
     } finally {
       if (this.downloadAbort === controller) {
         this.downloadAbort = null
+        this.activeDownloadPartPath = null
       }
     }
   }

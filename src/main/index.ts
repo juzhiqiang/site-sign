@@ -217,6 +217,7 @@ if (!gotSingleInstanceLock) {
     })
 
     scheduler.start()
+    updater.scheduleStartupCleanup()
     updater.startAutoCheck(() => repo.getSettings().autoCheckUpdateOnStartup)
     identity.startKeepAlive(() => repo.getSettings().identityKeepAliveMinutes, {
       canUseBackgroundWindow: () => !orchestrator.isRunning(),

@@ -66,6 +66,22 @@ export function isNewerVersion(candidate: string, current: string): boolean {
   return compareSemver(candidate, current) > 0
 }
 
+const SITESIGN_INSTALLER_RE =
+  /^sitesign-v?(\d+\.\d+\.\d+(?:-(?:alpha|beta|rc|pre|preview|next|canary)(?:\.[0-9a-z]+)*)?)(?:[-._].*)?\.(?:exe|dmg|appimage|deb)$/i
+
+/**
+ * Extracts the SemVer version only from recognized SiteSign desktop installer filenames
+ * (e.g. SiteSign-1.7.1-win-x64-setup.exe). Returns null for any data/config/unrelated file.
+ */
+export function extractInstallerVersionFromFileName(fileName: string): string | null {
+  const trimmed = (fileName || '').trim()
+  if (!trimmed || trimmed.includes('/') || trimmed.includes('\\')) return null
+  const match = trimmed.match(SITESIGN_INSTALLER_RE)
+  if (!match) return null
+  const version = match[1]
+  return parseSemver(version) ? version : null
+}
+
 const TRUSTED_UPDATE_HOSTS = new Set([
   'github.com',
   'api.github.com',
