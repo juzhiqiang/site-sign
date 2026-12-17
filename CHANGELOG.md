@@ -2,6 +2,14 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.7.2] - 2026-12-17
+
+### Fixed
+- **更新完成后自动安全清理历史安装包与残留临时文件**：
+  - 在 [update-utils.ts](src/shared/update-utils.ts) 新增 `extractInstallerVersionFromFileName`，采用严格文件名白名单仅匹配 `SiteSign-<semver>-*.{exe,dmg,AppImage,deb}` 安装包，彻底跳过站点配置、备份 JSON、普通文件及子目录；
+  - 在 [app-updater.ts](src/main/utils/app-updater.ts) 新增 `cleanupStaleInstallers()` 与启动延迟清理 `scheduleStartupCleanup()`（[index.ts](src/main/index.ts) 启动后 5 秒执行，避开 Windows NSIS 安装器退出瞬间的文件锁，且不依赖「启动自动检查更新」开关），自动删除 `userData/updates/` 目录下版本号 `<=` 当前运行版本的历史安装包及非活跃残留 `.part` 文件；
+  - 在检查更新及新版本下载校验落盘完成后同步清理被取代的旧缓存安装包，仅保留尚未安装的最新版缓存，且全程严禁触碰 `userData/` 下的任何站点配置、日志、Cookie 与会话数据。
+
 ## [1.7.1] - 2026-12-17
 
 ### Fixed
