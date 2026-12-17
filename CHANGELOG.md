@@ -2,6 +2,16 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.7.0] - 2026-12-17
+
+### Added
+- **内置浏览器全面升级（多标签、OAuth 弹窗兼容、拾取 2.0、步骤录制与会话/调试工具）**：
+  - **多标签池与同站多账号切换**：[embedded-browser.ts](src/main/engine/embedded-browser.ts) 升级为最多 5 个并存 `WebContentsView` 的多标签池（按 `siteId + accountId` 缓存并采用保护手动签到页的 LRU 淘汰策略），支持顶栏快速切换标签、中键/按钮关闭单页而不丢弃其他站点状态，并在多账号站点下支持直接切换子账号会话分区；
+  - **弹窗 OAuth 兼容与剪贴板安全放行**：`setWindowOpenHandler` 自动识别 OAuth/SSO 授权弹窗并放行同分区受控子窗口以完整保留 `window.opener.postMessage` 通信；[browser-session.ts](src/main/session/browser-session.ts) 在保持敏感权限严格拦截的前提下按需放行 `clipboard-sanitized-write`，解决网页内「复制 API Key / 口令」按钮静默失效问题；
+  - **原生右键菜单、快捷键、查找、缩放与独立 DevTools**：接入原生右键菜单（导航/剪贴板/复制或外跳链接/拾取元素/审查元素）、页面焦点内快捷键（`Ctrl+F` 页内查找、`Ctrl+R/F5` 刷新、`Ctrl+/-/0` 缩放、`Alt+←/→` 前进后退、`F12` 独立 DevTools）、工具栏加载进度条与停止加载、断网/失败错误恢复条与 `will-download` 下载进度提示条；
+  - **元素拾取器 2.0 与连续步骤录制**：[embedded-browser-scripts.ts](src/main/engine/embedded-browser-scripts.ts) 将主框架拾取与录制迁入 Electron Isolated World 99 并辅以 180ms 跨 frame 安全轮询，彻底免疫目标站重写 `console.debug` 劫持；支持切换备选选择器时在页面实时绿色高亮所有匹配节点并显示唯一/多项命中计数、支持一键绑定「余额验账（`verify.selector`）」；新增非阻塞「连续录制步骤」模式（自动合并连续输入并过滤密码明文），支持撤销、清空并一键保存为签到动作链或登录前步骤；
+  - **单站会话管理面板**：展示当前会话分区、站点 Cookie 数量与 `cf_clearance` 有效性，支持「清当前站登录态（保留 CF 盾并刷新）」与「同步 CF 盾到同站其他子账号分区」。
+
 ## [1.6.0] - 2026-12-16
 
 ### Changed
