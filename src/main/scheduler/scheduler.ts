@@ -123,8 +123,9 @@ export class CheckinScheduler {
   }
 
   async tick(allowCatchUp: boolean): Promise<void> {
+    if (this.ticking) return
     const ctx = this.getContext()
-    if (ctx.isRunning || this.ticking) return
+    if (ctx.isRunning) return
 
     const decision = evaluateScheduleTick({
       now: new Date(),

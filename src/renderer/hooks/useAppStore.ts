@@ -345,6 +345,8 @@ export function useAppStore() {
 
   // Auto-refresh snapshot across midnight (00:00) or when returning to window on a new day
   useEffect(() => {
+    let midnightTimer: number | null = null
+
     const checkDateRollover = (): void => {
       const cur = snapshotRef.current
       if (!cur) return
@@ -354,16 +356,39 @@ export function useAppStore() {
       }
     }
 
-    const timer = window.setInterval(checkDateRollover, 30_000)
+    const scheduleNextMidnight = (): void => {
+      if (midnightTimer !== null) {
+        window.clearTimeout(midnightTimer)
+      }
+      const now = new Date()
+      const nextMidnight = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() + 1,
+        0,
+        0,
+        1,
+        0
+      )
+      const delayMs = Math.max(1000, Math.min(86_405_000, nextMidnight.getTime() - now.getTime()))
+      midnightTimer = window.setTimeout(() => {
+        midnightTimer = null
+        checkDateRollover()
+        scheduleNextMidnight()
+      }, delayMs)
+    }
+
+    scheduleNextMidnight()
     const onVisibilityOrFocus = (): void => {
       if (document.visibilityState === 'visible') {
         checkDateRollover()
+        scheduleNextMidnight()
       }
     }
     window.addEventListener('focus', checkDateRollover)
     document.addEventListener('visibilitychange', onVisibilityOrFocus)
     return () => {
-      window.clearInterval(timer)
+      if (midnightTimer !== null) window.clearTimeout(midnightTimer)
       window.removeEventListener('focus', checkDateRollover)
       document.removeEventListener('visibilitychange', onVisibilityOrFocus)
     }

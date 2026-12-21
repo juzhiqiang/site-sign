@@ -26,7 +26,8 @@ const collectShadowRoots = (root) => {
   if (root === document) {
     const href = window.location.href || '';
     const cached = window.__sitesignShadowHostCache;
-    if (cached && cached.href === href && Date.now() - cached.scannedAt < 2500) {
+    const cacheTtl = cached && cached.hosts.length === 0 ? 8000 : 3500;
+    if (cached && cached.href === href && Date.now() - cached.scannedAt < cacheTtl) {
       const seen = new Set();
       // Always include direct children of documentElement/body in O(k) to catch late-mounted widgets
       for (const container of [document.documentElement, document.body]) {

@@ -203,12 +203,18 @@ if (!gotSingleInstanceLock) {
     refreshTray()
 
     const scheduler = new CheckinScheduler({
-      getContext: () => ({
-        settings: repo.getSettings(),
-        sites: repo.getSitesReadonly(),
-        dailyStatus: repo.getDailyStatus(formatLocalDate()),
-        isRunning: orchestrator.isRunning()
-      }),
+      getContext: () => {
+        const settings = repo.getSettings()
+        const isRunning = orchestrator.isRunning()
+        return {
+          settings,
+          sites: repo.getSitesReadonly(),
+          dailyStatus: settings.scheduleEnabled && !isRunning
+            ? repo.getDailyStatus(formatLocalDate())
+            : {},
+          isRunning
+        }
+      },
       hasTriggeredKey: (key) => repo.hasTriggeredScheduleKey(key),
       markTriggeredKey: (key) => repo.markScheduleKeyTriggered(key),
       onTrigger: async (trigger) => {

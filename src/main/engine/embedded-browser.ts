@@ -269,6 +269,7 @@ export class EmbeddedBrowserManager {
     const shouldPoll =
       this.visible && (this.pickerActive || this.recordingActive) && Boolean(this.getActiveTab())
     if (shouldPoll && !this.interactivePollTimer) {
+      // console-message sentinels deliver instant notifications; this timer only acts as an isolated-world fallback.
       this.interactivePollTimer = setInterval(() => {
         if (this.pickerActive) {
           void this.collectPickedElement()
@@ -276,7 +277,7 @@ export class EmbeddedBrowserManager {
         if (this.recordingActive) {
           void this.drainRecordedSteps()
         }
-      }, 180)
+      }, 400)
     } else if (!shouldPoll && this.interactivePollTimer) {
       clearInterval(this.interactivePollTimer)
       this.interactivePollTimer = null
@@ -291,7 +292,16 @@ export class EmbeddedBrowserManager {
       const ownerTab = this.tabByWebContentsId.get(wc.id)
       if (!ownerTab) return
 
-      const updateDownload = (state: EmbeddedBrowserDownloadState['state']): void => {
+      let lastProgressEmitAt = 0
+      const updateDownload = (
+        state: EmbeddedBrowserDownloadState['state'],
+        forceEmit: boolean = false
+      ): void => {
+        const now = Date.now()
+        if (!forceEmit && state === 'progressing' && now - lastProgressEmitAt < 150) {
+          return
+        }
+        lastProgressEmitAt = now
         this.lastDownload = {
           fileName: item.getFilename() || '未命名文件',
           state,
@@ -302,21 +312,21 @@ export class EmbeddedBrowserManager {
         this.emitState()
       }
 
-      updateDownload('progressing')
+      updateDownload('progressing', true)
       item.on('updated', (_e, state) => {
         if (state === 'progressing') {
-          updateDownload('progressing')
+          updateDownload('progressing', false)
         } else if (state === 'interrupted') {
-          updateDownload('interrupted')
+          updateDownload('interrupted', true)
         }
       })
       item.once('done', (_e, state) => {
         if (state === 'completed') {
-          updateDownload('completed')
+          updateDownload('completed', true)
         } else if (state === 'cancelled') {
-          updateDownload('cancelled')
+          updateDownload('cancelled', true)
         } else {
-          updateDownload('interrupted')
+          updateDownload('interrupted', true)
         }
       })
     })
@@ -712,11 +722,21 @@ export class EmbeddedBrowserManager {
       if (tab.view.webContents.isDestroyed()) continue
       const showThis = this.visible && tab.tabId === this.activeTabId && hasBounds
       if (showThis) {
+        try {
+          tab.view.webContents.setBackgroundThrottling(false)
+        } catch {
+          // ignore if unsupported
+        }
         tab.view.setBounds(this.lastBounds)
         tab.view.setVisible(true)
         this.startManualPoller(tab)
       } else {
         tab.view.setVisible(false)
+        try {
+          tab.view.webContents.setBackgroundThrottling(true)
+        } catch {
+          // ignore if unsupported
+        }
         this.clearManualPoller(tab)
       }
     }

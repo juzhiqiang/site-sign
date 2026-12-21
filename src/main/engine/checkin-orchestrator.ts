@@ -71,6 +71,7 @@ export class CheckinOrchestrator {
   private readonly onAutoOpenManualItem?: (item: ManualQueueItem) => void
 
   private abortController: AbortController | null = null
+  private readonly idleWaiters = new Set<() => void>()
   private activeRun: ActiveRunState = {
     running: false,
     skippedByProvider: { linuxdo: [], github: [] },
@@ -232,12 +233,28 @@ export class CheckinOrchestrator {
     this.emit({ type: 'state', activeRun: this.getActiveRun() })
   }
 
-  async waitForIdle(): Promise<void> {
-    const deadline = Date.now() + 30_000
-    while (this.activeRun.running) {
-      if (Date.now() > deadline) throw new Error('任务尚未取消，请稍后重试退出')
-      await new Promise<void>((resolve) => setTimeout(resolve, 20))
+  private notifyIdleWaiters(): void {
+    if (this.activeRun.running || this.idleWaiters.size === 0) return
+    const waiters = [...this.idleWaiters]
+    this.idleWaiters.clear()
+    for (const resolve of waiters) {
+      resolve()
     }
+  }
+
+  async waitForIdle(): Promise<void> {
+    if (!this.activeRun.running) return
+    await new Promise<void>((resolve, reject) => {
+      const onIdle = (): void => {
+        clearTimeout(timer)
+        resolve()
+      }
+      const timer = setTimeout(() => {
+        this.idleWaiters.delete(onIdle)
+        reject(new Error('任务尚未取消，请稍后重试退出'))
+      }, 30_000)
+      this.idleWaiters.add(onIdle)
+    })
   }
 
   private persistManualQueue(): void {
@@ -591,6 +608,7 @@ export class CheckinOrchestrator {
         this.activeRun.cfManualMessage = undefined
         this.abortController = null
         this.emit({ type: 'state', activeRun: this.getActiveRun() })
+        this.notifyIdleWaiters()
       }
     }
   }
@@ -1232,6 +1250,7 @@ export class CheckinOrchestrator {
         dailyStatus: this.repo.getDailyStatus(today),
         runRecord: latestRun?.id === runId ? latestRun : undefined
       })
+      this.notifyIdleWaiters()
     }
   }
 }

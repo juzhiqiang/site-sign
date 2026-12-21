@@ -1,4 +1,5 @@
 import fs from 'fs'
+import fsPromises from 'fs/promises'
 import path from 'path'
 import { app, shell } from 'electron'
 import type { AppUpdateState } from '../../shared/types'
@@ -176,8 +177,42 @@ export class AppUpdater {
     this.stopCleanupTimer()
     this.cleanupTimer = setTimeout(() => {
       this.cleanupTimer = null
-      this.cleanupStaleInstallers()
+      void this.cleanupStaleInstallersAsync()
     }, delayMs)
+  }
+
+  private isStaleInstallerCandidate(
+    entry: fs.Dirent,
+    resolvedDir: string,
+    keepLower: string | undefined,
+    activePartResolved: string | null,
+    hasValidThreshold: boolean,
+    thresholdVersion: string
+  ): string | null {
+    // Never touch subdirectories, symlinks, or non-regular files
+    if (!entry.isFile()) return null
+    if (keepLower && entry.name.toLowerCase() === keepLower) return null
+
+    const fullPath = path.resolve(resolvedDir, entry.name)
+    if (!fullPath.startsWith(`${resolvedDir}${path.sep}`)) return null
+
+    if (entry.name.toLowerCase().endsWith('.part')) {
+      if (!this.downloadAbort && fullPath !== activePartResolved) {
+        const baseName = entry.name.slice(0, -'.part'.length)
+        if (extractInstallerVersionFromFileName(baseName) !== null) {
+          return fullPath
+        }
+      }
+      return null
+    }
+
+    if (hasValidThreshold) {
+      const fileVersion = extractInstallerVersionFromFileName(entry.name)
+      if (fileVersion && compareSemver(fileVersion, thresholdVersion) <= 0) {
+        return fullPath
+      }
+    }
+    return null
   }
 
   cleanupStaleInstallers(options?: {
@@ -205,29 +240,15 @@ export class AppUpdater {
     }
 
     for (const entry of entries) {
-      // Never touch subdirectories, symlinks, or non-regular files
-      if (!entry.isFile()) continue
-      if (keepLower && entry.name.toLowerCase() === keepLower) continue
-
-      const fullPath = path.resolve(resolvedDir, entry.name)
-      if (!fullPath.startsWith(`${resolvedDir}${path.sep}`)) continue
-
-      let shouldDelete = false
-      if (entry.name.toLowerCase().endsWith('.part')) {
-        if (!this.downloadAbort && fullPath !== activePartResolved) {
-          const baseName = entry.name.slice(0, -'.part'.length)
-          if (extractInstallerVersionFromFileName(baseName) !== null) {
-            shouldDelete = true
-          }
-        }
-      } else if (hasValidThreshold) {
-        const fileVersion = extractInstallerVersionFromFileName(entry.name)
-        if (fileVersion && compareSemver(fileVersion, thresholdVersion) <= 0) {
-          shouldDelete = true
-        }
-      }
-
-      if (!shouldDelete) continue
+      const fullPath = this.isStaleInstallerCandidate(
+        entry,
+        resolvedDir,
+        keepLower,
+        activePartResolved,
+        hasValidThreshold,
+        thresholdVersion
+      )
+      if (!fullPath) continue
       try {
         fs.rmSync(fullPath, { force: true })
         removed.push(entry.name)
@@ -235,6 +256,52 @@ export class AppUpdater {
         // Ignore transient OS locks (e.g. NSIS installer still exiting); retried on next check/boot
       }
     }
+
+    return { removed }
+  }
+
+  async cleanupStaleInstallersAsync(options?: {
+    keepFileName?: string
+    maxVersionToRemove?: string
+  }): Promise<{ removed: string[] }> {
+    const removed: string[] = []
+    const resolvedDir = path.resolve(this.updatesDir)
+
+    let entries: fs.Dirent[]
+    try {
+      entries = await fsPromises.readdir(resolvedDir, { withFileTypes: true })
+    } catch {
+      return { removed }
+    }
+
+    const thresholdVersion = normalizeVersionString(
+      options?.maxVersionToRemove ?? this.currentVersion
+    )
+    const hasValidThreshold = Boolean(parseSemver(thresholdVersion))
+    const keepLower = options?.keepFileName?.trim().toLowerCase()
+    const activePartResolved = this.activeDownloadPartPath
+      ? path.resolve(this.activeDownloadPartPath)
+      : null
+
+    await Promise.all(
+      entries.map(async (entry) => {
+        const fullPath = this.isStaleInstallerCandidate(
+          entry,
+          resolvedDir,
+          keepLower,
+          activePartResolved,
+          hasValidThreshold,
+          thresholdVersion
+        )
+        if (!fullPath) return
+        try {
+          await fsPromises.rm(fullPath, { force: true })
+          removed.push(entry.name)
+        } catch {
+          // Ignore transient OS locks; retried on next check/boot
+        }
+      })
+    )
 
     return { removed }
   }
@@ -329,7 +396,7 @@ export class AppUpdater {
       const checkedAt = new Date().toISOString()
 
       if (data.draft || !latestVersion || !isNewerVersion(latestVersion, this.currentVersion)) {
-        this.cleanupStaleInstallers()
+        await this.cleanupStaleInstallersAsync()
         return this.setState({
           status: 'up_to_date',
           currentVersion: this.currentVersion,
@@ -365,7 +432,7 @@ export class AppUpdater {
       }
 
       const keepDismissed = silent && prev.dismissed && prev.latestVersion === latestVersion
-      this.cleanupStaleInstallers({
+      await this.cleanupStaleInstallersAsync({
         keepFileName: existingDownloadedPath ? path.basename(existingDownloadedPath) : undefined
       })
       return this.setState({
@@ -534,7 +601,7 @@ export class AppUpdater {
         this.downloadAbort = null
         this.activeDownloadPartPath = null
       }
-      this.cleanupStaleInstallers({
+      await this.cleanupStaleInstallersAsync({
         keepFileName: safeName,
         maxVersionToRemove:
           this.state.latestVersion ||
