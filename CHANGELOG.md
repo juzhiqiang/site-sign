@@ -2,6 +2,14 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.8.1] - 2026-12-21
+
+### Fixed
+- **修复点击「停止任务」无法立即中断任务且缺少状态反馈的问题**：
+  - 在 [concurrency-utils.ts](src/shared/concurrency-utils.ts) 新增 `raceWithAbort`，并在 [runner-window.ts](src/main/engine/runner-window.ts)、[cloudflare.ts](src/main/engine/cloudflare.ts)、[balance-verifier.ts](src/main/engine/balance-verifier.ts)、[identity-manager.ts](src/main/session/identity-manager.ts) 与 [site-executor.ts](src/main/engine/site-executor.ts) 中全面透传 `AbortSignal`，取消时立即调用 `webContents.stop()` 并释放窗口租约，解决页面加载（30s 超时）或 `executeJavaScript` 挂起期间无法立即停止的问题；
+  - 修复 `navigate()` 因中止触发 `ERR_ABORTED` 被错误吞掉、以及 Stage-0 身份预检或试运行取消时误记状态的问题；
+  - 在 [types.ts](src/shared/types.ts) 与 [checkin-orchestrator.ts](src/main/engine/checkin-orchestrator.ts) 新增 `ActiveRunState.cancelling` 并在点击停止时即时广播，[TopBar.tsx](src/renderer/components/TopBar.tsx)、[ActionBanner.tsx](src/renderer/components/ActionBanner.tsx)、[LiveLogsPanel.tsx](src/renderer/components/logs/LiveLogsPanel.tsx) 同步展示「停止中...」状态并防重复点击，[SiteDrawer.tsx](src/renderer/components/site-drawer/SiteDrawer.tsx) 在试运行期间新增「停止试运行」按钮。
+
 ## [1.8.0] - 2026-12-17
 
 ### Changed
