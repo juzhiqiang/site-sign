@@ -466,6 +466,72 @@ export class AppUpdater {
     }
   }
 
+  private async streamResponseToPartFile(
+    res: Response,
+    partPath: string,
+    totalBytes: number
+  ): Promise<number> {
+    const writer = fs.createWriteStream(partPath)
+    const streamError = new Promise<never>((_resolve, reject) => {
+      writer.once('error', reject)
+    })
+
+    let downloadedBytes = 0
+    let lastEmitAt = 0
+    let lastPct = -1
+
+    const emitProgress = (force: boolean): void => {
+      const now = Date.now()
+      const pct =
+        totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : 0
+      if (!force && now - lastEmitAt < 150 && pct === lastPct) return
+      lastEmitAt = now
+      lastPct = pct
+      this.setState({
+        ...this.state,
+        status: 'downloading',
+        downloadedBytes,
+        totalBytes: totalBytes || undefined,
+        progressPercent: pct
+      })
+    }
+
+    try {
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader()
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          if (value && value.byteLength > 0) {
+            downloadedBytes += value.byteLength
+            const canContinue = writer.write(Buffer.from(value))
+            if (!canContinue) {
+              await Promise.race([
+                new Promise<void>((resolve) => writer.once('drain', resolve)),
+                streamError
+              ])
+            }
+            emitProgress(false)
+          }
+        }
+      } else {
+        const buf = Buffer.from(await res.arrayBuffer())
+        downloadedBytes = buf.byteLength
+        writer.write(buf)
+      }
+
+      await Promise.race([new Promise<void>((resolve) => writer.end(resolve)), streamError])
+      return downloadedBytes
+    } catch (err) {
+      try {
+        writer.destroy()
+      } catch {
+        // ignore
+      }
+      throw err
+    }
+  }
+
   async downloadUpdate(): Promise<AppUpdateState> {
     if (this.state.status === 'downloading') return this.getState()
     const asset = this.state.asset
@@ -514,7 +580,6 @@ export class AppUpdater {
       error: undefined
     })
 
-    let writer: fs.WriteStream | null = null
     try {
       const res = await this.fetchFn(asset.downloadUrl, {
         method: 'GET',
@@ -535,59 +600,7 @@ export class AppUpdater {
       const totalBytes =
         Number.isFinite(headerLen) && headerLen > 0 ? headerLen : asset.size || 0
 
-      writer = fs.createWriteStream(partPath)
-      const streamError = new Promise<never>((_resolve, reject) => {
-        writer!.once('error', reject)
-      })
-
-      let downloadedBytes = 0
-      let lastEmitAt = 0
-      let lastPct = -1
-
-      const emitProgress = (force: boolean): void => {
-        const now = Date.now()
-        const pct =
-          totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : 0
-        if (!force && now - lastEmitAt < 150 && pct === lastPct) return
-        lastEmitAt = now
-        lastPct = pct
-        this.setState({
-          ...this.state,
-          status: 'downloading',
-          downloadedBytes,
-          totalBytes: totalBytes || undefined,
-          progressPercent: pct
-        })
-      }
-
-      if (res.body && typeof res.body.getReader === 'function') {
-        const reader = res.body.getReader()
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done) break
-          if (value && value.byteLength > 0) {
-            downloadedBytes += value.byteLength
-            const canContinue = writer.write(Buffer.from(value))
-            if (!canContinue) {
-              await Promise.race([
-                new Promise<void>((resolve) => writer!.once('drain', resolve)),
-                streamError
-              ])
-            }
-            emitProgress(false)
-          }
-        }
-      } else {
-        const buf = Buffer.from(await res.arrayBuffer())
-        downloadedBytes = buf.byteLength
-        writer.write(buf)
-      }
-
-      await Promise.race([
-        new Promise<void>((resolve) => writer!.end(resolve)),
-        streamError
-      ])
-      writer = null
+      const downloadedBytes = await this.streamResponseToPartFile(res, partPath, totalBytes)
 
       if (downloadedBytes <= 0 || (asset.size > 0 && downloadedBytes !== asset.size)) {
         throw new Error('下载文件大小校验不匹配，请重新下载')
@@ -619,13 +632,6 @@ export class AppUpdater {
         error: undefined
       })
     } catch (err) {
-      if (writer) {
-        try {
-          writer.destroy()
-        } catch {
-          // ignore
-        }
-      }
       try {
         if (fs.existsSync(partPath)) fs.rmSync(partPath, { force: true })
       } catch {

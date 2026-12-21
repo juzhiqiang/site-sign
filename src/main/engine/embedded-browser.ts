@@ -1,34 +1,20 @@
 import {
-  clipboard,
-  Menu,
   shell,
   WebContentsView,
   type BrowserWindow,
   type DownloadItem,
-  type MenuItemConstructorOptions,
   type Session,
-  type WebContents,
-  type WebFrameMain
+  type WebContents
 } from 'electron'
 import {
-  appendRecordedStep,
   buildEmbeddedTabId,
   clampZoomFactor,
-  formatPartitionBadgeLabel,
   isLikelyOAuthPopupUrl,
   MAX_EMBEDDED_TABS,
   selectLruEvictTabId,
   stepZoomFactor
 } from '../../shared/embedded-browser-utils'
-import {
-  applyIframePrefixToPickedPayload,
-  buildIframeSelectorPrefix,
-  buildPickedElementResult,
-  orderFramesForSelector,
-  parseIframeSelector,
-  type RawPickedElementPayload
-} from '../../shared/selector-utils'
-import { cookieBelongsToSiteHost, isHttpOrHttpsUrl } from '../../shared/site-utils'
+import { isHttpOrHttpsUrl } from '../../shared/site-utils'
 import type {
   EmbeddedBrowserActionType,
   EmbeddedBrowserBounds,
@@ -40,32 +26,26 @@ import type {
   EmbeddedBrowserState,
   EmbeddedBrowserTabInfo,
   PickedElementResult,
-  RecipeStep,
   SelectorHighlightResult,
   SiteConfig
 } from '../../shared/types'
 import { attachCfHeaderTracker } from './cloudflare'
+import { EmbeddedBrowserInspector } from './embedded-browser-inspector'
 import {
-  buildHighlightSelectorScript,
-  CLEANUP_PICKER_SCRIPT,
-  CLEANUP_RECORDER_SCRIPT,
-  CLEAR_HIGHLIGHT_SCRIPT,
-  DRAIN_RECORDED_QUEUE_SCRIPT,
-  EMBEDDED_ISOLATED_WORLD_ID,
+  attachEmbeddedContextMenu,
+  attachEmbeddedKeyboardShortcuts,
+  createManualKeywordChecker
+} from './embedded-browser-menu'
+import {
   PICKER_CANCELLED_SENTINEL,
   PICKER_CAPTURED_SENTINEL,
-  PICKER_INJECT_SCRIPT,
-  READ_PICKER_STATE_SCRIPT,
-  RECORDER_INJECT_SCRIPT,
   RECORDER_STEP_SENTINEL
 } from './embedded-browser-scripts'
-import { getInteractableFrames, safeExecuteInFrame, type ExecutableFrame } from './frame-utils'
 import {
-  clearTargetSiteAuthCookies,
-  getConfiguredBrowserSession,
-  getPartitionForSite,
-  replicateCfClearance
-} from '../session/browser-session'
+  getEmbeddedTabSessionInfo,
+  performEmbeddedTabSessionAction
+} from './embedded-browser-session'
+import { getConfiguredBrowserSession, getPartitionForSite } from '../session/browser-session'
 import {
   attachExternalProtocolGuards,
   classifyNavigationUrl,
@@ -97,12 +77,6 @@ interface EmbeddedTabRuntime {
   lastUsedAt: number
 }
 
-interface RawRecordedEvent {
-  action: 'click' | 'fill'
-  payload: RawPickedElementPayload
-  value?: string
-}
-
 const DEFAULT_STATE: EmbeddedBrowserState = {
   open: false,
   visible: false,
@@ -119,6 +93,7 @@ export class EmbeddedBrowserManager {
   private readonly getMainWindow: () => BrowserWindow | null
   private readonly onStateChange: (state: EmbeddedBrowserState) => void
   private readonly externalProtocol: ExternalProtocolLauncher
+  private readonly inspector: EmbeddedBrowserInspector
 
   private readonly tabs = new Map<string, EmbeddedTabRuntime>()
   private readonly tabByWebContentsId = new Map<number, EmbeddedTabRuntime>()
@@ -127,13 +102,7 @@ export class EmbeddedBrowserManager {
   private activeTabId: string | undefined
   private visible = false
   private lastBounds: EmbeddedBrowserBounds = { x: 0, y: 0, width: 0, height: 0 }
-  private pickerActive = false
-  private recordingActive = false
-  private recordedSteps: RecipeStep[] = []
   private lastDownload: EmbeddedBrowserDownloadState | undefined
-  private interactivePollTimer: NodeJS.Timeout | null = null
-  private collectingPicker = false
-  private drainingRecorder = false
   private useCounter = 0
 
   constructor(params: {
@@ -146,6 +115,20 @@ export class EmbeddedBrowserManager {
     this.externalProtocol =
       params.externalProtocol ??
       new ExternalProtocolLauncher({ getParentWindow: params.getMainWindow })
+    this.inspector = new EmbeddedBrowserInspector({
+      getActiveTab: () => {
+        const active = this.getActiveTab()
+        if (!active) return undefined
+        return {
+          webContents: active.view.webContents,
+          setLastPicked: (picked) => {
+            active.lastPicked = picked
+          }
+        }
+      },
+      isVisible: () => this.visible,
+      onStateChanged: () => this.emitState()
+    })
   }
 
   private getActiveTab(): EmbeddedTabRuntime | undefined {
@@ -192,11 +175,10 @@ export class EmbeddedBrowserManager {
       zoomFactor: active.zoomFactor,
       tabs: [...this.tabs.values()].map((t) => this.toTabInfo(t)),
       isManualCheckin: active.isManualCheckin || undefined,
-      pickerActive: this.pickerActive || undefined,
+      pickerActive: this.inspector.isPickerActive() || undefined,
       lastPicked: active.lastPicked,
-      recordingActive: this.recordingActive || undefined,
-      recordedSteps:
-        this.recordingActive || this.recordedSteps.length > 0 ? [...this.recordedSteps] : undefined,
+      recordingActive: this.inspector.isRecordingActive() || undefined,
+      recordedSteps: this.inspector.getRecordedSteps(),
       find: active.find ? { ...active.find } : undefined,
       loadError: active.loadError ? { ...active.loadError } : undefined,
       lastDownload: this.lastDownload ? { ...this.lastDownload } : undefined
@@ -205,39 +187,6 @@ export class EmbeddedBrowserManager {
 
   private emitState(): void {
     this.onStateChange(this.getState())
-  }
-
-  private wrapWebFrameMain(frame: WebFrameMain, isMainFrame: boolean): ExecutableFrame {
-    return {
-      id: frame.frameTreeNodeId,
-      url: frame.url || '',
-      name: frame.name || '',
-      isMainFrame,
-      detached: frame.detached,
-      isDestroyed: () => frame.isDestroyed(),
-      executeJavaScript: (code: string, userGesture: boolean = true) =>
-        frame.executeJavaScript(code, userGesture)
-    }
-  }
-
-  private async execInFrame<T>(
-    wc: WebContents,
-    frame: ExecutableFrame,
-    code: string
-  ): Promise<T | undefined> {
-    if (wc.isDestroyed()) return undefined
-    if (frame.isMainFrame) {
-      try {
-        return (await wc.executeJavaScriptInIsolatedWorld(
-          EMBEDDED_ISOLATED_WORLD_ID,
-          [{ code }],
-          true
-        )) as T
-      } catch {
-        return await safeExecuteInFrame<T>(frame, code)
-      }
-    }
-    return await safeExecuteInFrame<T>(frame, code)
   }
 
   private syncTabNavState(tab: EmbeddedTabRuntime): void {
@@ -262,25 +211,6 @@ export class EmbeddedBrowserManager {
     if (tab.manualPollTimer) {
       clearInterval(tab.manualPollTimer)
       tab.manualPollTimer = null
-    }
-  }
-
-  private updateInteractivePoller(): void {
-    const shouldPoll =
-      this.visible && (this.pickerActive || this.recordingActive) && Boolean(this.getActiveTab())
-    if (shouldPoll && !this.interactivePollTimer) {
-      // console-message sentinels deliver instant notifications; this timer only acts as an isolated-world fallback.
-      this.interactivePollTimer = setInterval(() => {
-        if (this.pickerActive) {
-          void this.collectPickedElement()
-        }
-        if (this.recordingActive) {
-          void this.drainRecordedSteps()
-        }
-      }, 400)
-    } else if (!shouldPoll && this.interactivePollTimer) {
-      clearInterval(this.interactivePollTimer)
-      this.interactivePollTimer = null
     }
   }
 
@@ -329,150 +259,6 @@ export class EmbeddedBrowserManager {
           updateDownload('interrupted', true)
         }
       })
-    })
-  }
-
-  private attachContextMenu(tab: EmbeddedTabRuntime): void {
-    const wc = tab.view.webContents
-    wc.on('context-menu', (_event, params) => {
-      const mainWin = this.getMainWindow()
-      if (!mainWin || mainWin.isDestroyed() || wc.isDestroyed()) return
-
-      const template: MenuItemConstructorOptions[] = [
-        {
-          label: '后退',
-          enabled: wc.navigationHistory.canGoBack(),
-          click: () => wc.navigationHistory.goBack()
-        },
-        {
-          label: '前进',
-          enabled: wc.navigationHistory.canGoForward(),
-          click: () => wc.navigationHistory.goForward()
-        },
-        {
-          label: '重新加载',
-          click: () => wc.reload()
-        },
-        { type: 'separator' }
-      ]
-
-      if (params.isEditable) {
-        template.push(
-          { label: '剪切', role: 'cut', enabled: params.editFlags.canCut },
-          { label: '复制', role: 'copy', enabled: params.editFlags.canCopy },
-          { label: '粘贴', role: 'paste', enabled: params.editFlags.canPaste },
-          { label: '全选', role: 'selectAll', enabled: params.editFlags.canSelectAll },
-          { type: 'separator' }
-        )
-      } else if (params.selectionText) {
-        template.push(
-          { label: '复制选中文本', role: 'copy' },
-          { type: 'separator' }
-        )
-      }
-
-      if (params.linkURL && isHttpOrHttpsUrl(params.linkURL)) {
-        template.push(
-          {
-            label: '复制链接地址',
-            click: () => clipboard.writeText(params.linkURL)
-          },
-          {
-            label: '在系统浏览器中打开链接',
-            click: () => void shell.openExternal(params.linkURL).catch(() => {})
-          },
-          { type: 'separator' }
-        )
-      }
-
-      template.push(
-        {
-          label: this.pickerActive ? '退出元素拾取' : '拾取页面元素',
-          click: () => void this.setPickerActive(!this.pickerActive)
-        },
-        {
-          label: '审查元素 (DevTools)',
-          click: () => {
-            if (!wc.isDestroyed()) {
-              wc.openDevTools({ mode: 'detach' })
-              wc.inspectElement(params.x, params.y)
-            }
-          }
-        }
-      )
-
-      const menu = Menu.buildFromTemplate(template)
-      menu.popup({ window: mainWin })
-    })
-  }
-
-  private attachKeyboardShortcuts(tab: EmbeddedTabRuntime): void {
-    const wc = tab.view.webContents
-    wc.on('before-input-event', (event, input) => {
-      if (input.type !== 'keyDown') return
-      const mod = input.control || input.meta
-      const key = input.key.toLowerCase()
-
-      if (mod && !input.alt && key === 'f') {
-        event.preventDefault()
-        tab.find = {
-          active: true,
-          query: tab.find?.query ?? '',
-          activeMatchOrdinal: tab.find?.activeMatchOrdinal ?? 0,
-          matches: tab.find?.matches ?? 0
-        }
-        this.emitState()
-        return
-      }
-
-      if ((mod && !input.alt && key === 'r') || input.key === 'F5') {
-        event.preventDefault()
-        this.performAction('reload')
-        return
-      }
-
-      if (mod && !input.alt && (key === '=' || key === '+')) {
-        event.preventDefault()
-        this.performAction('zoom_in')
-        return
-      }
-
-      if (mod && !input.alt && key === '-') {
-        event.preventDefault()
-        this.performAction('zoom_out')
-        return
-      }
-
-      if (mod && !input.alt && key === '0') {
-        event.preventDefault()
-        this.performAction('zoom_reset')
-        return
-      }
-
-      if (input.alt && input.key === 'ArrowLeft') {
-        event.preventDefault()
-        this.performAction('back')
-        return
-      }
-
-      if (input.alt && input.key === 'ArrowRight') {
-        event.preventDefault()
-        this.performAction('forward')
-        return
-      }
-
-      if (input.key === 'F12' || (mod && input.shift && key === 'i')) {
-        event.preventDefault()
-        this.performAction('devtools')
-        return
-      }
-
-      if (input.key === 'Escape') {
-        if (tab.find?.active) {
-          event.preventDefault()
-          this.findInPage('')
-        }
-      }
     })
   }
 
@@ -537,9 +323,7 @@ export class EmbeddedBrowserManager {
     )
     if (evictId) {
       const victim = this.tabs.get(evictId)
-      if (victim) {
-        this.destroyTabRuntime(victim, true)
-      }
+      if (victim) this.destroyTabRuntime(victim, true)
     }
 
     const ses = getConfiguredBrowserSession(params.partition)
@@ -632,8 +416,31 @@ export class EmbeddedBrowserManager {
       canOpenExternal: () => this.visible && this.activeTabId === tab.tabId
     })
 
-    this.attachContextMenu(tab)
-    this.attachKeyboardShortcuts(tab)
+    attachEmbeddedContextMenu({
+      wc,
+      getMainWindow: this.getMainWindow,
+      isPickerActive: () => this.inspector.isPickerActive(),
+      onTogglePicker: (enabled) => void this.setPickerActive(enabled)
+    })
+
+    attachEmbeddedKeyboardShortcuts({
+      wc,
+      onOpenFind: () => {
+        tab.find = {
+          active: true,
+          query: tab.find?.query ?? '',
+          activeMatchOrdinal: tab.find?.activeMatchOrdinal ?? 0,
+          matches: tab.find?.matches ?? 0
+        }
+        this.emitState()
+      },
+      onCloseFindIfActive: () => {
+        if (!tab.find?.active) return false
+        this.findInPage('')
+        return true
+      },
+      onAction: (action) => this.performAction(action)
+    })
 
     wc.on('did-start-loading', () => {
       tab.loading = true
@@ -681,32 +488,23 @@ export class EmbeddedBrowserManager {
       if (this.activeTabId === tab.tabId) this.emitState()
     })
 
-    wc.on('did-finish-load', () => {
+    const reinjectOnLoad = (): void => {
       if (this.activeTabId === tab.tabId) {
-        if (this.pickerActive) void this.injectPickerOverlay(tab)
-        if (this.recordingActive) void this.injectRecorder(tab)
+        void this.inspector.injectActiveOverlays(wc)
       }
-    })
-
-    wc.on('did-frame-finish-load', () => {
-      if (this.activeTabId === tab.tabId) {
-        if (this.pickerActive) void this.injectPickerOverlay(tab)
-        if (this.recordingActive) void this.injectRecorder(tab)
-      }
-    })
+    }
+    wc.on('did-finish-load', reinjectOnLoad)
+    wc.on('did-frame-finish-load', reinjectOnLoad)
 
     wc.on('console-message', (details) => {
       if (this.activeTabId !== tab.tabId) return
       const msg = details.message
-      if (msg === PICKER_CAPTURED_SENTINEL && this.pickerActive) {
-        void this.collectPickedElement(details.frame)
-      } else if (msg === PICKER_CANCELLED_SENTINEL && this.pickerActive) {
-        this.pickerActive = false
-        void this.removePickerOverlay(tab)
-        this.updateInteractivePoller()
-        this.emitState()
-      } else if (msg === RECORDER_STEP_SENTINEL && this.recordingActive) {
-        void this.drainRecordedSteps(details.frame)
+      if (msg === PICKER_CAPTURED_SENTINEL && this.inspector.isPickerActive()) {
+        void this.inspector.collectPickedElement(details.frame)
+      } else if (msg === PICKER_CANCELLED_SENTINEL && this.inspector.isPickerActive()) {
+        this.inspector.cancelPickerFromPage(wc)
+      } else if (msg === RECORDER_STEP_SENTINEL && this.inspector.isRecordingActive()) {
+        void this.inspector.drainRecordedSteps(details.frame)
       }
     })
 
@@ -740,67 +538,7 @@ export class EmbeddedBrowserManager {
         this.clearManualPoller(tab)
       }
     }
-    this.updateInteractivePoller()
-  }
-
-  private attachManualKeywordChecker(
-    tab: EmbeddedTabRuntime,
-    site: SiteConfig,
-    onDetected: (status: 'success' | 'already_signed', message: string) => void,
-    onManualClosed?: () => void
-  ): void {
-    this.clearManualPoller(tab)
-    tab.onManualClosedCallback = onManualClosed ?? null
-    const successKws = site.checkinRule.successKeywords ?? []
-    const alreadyKws = site.checkinRule.alreadySignedKeywords ?? []
-
-    if (successKws.length === 0 && alreadyKws.length === 0) {
-      tab.manualKeywordChecker = null
-      return
-    }
-
-    let detected = false
-    const payload = JSON.stringify({ successKws, alreadyKws })
-    const keywordProbeScript = `(() => {
-      const cfg = ${payload};
-      const lower = (document.body?.innerText || '').toLowerCase();
-      const already = cfg.alreadyKws.find((k) => k && lower.includes(k.toLowerCase()));
-      const ok = cfg.successKws.find((k) => k && lower.includes(k.toLowerCase()));
-      return { already, ok };
-    })()`
-
-    tab.manualKeywordChecker = async (): Promise<boolean> => {
-      if (detected || tab.view.webContents.isDestroyed()) return detected
-      try {
-        const frames = getInteractableFrames(tab.view.webContents)
-        const results = (
-          await Promise.all(
-            frames.map((frame) =>
-              safeExecuteInFrame<{ already?: string; ok?: string }>(frame, keywordProbeScript)
-            )
-          )
-        ).filter((r): r is { already?: string; ok?: string } => Boolean(r))
-        const already = results.find((r) => r.already)?.already
-        const ok = results.find((r) => r.ok)?.ok
-        if (already) {
-          detected = true
-          tab.manualKeywordChecker = null
-          this.clearManualPoller(tab)
-          onDetected('already_signed', `内置浏览检测到今日已签到 (${already})`)
-          return true
-        }
-        if (ok) {
-          detected = true
-          tab.manualKeywordChecker = null
-          this.clearManualPoller(tab)
-          onDetected('success', `内置浏览检测到签到成功 (${ok})`)
-          return true
-        }
-      } catch {
-        // ignore transient navigation errors
-      }
-      return false
-    }
+    this.inspector.updatePoller()
   }
 
   openSite(
@@ -824,18 +562,9 @@ export class EmbeddedBrowserManager {
     const targetUrl = options?.url || site.checkinUrl || site.siteUrl
     const tabId = buildEmbeddedTabId(site.id, accountId)
 
-    // Cleanly stop picker/recording on previously active tab when switching
     const prevTab = this.getActiveTab()
     if (prevTab && prevTab.tabId !== tabId) {
-      if (this.pickerActive) {
-        this.pickerActive = false
-        void this.removePickerOverlay(prevTab)
-      }
-      if (this.recordingActive) {
-        this.recordingActive = false
-        void this.removeRecorder(prevTab)
-      }
-      void this.clearHighlights(prevTab)
+      void this.inspector.cleanupOnTabSwitch(prevTab.view.webContents)
     }
 
     let tab = this.tabs.get(tabId)
@@ -843,9 +572,7 @@ export class EmbeddedBrowserManager {
       !tab || tab.view.webContents.isDestroyed() || tab.partition !== partition
 
     if (needsRecreate) {
-      if (tab) {
-        this.destroyTabRuntime(tab, true)
-      }
+      if (tab) this.destroyTabRuntime(tab, true)
       tab = this.createTabRuntime({
         tabId,
         site,
@@ -863,7 +590,6 @@ export class EmbeddedBrowserManager {
       if (options?.isManualCheckin) {
         tab.isManualCheckin = true
       }
-      // If caller passed an explicit different target URL (e.g. manual queue deferredUrl), navigate to it
       if (options?.url && tab.url !== options.url) {
         tab.url = options.url
         tab.loading = true
@@ -873,12 +599,18 @@ export class EmbeddedBrowserManager {
     }
 
     if (tab && options?.isManualCheckin && options.onManualKeywordDetected) {
-      this.attachManualKeywordChecker(
-        tab,
+      const boundTab = tab
+      this.clearManualPoller(boundTab)
+      boundTab.onManualClosedCallback = options.onManualClosed ?? null
+      boundTab.manualKeywordChecker = createManualKeywordChecker({
+        wc: boundTab.view.webContents,
         site,
-        options.onManualKeywordDetected,
-        options.onManualClosed
-      )
+        onDetected: options.onManualKeywordDetected,
+        onStopPolling: () => {
+          boundTab.manualKeywordChecker = null
+          this.clearManualPoller(boundTab)
+        }
+      })
     }
 
     this.activeTabId = tabId
@@ -895,15 +627,7 @@ export class EmbeddedBrowserManager {
     }
     const prev = this.getActiveTab()
     if (prev && prev.tabId !== tabId) {
-      if (this.pickerActive) {
-        this.pickerActive = false
-        void this.removePickerOverlay(prev)
-      }
-      if (this.recordingActive) {
-        this.recordingActive = false
-        void this.removeRecorder(prev)
-      }
-      void this.clearHighlights(prev)
+      void this.inspector.cleanupOnTabSwitch(prev.view.webContents)
     }
     next.lastUsedAt = ++this.useCounter
     this.activeTabId = tabId
@@ -927,17 +651,13 @@ export class EmbeddedBrowserManager {
     if (this.tabs.size === 0) {
       this.activeTabId = undefined
       this.visible = false
-      this.pickerActive = false
-      this.recordingActive = false
-      this.recordedSteps = []
-      this.updateInteractivePoller()
+      this.inspector.reset(true)
       this.emitState()
       return this.getState()
     }
 
     if (wasActive) {
-      this.pickerActive = false
-      this.recordingActive = false
+      this.inspector.reset(false)
       const remaining = [...this.tabs.values()].sort((a, b) => b.lastUsedAt - a.lastUsedAt)
       this.activeTabId = remaining[0]?.tabId
     }
@@ -947,13 +667,12 @@ export class EmbeddedBrowserManager {
   }
 
   setBounds(bounds: EmbeddedBrowserBounds): void {
-    const clean: EmbeddedBrowserBounds = {
+    this.lastBounds = {
       x: Math.max(0, Math.round(bounds.x)),
       y: Math.max(0, Math.round(bounds.y)),
       width: Math.max(0, Math.round(bounds.width)),
       height: Math.max(0, Math.round(bounds.height))
     }
-    this.lastBounds = clean
     this.applyVisibilityToViews()
   }
 
@@ -1062,351 +781,38 @@ export class EmbeddedBrowserManager {
     this.emitState()
   }
 
-  private async injectPickerOverlay(tab: EmbeddedTabRuntime): Promise<void> {
-    if (tab.view.webContents.isDestroyed()) return
-    const frames = getInteractableFrames(tab.view.webContents)
-    await Promise.all(
-      frames.map((frame) => this.execInFrame(tab.view.webContents, frame, PICKER_INJECT_SCRIPT))
-    )
-  }
-
-  private async removePickerOverlay(tab: EmbeddedTabRuntime): Promise<void> {
-    if (tab.view.webContents.isDestroyed()) return
-    const frames = getInteractableFrames(tab.view.webContents)
-    await Promise.all(
-      frames.map((frame) => this.execInFrame(tab.view.webContents, frame, CLEANUP_PICKER_SCRIPT))
-    )
-  }
-
-  private async injectRecorder(tab: EmbeddedTabRuntime): Promise<void> {
-    if (tab.view.webContents.isDestroyed()) return
-    const frames = getInteractableFrames(tab.view.webContents)
-    await Promise.all(
-      frames.map((frame) => this.execInFrame(tab.view.webContents, frame, RECORDER_INJECT_SCRIPT))
-    )
-  }
-
-  private async removeRecorder(tab: EmbeddedTabRuntime): Promise<void> {
-    if (tab.view.webContents.isDestroyed()) return
-    const frames = getInteractableFrames(tab.view.webContents)
-    await Promise.all(
-      frames.map((frame) => this.execInFrame(tab.view.webContents, frame, CLEANUP_RECORDER_SCRIPT))
-    )
-  }
-
-  private async clearHighlights(tab: EmbeddedTabRuntime): Promise<void> {
-    if (tab.view.webContents.isDestroyed()) return
-    const frames = getInteractableFrames(tab.view.webContents)
-    await Promise.all(
-      frames.map((frame) => this.execInFrame(tab.view.webContents, frame, CLEAR_HIGHLIGHT_SCRIPT))
-    )
-  }
-
   async highlightSelector(rawSelector: string): Promise<SelectorHighlightResult> {
-    const tab = this.getActiveTab()
-    const clean = (rawSelector || '').trim()
-    if (!tab || tab.view.webContents.isDestroyed()) {
-      return { selector: clean, matchCount: 0, frameCount: 0 }
-    }
-    if (!clean) {
-      await this.clearHighlights(tab)
-      return { selector: '', matchCount: 0, frameCount: 0 }
-    }
-
-    const wc = tab.view.webContents
-    const parsed = parseIframeSelector(clean)
-    const allFrames = getInteractableFrames(wc)
-    const targetFrames = orderFramesForSelector(allFrames, parsed)
-    const targetSet = new Set(targetFrames)
-
-    // Clear highlights on non-target frames first
-    await Promise.all(
-      allFrames
-        .filter((f) => !targetSet.has(f))
-        .map((f) => this.execInFrame(wc, f, CLEAR_HIGHLIGHT_SCRIPT))
-    )
-
-    const highlightScript = buildHighlightSelectorScript(parsed.innerSelector)
-    let totalMatches = 0
-    let matchedFrames = 0
-    let firstError: string | undefined
-
-    const results = await Promise.all(
-      targetFrames.map((frame) =>
-        this.execInFrame<{ matchCount?: number; error?: string }>(wc, frame, highlightScript)
-      )
-    )
-    for (const res of results) {
-      if (!res) continue
-      if (res.error && !firstError) firstError = res.error
-      if (typeof res.matchCount === 'number' && res.matchCount > 0) {
-        totalMatches += res.matchCount
-        matchedFrames += 1
-      }
-    }
-
-    return {
-      selector: clean,
-      matchCount: totalMatches,
-      frameCount: matchedFrames,
-      error: firstError
-    }
-  }
-
-  private async collectPickedElement(sourceFrame?: WebFrameMain): Promise<void> {
-    if (this.collectingPicker) return
-    const tab = this.getActiveTab()
-    if (!tab || tab.view.webContents.isDestroyed() || !this.pickerActive) return
-
-    this.collectingPicker = true
-    try {
-      const wc = tab.view.webContents
-      const mainFrame = wc.mainFrame
-      const mainFrameUrl = mainFrame?.url || wc.getURL() || ''
-      let raw: RawPickedElementPayload | null = null
-      let cancelled = false
-      let pickedFromSubframe = false
-      let pickedFrameUrl = ''
-      let pickedFrameName = ''
-
-      const readState = async (
-        frame: ExecutableFrame
-      ): Promise<{ payload: RawPickedElementPayload | null; cancelled: boolean } | undefined> =>
-        this.execInFrame<{ payload: RawPickedElementPayload | null; cancelled: boolean }>(
-          wc,
-          frame,
-          READ_PICKER_STATE_SCRIPT
-        )
-
-      if (sourceFrame && !sourceFrame.isDestroyed() && !sourceFrame.detached) {
-        const isMain = Boolean(mainFrame && sourceFrame === mainFrame)
-        const res = await readState(this.wrapWebFrameMain(sourceFrame, isMain))
-        if (res?.payload) {
-          raw = res.payload
-          pickedFromSubframe = !isMain
-          pickedFrameUrl = sourceFrame.url || ''
-          pickedFrameName = sourceFrame.name || ''
-        } else if (res?.cancelled) {
-          cancelled = true
-        }
-      }
-
-      if (!raw && !cancelled) {
-        const frames = getInteractableFrames(wc)
-        for (const frame of frames) {
-          const res = await readState(frame)
-          if (res?.payload) {
-            raw = res.payload
-            pickedFromSubframe = !frame.isMainFrame
-            pickedFrameUrl = frame.url
-            pickedFrameName = frame.name
-            break
-          }
-          if (res?.cancelled) {
-            cancelled = true
-            break
-          }
-        }
-      }
-
-      if (!raw && !cancelled) {
-        return
-      }
-
-      await this.removePickerOverlay(tab)
-      this.pickerActive = false
-      this.updateInteractivePoller()
-
-      if (cancelled || !raw) {
-        this.emitState()
-        return
-      }
-
-      const normalizedRaw = pickedFromSubframe
-        ? applyIframePrefixToPickedPayload(
-            raw,
-            buildIframeSelectorPrefix(pickedFrameUrl, mainFrameUrl, pickedFrameName)
-          )
-        : raw
-      const picked = buildPickedElementResult(normalizedRaw)
-      tab.lastPicked = picked
-      this.emitState()
-    } catch {
-      this.pickerActive = false
-      this.updateInteractivePoller()
-      await this.removePickerOverlay(tab)
-      this.emitState()
-    } finally {
-      this.collectingPicker = false
-    }
-  }
-
-  private async drainRecordedSteps(sourceFrame?: WebFrameMain): Promise<void> {
-    if (this.drainingRecorder) return
-    const tab = this.getActiveTab()
-    if (!tab || tab.view.webContents.isDestroyed() || !this.recordingActive) return
-
-    this.drainingRecorder = true
-    try {
-      const wc = tab.view.webContents
-      const mainFrame = wc.mainFrame
-      const mainFrameUrl = mainFrame?.url || wc.getURL() || ''
-      const frames: ExecutableFrame[] =
-        sourceFrame && !sourceFrame.isDestroyed() && !sourceFrame.detached
-          ? [
-              this.wrapWebFrameMain(sourceFrame, Boolean(mainFrame && sourceFrame === mainFrame)),
-              ...getInteractableFrames(wc).filter((f) => f.id !== sourceFrame.frameTreeNodeId)
-            ]
-          : getInteractableFrames(wc)
-
-      let added = false
-      for (const frame of frames) {
-        const events = await this.execInFrame<RawRecordedEvent[]>(
-          wc,
-          frame,
-          DRAIN_RECORDED_QUEUE_SCRIPT
-        )
-        if (!Array.isArray(events) || events.length === 0) continue
-
-        for (const ev of events) {
-          if (!ev || !ev.payload) continue
-          const normalizedRaw = !frame.isMainFrame
-            ? applyIframePrefixToPickedPayload(
-                ev.payload,
-                buildIframeSelectorPrefix(frame.url, mainFrameUrl, frame.name)
-              )
-            : ev.payload
-          const picked = buildPickedElementResult(normalizedRaw)
-          const step: RecipeStep =
-            ev.action === 'fill'
-              ? {
-                  type: 'fill',
-                  selector: picked.selector,
-                  value: ev.value ?? ''
-                }
-              : picked.text && picked.text.length <= 24
-                ? { type: 'click', selector: picked.selector, text: picked.text }
-                : { type: 'click', selector: picked.selector }
-          this.recordedSteps = appendRecordedStep(this.recordedSteps, step)
-          added = true
-        }
-      }
-
-      if (added) {
-        this.emitState()
-      }
-    } finally {
-      this.drainingRecorder = false
-    }
+    return await this.inspector.highlightSelector(rawSelector)
   }
 
   async setPickerActive(enabled: boolean): Promise<EmbeddedBrowserState> {
-    const tab = this.getActiveTab()
-    if (!tab || tab.view.webContents.isDestroyed()) {
-      this.pickerActive = false
-      this.updateInteractivePoller()
-      this.emitState()
-      return this.getState()
-    }
-    if (enabled) {
-      if (this.recordingActive) {
-        this.recordingActive = false
-        await this.removeRecorder(tab)
-      }
-      await this.clearHighlights(tab)
-      this.pickerActive = true
-      tab.lastPicked = undefined
-      await this.injectPickerOverlay(tab)
-      this.updateInteractivePoller()
-      this.emitState()
-    } else {
-      this.pickerActive = false
-      tab.lastPicked = undefined
-      this.updateInteractivePoller()
-      await this.removePickerOverlay(tab)
-      await this.clearHighlights(tab)
-      this.emitState()
-    }
+    await this.inspector.setPickerActive(enabled)
     return this.getState()
   }
 
   async setRecordingActive(enabled: boolean): Promise<EmbeddedBrowserState> {
-    const tab = this.getActiveTab()
-    if (!tab || tab.view.webContents.isDestroyed()) {
-      this.recordingActive = false
-      this.updateInteractivePoller()
-      this.emitState()
-      return this.getState()
-    }
-
-    if (enabled) {
-      if (this.pickerActive) {
-        this.pickerActive = false
-        await this.removePickerOverlay(tab)
-      }
-      await this.clearHighlights(tab)
-      this.recordingActive = true
-      this.recordedSteps = []
-      await this.injectRecorder(tab)
-      this.updateInteractivePoller()
-      this.emitState()
-    } else {
-      await this.drainRecordedSteps()
-      this.recordingActive = false
-      this.updateInteractivePoller()
-      await this.removeRecorder(tab)
-      this.emitState()
-    }
+    await this.inspector.setRecordingActive(enabled)
     return this.getState()
   }
 
   editRecording(action: 'undo' | 'clear'): EmbeddedBrowserState {
-    if (action === 'undo') {
-      this.recordedSteps = this.recordedSteps.slice(0, -1)
-    } else {
-      this.recordedSteps = []
-    }
-    this.emitState()
+    this.inspector.editRecording(action)
     return this.getState()
   }
 
   async getSessionInfo(site?: SiteConfig): Promise<EmbeddedBrowserSessionInfo | null> {
     const tab = this.getActiveTab()
-    if (!tab || tab.view.webContents.isDestroyed()) return null
-    const ses = getConfiguredBrowserSession(tab.partition)
-    const currentUrl = tab.view.webContents.getURL() || tab.url
-    let hostname = ''
-    try {
-      hostname = new URL(currentUrl).hostname
-    } catch {
-      hostname = ''
-    }
-
-    const allCookies = await ses.cookies.get({})
-    const siteCookies = hostname
-      ? allCookies.filter((c) => cookieBelongsToSiteHost(c.domain || '', hostname))
-      : []
-    const cfCookie = siteCookies.find((c) => c.name === 'cf_clearance' && Boolean(c.value))
-
-    const otherPartitions = new Set<string>()
-    if (site?.accounts && site.accounts.length > 0) {
-      for (const acc of site.accounts) {
-        if (!acc.enabled) continue
-        const p = getPartitionForSite(site, acc)
-        if (p && p !== tab.partition) otherPartitions.add(p)
-      }
-    }
-
-    return {
-      partition: tab.partition,
-      partitionLabel: formatPartitionBadgeLabel(tab.partition, tab.accountLabel),
-      siteCookieCount: siteCookies.length,
-      hasCfClearance: Boolean(cfCookie),
-      cfClearanceExpiresAt: cfCookie?.expirationDate
-        ? new Date(cfCookie.expirationDate * 1000).toISOString()
+    return await getEmbeddedTabSessionInfo(
+      tab
+        ? {
+            partition: tab.partition,
+            accountLabel: tab.accountLabel,
+            url: tab.url,
+            webContents: tab.view.webContents
+          }
         : undefined,
-      otherAccountPartitionsCount: otherPartitions.size
-    }
+      site
+    )
   }
 
   async performSessionAction(
@@ -1414,71 +820,27 @@ export class EmbeddedBrowserManager {
     site?: SiteConfig
   ): Promise<{ ok: boolean; message: string; sessionInfo?: EmbeddedBrowserSessionInfo | null }> {
     const tab = this.getActiveTab()
-
-    if (action === 'dismiss_download') {
-      this.lastDownload = undefined
-      this.emitState()
-      return { ok: true, message: '已关闭下载提示' }
-    }
-
-    if (action === 'show_download_in_folder') {
-      const savePath = this.lastDownload?.savePath
-      if (!savePath) {
-        return { ok: false, message: '未找到已下载文件路径' }
+    return await performEmbeddedTabSessionAction({
+      action,
+      tab: tab
+        ? {
+            partition: tab.partition,
+            accountLabel: tab.accountLabel,
+            url: tab.url,
+            webContents: tab.view.webContents
+          }
+        : undefined,
+      site,
+      lastDownload: this.lastDownload,
+      onDismissDownload: () => {
+        this.lastDownload = undefined
+        this.emitState()
       }
-      shell.showItemInFolder(savePath)
-      return { ok: true, message: '已在文件管理器中定位下载文件' }
-    }
-
-    if (!tab || tab.view.webContents.isDestroyed()) {
-      return { ok: false, message: '当前没有打开的内置浏览标签页' }
-    }
-
-    const currentUrl = tab.view.webContents.getURL() || tab.url
-
-    if (action === 'clear_site_cookies') {
-      const removed = await clearTargetSiteAuthCookies(tab.partition, currentUrl, true)
-      tab.view.webContents.reload()
-      const info = await this.getSessionInfo(site)
-      return {
-        ok: true,
-        message: `已清理当前站 ${removed} 项登录 Cookie（已保留 cf_clearance）并刷新页面`,
-        sessionInfo: info
-      }
-    }
-
-    if (action === 'sync_cf_clearance') {
-      const targets: string[] = []
-      if (site?.accounts) {
-        for (const acc of site.accounts) {
-          if (!acc.enabled) continue
-          const p = getPartitionForSite(site, acc)
-          if (p && p !== tab.partition) targets.push(p)
-        }
-      }
-      if (targets.length === 0) {
-        return { ok: false, message: '当前站点没有其他启用子账号分区可同步' }
-      }
-      const synced = await replicateCfClearance(tab.partition, targets, currentUrl)
-      const info = await this.getSessionInfo(site)
-      return {
-        ok: synced > 0,
-        message:
-          synced > 0
-            ? `已将 cf_clearance 同步到同站其他 ${synced} 个子账号分区`
-            : '当前站暂无可同步的 cf_clearance Cookie',
-        sessionInfo: info
-      }
-    }
-
-    return { ok: false, message: '不支持的会话操作' }
+    })
   }
 
   async close(): Promise<void> {
-    if (this.interactivePollTimer) {
-      clearInterval(this.interactivePollTimer)
-      this.interactivePollTimer = null
-    }
+    this.inspector.reset(true)
     const allTabs = [...this.tabs.values()]
     for (const tab of allTabs) {
       if (tab.manualKeywordChecker) {
@@ -1490,26 +852,17 @@ export class EmbeddedBrowserManager {
     }
     this.activeTabId = undefined
     this.visible = false
-    this.pickerActive = false
-    this.recordingActive = false
-    this.recordedSteps = []
     this.lastDownload = undefined
     this.emitState()
   }
 
   destroy(): void {
-    if (this.interactivePollTimer) {
-      clearInterval(this.interactivePollTimer)
-      this.interactivePollTimer = null
-    }
+    this.inspector.reset(true)
     for (const tab of [...this.tabs.values()]) {
       this.destroyTabRuntime(tab, false)
     }
     this.activeTabId = undefined
     this.visible = false
-    this.pickerActive = false
-    this.recordingActive = false
-    this.recordedSteps = []
     this.lastDownload = undefined
   }
 }
