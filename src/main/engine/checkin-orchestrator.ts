@@ -17,12 +17,13 @@ import type {
   StepLogEntry
 } from '../../shared/types'
 import { getPartitionForSite } from '../../shared/session-utils'
-import {
-  countConsecutiveSiteFaultDays,
-  hasAutoCheckinTarget,
-  isHttpOrHttpsUrl
-} from '../../shared/site-utils'
+import { countConsecutiveSiteFaultDays, hasAutoCheckinTarget } from '../../shared/site-utils'
 import type { AppRepository } from '../storage/repository'
+import {
+  makeImmediateDryRunResult,
+  prepareDryRunTarget,
+  resolveDryRunPassword
+} from './dry-run-builder'
 import type { SiteExecutionContext } from './site-executor'
 
 export interface IdentityCheckerPort {
@@ -365,129 +366,24 @@ export class CheckinOrchestrator {
     const siteId = input.id?.trim() || 'dry-run-temp'
     const siteName = input.name?.trim() || '试运行站点'
 
-    const makeImmediateResult = (
+    const immediate = (
       status: SiteRunStatus,
       message: string,
       authType: SiteConfig['authType'] = input.authType
-    ): SiteRunResult => {
-      const nowIso = new Date().toISOString()
-      return {
-        siteId,
-        siteName,
-        authType,
-        status,
-        message,
-        startedAt,
-        finishedAt: nowIso,
-        durationMs: 0,
-        logs: [
-          {
-            timestamp: nowIso,
-            level: status === 'failed' ? 'error' : 'warn',
-            phase: status,
-            message
-          }
-        ]
-      }
-    }
+    ): SiteRunResult =>
+      makeImmediateDryRunResult({ siteId, siteName, startedAt, status, message, authType })
 
     if (this.activeRun.running) {
-      return makeImmediateResult('failed', '当前已有签到任务正在执行，请等待完成后再试运行')
+      return immediate('failed', '当前已有签到任务正在执行，请等待完成后再试运行')
     }
 
-    const trimmedSiteUrl = (input.siteUrl ?? '').trim()
-    if (!isHttpOrHttpsUrl(trimmedSiteUrl)) {
-      return makeImmediateResult('failed', '站点主地址必须为有效的 http:// 或 https:// URL')
-    }
-    const trimmedLoginUrl = input.loginUrl?.trim() || undefined
-    if (trimmedLoginUrl && !isHttpOrHttpsUrl(trimmedLoginUrl)) {
-      return makeImmediateResult('failed', '登录页地址必须为有效的 http:// 或 https:// URL')
-    }
-    const trimmedCheckinUrl = input.checkinUrl?.trim() || undefined
-    if (trimmedCheckinUrl && !isHttpOrHttpsUrl(trimmedCheckinUrl)) {
-      return makeImmediateResult('failed', '签到页地址必须为有效的 http:// 或 https:// URL')
+    const prepared = prepareDryRunTarget(input, startedAt)
+    if (!prepared.ok) {
+      return immediate('failed', prepared.error)
     }
 
-    const normalizedAccounts: SiteAccount[] | undefined = input.accounts
-      ? input.accounts
-          .filter((a) => a && typeof a.label === 'string' && a.label.trim().length > 0)
-          .map((a, idx) => ({
-            id: a.id || `dry-run-acct-${idx + 1}`,
-            label: a.label.trim(),
-            authType: a.authType,
-            partition: a.partition?.trim() || undefined,
-            enabled: a.enabled ?? true,
-            username: a.username?.trim() || undefined,
-            oauthButtonSelector: a.oauthButtonSelector?.trim() || undefined,
-            oauthButtonText: a.oauthButtonText?.trim() || undefined
-          }))
-      : undefined
-
-    const activeAutoAccountInput = input.accounts?.find(
-      (a) => a && a.label.trim().length > 0 && (a.enabled ?? true) && a.authType !== 'manual'
-    )
-    const activeAutoAccount = activeAutoAccountInput
-      ? normalizedAccounts?.find(
-          (a) =>
-            (activeAutoAccountInput.id && a.id === activeAutoAccountInput.id) ||
-            a.label === activeAutoAccountInput.label.trim()
-        )
-      : undefined
-
-    const effectiveAuthType = activeAutoAccount?.authType ?? input.authType
-    if (effectiveAuthType === 'manual') {
-      return makeImmediateResult(
-        'failed',
-        '纯手动打开站点无需自动试运行，请保存后直接通过内置浏览器打开'
-      )
-    }
-
-    const { password: rawInputPassword, clearPassword, ...restLoginRule } = input.loginRule
-    const sessionScope =
-      input.authType === 'linuxdo' || input.authType === 'github'
-        ? 'shared'
-        : (input.sessionScope ?? 'shared')
-
-    const tempSite: SiteConfig = {
-      id: siteId,
-      name: siteName,
-      siteUrl: trimmedSiteUrl,
-      loginUrl: trimmedLoginUrl,
-      checkinUrl: trimmedCheckinUrl,
-      authType: input.authType,
-      enabled: input.enabled,
-      sessionScope,
-      partition: input.partition?.trim() || undefined,
-      cfAutoWaitSeconds: input.cfAutoWaitSeconds,
-      notes: input.notes?.trim() || undefined,
-      loginRule: {
-        ...restLoginRule
-      },
-      checkinRule: {
-        ...input.checkinRule,
-        successKeywords: (input.checkinRule.successKeywords ?? [])
-          .map((k) => k.trim())
-          .filter(Boolean),
-        alreadySignedKeywords: (input.checkinRule.alreadySignedKeywords ?? [])
-          .map((k) => k.trim())
-          .filter(Boolean),
-        failureKeywords: (input.checkinRule.failureKeywords ?? [])
-          .map((k) => k.trim())
-          .filter(Boolean)
-      },
-      accounts:
-        normalizedAccounts && normalizedAccounts.length > 0 ? normalizedAccounts : undefined,
-      rules: input.rules ? { ...input.rules } : undefined,
-      verify: input.verify ? { ...input.verify } : undefined,
-      challenge: input.challenge ? { ...input.challenge } : undefined,
-      steps:
-        input.steps && input.steps.length > 0 ? input.steps.map((st) => ({ ...st })) : undefined,
-      createdAt: startedAt,
-      updatedAt: startedAt
-    }
-
+    const { tempSite, activeAutoAccount, effectiveAuthType, displayName } = prepared.target
     const settings = this.repo.getSettings()
-    const displayName = activeAutoAccount ? `${siteName} (${activeAutoAccount.label})` : siteName
     const controller = new AbortController()
     const signal = controller.signal
     const dryRunId = `dry-run-${crypto.randomUUID()}`
@@ -504,34 +400,9 @@ export class CheckinOrchestrator {
 
     try {
       this.emit({ type: 'state', activeRun: this.getActiveRun() })
-      let resolvedPassword: string | undefined
-      if (effectiveAuthType === 'password') {
-        if (activeAutoAccountInput) {
-          if (activeAutoAccountInput.clearPassword) {
-            resolvedPassword = ''
-          } else if (
-            typeof activeAutoAccountInput.password === 'string' &&
-            activeAutoAccountInput.password.length > 0
-          ) {
-            resolvedPassword = activeAutoAccountInput.password
-          } else if (input.id && activeAutoAccountInput.id) {
-            resolvedPassword = await this.repo.decryptSitePasswordAsync(
-              input.id,
-              activeAutoAccountInput.id
-            )
-          }
-        } else {
-          if (clearPassword) {
-            resolvedPassword = ''
-          } else if (typeof rawInputPassword === 'string' && rawInputPassword.length > 0) {
-            resolvedPassword = rawInputPassword
-          } else if (input.id) {
-            resolvedPassword = await this.repo.decryptSitePasswordAsync(input.id)
-          }
-        }
-      }
+      const resolvedPassword = await resolveDryRunPassword(this.repo, input.id, prepared.target)
 
-      if (signal.aborted) return makeImmediateResult('cancelled', '已取消试运行')
+      if (signal.aborted) return immediate('cancelled', '已取消试运行')
       if (effectiveAuthType === 'linuxdo' || effectiveAuthType === 'github') {
         const label = effectiveAuthType === 'linuxdo' ? 'Linux.do' : 'GitHub'
         this.activeRun.currentStatus = 'checking_auth'
@@ -548,9 +419,9 @@ export class CheckinOrchestrator {
           signal
         })
 
-        if (signal.aborted) return makeImmediateResult('cancelled', '已取消试运行')
+        if (signal.aborted) return immediate('cancelled', '已取消试运行')
         if (identityState.status !== 'authenticated') {
-          return makeImmediateResult(
+          return immediate(
             'auth_required',
             `${label} 未登录或已掉登，无法试运行，请先登录 ${label}`,
             effectiveAuthType
@@ -639,6 +510,89 @@ export class CheckinOrchestrator {
       resetSkipped: false,
       resetManualQueue: false
     })
+  }
+
+  private async runPreflightChecks(params: {
+    runnableTasks: ExecutionTask[]
+    trigger: RunRecord['trigger']
+    settings: AppSettings
+    signal: AbortSignal
+    failedProviders: Set<IdentityProvider>
+  }): Promise<Record<IdentityProvider, boolean>> {
+    const { runnableTasks, trigger, settings, signal, failedProviders } = params
+    const neededProviders = new Set<IdentityProvider>()
+    for (const t of runnableTasks) {
+      if (t.effectiveAuthType === 'linuxdo' || t.effectiveAuthType === 'github') {
+        neededProviders.add(t.effectiveAuthType)
+      }
+    }
+
+    const providerValidity: Record<IdentityProvider, boolean> = {
+      linuxdo: true,
+      github: true
+    }
+
+    if (neededProviders.size === 0 || signal.aborted) {
+      return providerValidity
+    }
+
+    const providerList = [...neededProviders]
+    const labels = providerList.map((p) => (p === 'linuxdo' ? 'Linux.do' : 'GitHub')).join(' & ')
+    this.activeRun.currentStatus = 'checking_auth'
+    this.activeRun.currentSiteName = `预检 ${labels} 登录状态`
+    this.emit({ type: 'state', activeRun: this.getActiveRun() })
+
+    const isScheduled = trigger === 'scheduled' || trigger === 'catchup'
+    await Promise.all(
+      providerList.map(async (provider) => {
+        if (signal.aborted) return
+        const state = await this.identity.checkProvider(provider, {
+          force: isScheduled,
+          cacheMs: trigger === 'manual_single' ? 5 * 60_000 : 90_000,
+          cfAutoWaitSeconds: settings.cfAutoWaitSeconds,
+          cfManualTimeoutSeconds: settings.cfManualTimeoutSeconds,
+          autoHideAfterCf: settings.autoHideAfterCf,
+          alwaysShowWindow: settings.showRunnerWindowAlways,
+          signal
+        })
+        if (signal.aborted) return
+
+        const isAuthed = state.status === 'authenticated'
+        providerValidity[provider] = isAuthed
+        if (!isAuthed) {
+          failedProviders.add(provider)
+        } else {
+          this.activeRun.readyToResumeProviders = this.activeRun.readyToResumeProviders.filter(
+            (p) => p !== provider
+          )
+        }
+      })
+    )
+    return providerValidity
+  }
+
+  private autoPauseConsecutiveSiteFaults(results: SiteRunResult[], today: string): void {
+    const checkedFaultSites = new Set<string>()
+    for (const res of results) {
+      if (!res.siteFault || checkedFaultSites.has(res.siteId)) continue
+      checkedFaultSites.add(res.siteId)
+      const streakDays = countConsecutiveSiteFaultDays(this.repo.getRuns(), res.siteId)
+      if (streakDays >= 3) {
+        const rawSite = this.repo.getSiteByIdRaw(res.siteId)
+        if (rawSite?.enabled) {
+          this.repo.toggleSite(res.siteId, false)
+          const pauseMsg = `连续 ${streakDays} 天命中目标站 OAuth 故障 (${res.siteFault.code})，已自动暂停`
+          this.repo.setSiteDailyStatus({
+            siteId: res.siteId,
+            date: today,
+            status: 'failed',
+            message: pauseMsg,
+            updatedAt: new Date().toISOString(),
+            siteFault: res.siteFault
+          })
+        }
+      }
+    }
   }
 
   private expandTasks(sites: SiteConfig[]): ExecutionTask[] {
@@ -799,54 +753,13 @@ export class CheckinOrchestrator {
       }
 
       // 1. Stage-0 Pre-flight check strictly for required OAuth providers present in runnable queue
-      const neededProviders = new Set<IdentityProvider>()
-      for (const t of runnableTasks) {
-        if (t.effectiveAuthType === 'linuxdo' || t.effectiveAuthType === 'github') {
-          neededProviders.add(t.effectiveAuthType)
-        }
-      }
-
-      const providerValidity: Record<IdentityProvider, boolean> = {
-        linuxdo: true,
-        github: true
-      }
-
-      if (neededProviders.size > 0 && !signal.aborted) {
-        const providerList = [...neededProviders]
-        const labels = providerList
-          .map((p) => (p === 'linuxdo' ? 'Linux.do' : 'GitHub'))
-          .join(' & ')
-        this.activeRun.currentStatus = 'checking_auth'
-        this.activeRun.currentSiteName = `预检 ${labels} 登录状态`
-        this.emit({ type: 'state', activeRun: this.getActiveRun() })
-
-        const isScheduled = trigger === 'scheduled' || trigger === 'catchup'
-        await Promise.all(
-          providerList.map(async (provider) => {
-            if (signal.aborted) return
-            const state = await this.identity.checkProvider(provider, {
-              force: isScheduled,
-              cacheMs: trigger === 'manual_single' ? 5 * 60_000 : 90_000,
-              cfAutoWaitSeconds: settings.cfAutoWaitSeconds,
-              cfManualTimeoutSeconds: settings.cfManualTimeoutSeconds,
-              autoHideAfterCf: settings.autoHideAfterCf,
-              alwaysShowWindow: settings.showRunnerWindowAlways,
-              signal
-            })
-            if (signal.aborted) return
-
-            const isAuthed = state.status === 'authenticated'
-            providerValidity[provider] = isAuthed
-            if (!isAuthed) {
-              failedProviders.add(provider)
-            } else {
-              this.activeRun.readyToResumeProviders = this.activeRun.readyToResumeProviders.filter(
-                (p) => p !== provider
-              )
-            }
-          })
-        )
-      }
+      const providerValidity = await this.runPreflightChecks({
+        runnableTasks,
+        trigger,
+        settings,
+        signal,
+        failedProviders
+      })
 
       // 2. Process sites x accounts with conflict-aware concurrency
       //    (distinct hosts & distinct session partitions may run concurrently up to batchConcurrency;
@@ -1200,27 +1113,7 @@ export class CheckinOrchestrator {
       })
 
       // Auto-pause sites that suffer a provider-side OAuth client fault (e.g. unauthorized_client) on 3 consecutive days
-      const checkedFaultSites = new Set<string>()
-      for (const res of results) {
-        if (!res.siteFault || checkedFaultSites.has(res.siteId)) continue
-        checkedFaultSites.add(res.siteId)
-        const streakDays = countConsecutiveSiteFaultDays(this.repo.getRuns(), res.siteId)
-        if (streakDays >= 3) {
-          const rawSite = this.repo.getSiteByIdRaw(res.siteId)
-          if (rawSite?.enabled) {
-            this.repo.toggleSite(res.siteId, false)
-            const pauseMsg = `连续 ${streakDays} 天命中目标站 OAuth 故障 (${res.siteFault.code})，已自动暂停`
-            this.repo.setSiteDailyStatus({
-              siteId: res.siteId,
-              date: today,
-              status: 'failed',
-              message: pauseMsg,
-              updatedAt: new Date().toISOString(),
-              siteFault: res.siteFault
-            })
-          }
-        }
-      }
+      this.autoPauseConsecutiveSiteFaults(results, today)
 
       this.notifier?.onRunComplete(runRecord)
 
