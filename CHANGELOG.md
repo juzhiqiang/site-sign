@@ -2,6 +2,11 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.8.2] - 2026-12-21
+
+### Fixed
+- **站点工作台点击站点地址进入内置浏览器后返回，搜索、筛选、勾选与滚动位置被重置**：[App.tsx](src/renderer/App.tsx) 让 [SitesWorkspace.tsx](src/renderer/components/sites/SitesWorkspace.tsx) 切换页面时保持挂载仅隐藏（`Ctrl+K` 在隐藏期间不再抢焦点），并记录与恢复工作台滚动位置；E2E 新增搜索词跨页面保留断言。
+
 ## [1.8.1] - 2026-12-21
 
 ### Fixed
