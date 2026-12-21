@@ -1,4 +1,13 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import { computeSiteHealthSummaries } from '../shared/health-utils'
 import { hasAutoCheckinTarget } from '../shared/site-utils'
 import { buildPreLoginStepFromPicked } from '../shared/selector-utils'
@@ -222,8 +231,26 @@ export function App() {
       setSettingsSectionReq(null)
     }
     setActiveView(nextView)
-    window.scrollTo({ top: 0, behavior: 'instant' })
   }, [])
+
+  // Keep the site workbench mounted while other views are shown (search, filter, selection
+  // stay intact) and restore its scroll position when the user comes back from a page.
+  const sitesScrollRef = useRef(0)
+  const activeViewRef = useRef<AppView>('sites')
+  useEffect(() => {
+    const onScroll = (): void => {
+      if (activeViewRef.current === 'sites') sitesScrollRef.current = window.scrollY
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
+  useLayoutEffect(() => {
+    activeViewRef.current = activeView
+    window.scrollTo({
+      top: activeView === 'sites' ? sitesScrollRef.current : 0,
+      behavior: 'instant'
+    })
+  }, [activeView])
 
   const handleCloseDrawer = useCallback((): void => {
     setDrawerOpen(false)
@@ -307,7 +334,6 @@ export function App() {
   const handleViewUpdateDetails = useCallback((): void => {
     setSettingsSectionReq((prev) => ({ id: 'update', seq: (prev?.seq ?? 0) + 1 }))
     setActiveView('settings')
-    window.scrollTo({ top: 0, behavior: 'instant' })
   }, [])
 
   const handleDismissUpdate = useCallback((): void => {
@@ -639,27 +665,26 @@ export function App() {
           </div>
         )}
 
-        {activeView === 'sites' && (
-          <SitesWorkspace
-            sites={snapshot.sites}
-            runs={snapshot.runs}
-            today={snapshot.today}
-            dailyStatus={snapshot.dailyStatus}
-            doneDailyStatus={store.doneDailyStatus}
-            activeRun={interfaceRun}
-            onAddSite={handleOpenAddSite}
-            onEditSite={handleOpenEditSite}
-            onDeleteSite={handleDeleteSite}
-            onToggleSite={handleToggleSite}
-            onRunSingle={handleRunSingle}
-            onRunSelected={store.runSelected}
-            onRunAccount={store.runAccount}
-            onToggleSelected={store.toggleSelected}
-            onOpenSite={handleOpenSiteEmbedded}
-            onOpenManualSite={handleOpenManualEmbedded}
-            onMarkManualSigned={handleMarkManualSigned}
-          />
-        )}
+        <SitesWorkspace
+          hidden={activeView !== 'sites'}
+          sites={snapshot.sites}
+          runs={snapshot.runs}
+          today={snapshot.today}
+          dailyStatus={snapshot.dailyStatus}
+          doneDailyStatus={store.doneDailyStatus}
+          activeRun={interfaceRun}
+          onAddSite={handleOpenAddSite}
+          onEditSite={handleOpenEditSite}
+          onDeleteSite={handleDeleteSite}
+          onToggleSite={handleToggleSite}
+          onRunSingle={handleRunSingle}
+          onRunSelected={store.runSelected}
+          onRunAccount={store.runAccount}
+          onToggleSelected={store.toggleSelected}
+          onOpenSite={handleOpenSiteEmbedded}
+          onOpenManualSite={handleOpenManualEmbedded}
+          onMarkManualSigned={handleMarkManualSigned}
+        />
 
         <Suspense fallback={null}>
           {activeView === 'browser' && snapshot.embeddedBrowser.open && (

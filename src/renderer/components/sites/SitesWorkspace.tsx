@@ -16,6 +16,8 @@ import { SiteTableRow } from './SiteTableRow'
 type FilterKey = 'all' | AuthType
 
 interface SitesWorkspaceProps {
+  /** Keep mounted but invisible while another view is active so filters, search and selection survive. */
+  hidden?: boolean
   sites: SiteConfig[]
   runs: RunRecord[]
   today: string
@@ -44,6 +46,7 @@ const FILTERS: Array<{ key: FilterKey; label: string }> = [
 ]
 
 export function SitesWorkspace({
+  hidden = false,
   sites,
   runs,
   today,
@@ -77,6 +80,7 @@ export function SitesWorkspace({
   }, [])
 
   useEffect(() => {
+    if (hidden) return
     const onKeyDown = (e: KeyboardEvent): void => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
@@ -86,7 +90,7 @@ export function SitesWorkspace({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+  }, [hidden])
 
   const searchMatchedSites = useMemo(
     () => (searchQuery.trim() ? sites.filter((s) => matchesSiteSearch(s, searchQuery)) : sites),
@@ -134,7 +138,7 @@ export function SitesWorkspace({
   }, [visibleSelectedCount, allVisibleSelected])
 
   return (
-    <main className="workspace">
+    <main className="workspace" hidden={hidden}>
       <div className="workspace-toolbar">
         <div className="site-search-box">
           <Search size={14} strokeWidth={2} className="site-search-icon" aria-hidden="true" />

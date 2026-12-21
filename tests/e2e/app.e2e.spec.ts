@@ -1595,6 +1595,18 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
   })
 
   test('8. Visual & design specification verification across 1200x780 and 960x640', async () => {
+    // 0. Workbench keeps search, filter and scroll when the user leaves and comes back
+    await mainPage.getByRole('tab', { name: '站点工作台' }).click()
+    const searchInput = mainPage.getByTestId('input-site-search')
+    await searchInput.fill('Linux')
+    await mainPage.getByRole('tab', { name: '执行日志' }).click()
+    await expect(searchInput).toBeHidden()
+    await mainPage.getByRole('tab', { name: '站点工作台' }).click()
+    await expect(searchInput).toBeVisible()
+    await expect(searchInput).toHaveValue('Linux')
+    await mainPage.getByTestId('btn-clear-site-search').click()
+    await expect(searchInput).toHaveValue('')
+
     const viewports = [
       { width: 1200, height: 780 },
       { width: 960, height: 640 }
