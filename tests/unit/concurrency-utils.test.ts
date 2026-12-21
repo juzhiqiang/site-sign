@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest'
-import { getSiteHostKey, getTaskConflictKeys, runConflictAwarePool } from '../../src/shared/concurrency-utils'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  getSiteHostKey,
+  getTaskConflictKeys,
+  raceWithAbort,
+  runConflictAwarePool
+} from '../../src/shared/concurrency-utils'
 import type { SiteConfig } from '../../src/shared/types'
 
 function makeSite(id: string, url: string, authType: SiteConfig['authType'] = 'password'): SiteConfig {
@@ -75,5 +80,45 @@ describe('concurrency-utils', () => {
     expect(overlapPairs.some((p) => p.includes('a1') && p.includes('a2'))).toBe(false)
     expect(overlapPairs.some((p) => p.includes('a1') && p.includes('c1'))).toBe(false)
     expect(overlapPairs.some((p) => p.includes('a2') && p.includes('b1'))).toBe(false)
+  })
+})
+
+describe('raceWithAbort', () => {
+  it('resolves with the original value when the signal never aborts and detaches its listener', async () => {
+    const controller = new AbortController()
+    const removeSpy = vi.spyOn(controller.signal, 'removeEventListener')
+    await expect(raceWithAbort(Promise.resolve(42), controller.signal)).resolves.toBe(42)
+    expect(removeSpy).toHaveBeenCalledWith('abort', expect.any(Function))
+  })
+
+  it('rejects immediately with CANCELLED and fires onAbort when aborted while the promise is still pending', async () => {
+    const controller = new AbortController()
+    const onAbort = vi.fn()
+    const never = new Promise<string>(() => {})
+    const racing = raceWithAbort(never, controller.signal, onAbort)
+    controller.abort()
+    await expect(racing).rejects.toThrow('CANCELLED')
+    expect(onAbort).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects right away without waiting when the signal is already aborted', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    const onAbort = vi.fn()
+    await expect(
+      raceWithAbort(new Promise<void>(() => {}), controller.signal, onAbort)
+    ).rejects.toThrow('CANCELLED')
+    expect(onAbort).toHaveBeenCalledTimes(1)
+  })
+
+  it('passes through the original rejection when the promise fails before any abort', async () => {
+    const controller = new AbortController()
+    await expect(
+      raceWithAbort(Promise.reject(new Error('boom')), controller.signal)
+    ).rejects.toThrow('boom')
+  })
+
+  it('behaves like a plain await when no signal is provided', async () => {
+    await expect(raceWithAbort(Promise.resolve('ok'))).resolves.toBe('ok')
   })
 })

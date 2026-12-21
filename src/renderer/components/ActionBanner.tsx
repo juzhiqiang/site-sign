@@ -176,8 +176,13 @@ export const ActionBanner = memo(function ActionBanner({
               <ExternalLink size={14} strokeWidth={1.8} />
               <span>聚焦验证窗口</span>
             </button>
-            <button type="button" className="btn-ghost" onClick={onCancelRun}>
-              跳过等待
+            <button
+              type="button"
+              className="btn-ghost"
+              disabled={Boolean(activeRun.cancelling)}
+              onClick={onCancelRun}
+            >
+              {activeRun.cancelling ? '停止中...' : '跳过等待'}
             </button>
           </div>
         </div>

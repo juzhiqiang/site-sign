@@ -70,11 +70,12 @@ export const TopBar = memo(function TopBar({
             <button
               type="button"
               className="btn-danger-outline"
+              disabled={Boolean(activeRun.cancelling)}
               onClick={onCancelRun}
               data-testid="btn-cancel-run"
             >
               <Square size={13} strokeWidth={2.2} />
-              <span>停止任务</span>
+              <span>{activeRun.cancelling ? '停止中...' : '停止任务'}</span>
             </button>
           ) : (
             <button

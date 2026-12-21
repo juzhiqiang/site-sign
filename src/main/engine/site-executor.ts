@@ -1,6 +1,7 @@
 import fsPromises from 'fs/promises'
 import path from 'path'
 import { type BrowserWindow, clipboard } from 'electron'
+import { raceWithAbort } from '../../shared/concurrency-utils'
 import { classifySiteSideFault, hasInvalidOAuthClientId } from '../../shared/site-utils'
 import { recipeStepsManageAuth } from '../../shared/recipe-utils'
 import { evaluateCheckinResponse } from '../../shared/result-utils'
@@ -347,8 +348,10 @@ export class SiteExecutor {
       : ctx.site
 
     const displayName = ctx.account ? `${ctx.site.name} (${ctx.account.label})` : ctx.site.name
+    let executionSettled = false
 
     const pushLog = (level: StepLogEntry['level'], phase: SiteRunStatus, message: string): void => {
+      if (executionSettled) return
       const entry: StepLogEntry = {
         timestamp: new Date().toISOString(),
         level,
@@ -360,6 +363,7 @@ export class SiteExecutor {
     }
 
     const updateStatus = (status: SiteRunStatus, message: string): void => {
+      if (executionSettled) return
       ctx.onStatus(status, message)
       pushLog(
         status === 'failed'
@@ -426,13 +430,22 @@ export class SiteExecutor {
         (verify.method ?? 'GET') === 'GET' &&
         ctx.recoveryBalanceBefore !== undefined
       ) {
-        const after = await readBalanceDirectHttp(
-          getConfiguredBrowserSession(partition),
-          targetUrl,
-          verify,
-          ctx.cachedNewApiUserId,
-          signal
-        )
+        let after: number | undefined
+        try {
+          after = await readBalanceDirectHttp(
+            getConfiguredBrowserSession(partition),
+            targetUrl,
+            verify,
+            ctx.cachedNewApiUserId,
+            signal
+          )
+        } catch (err) {
+          if (signal.aborted || (err instanceof Error && err.message === 'CANCELLED')) {
+            updateStatus('cancelled', '已取消本次签到')
+            return finish('cancelled', '已取消本次签到')
+          }
+          throw err
+        }
         const evaluation = computeBalanceDelta(ctx.recoveryBalanceBefore, after, verify)
         if (evaluation.snapshot.delta !== undefined && evaluation.snapshot.delta > 0) {
           const message = `重启恢复：只读余额查询已确认到账 (${evaluation.summary})`
@@ -504,6 +517,7 @@ export class SiteExecutor {
     const { win } = lease
 
     const waitCf = async (targetWin: BrowserWindow, stageLabel: string): Promise<void> => {
+      if (signal.aborted) throw new Error('CANCELLED')
       const res = await waitForPageReadyAndClearCF(targetWin, {
         siteName: displayName,
         autoWaitSeconds: softTimeoutSeconds,
@@ -517,6 +531,7 @@ export class SiteExecutor {
           updateStatus('cf_waiting', `${stageLabel}: ${reason}，静默等待通过`)
         },
         onManualRequired: (reason) => {
+          if (executionSettled || signal.aborted) return
           updateStatus('cf_manual_required', `${stageLabel}: ${reason}，已弹出窗口等待确认`)
           ctx.onCfManualRequired(effectiveSite, reason)
         },
@@ -529,6 +544,7 @@ export class SiteExecutor {
         }
       })
 
+      if (signal.aborted) throw new Error('CANCELLED')
       if (res.deferredToManualQueue) {
         throw new DeferredManualChallengeError(
           res.deferredReason || 'Cloudflare 需要人工确认',
@@ -550,6 +566,7 @@ export class SiteExecutor {
     }
 
     const performLogout = async (): Promise<void> => {
+      if (signal.aborted) throw new Error('CANCELLED')
       updateStatus('logging_in', '规则要求退登重进，正在退出当前站点会话')
       if (effectiveSite.rules?.logoutUrl) {
         const logoutFullUrl = resolveTargetUrl(effectiveSite.siteUrl, effectiveSite.rules.logoutUrl)
@@ -559,7 +576,7 @@ export class SiteExecutor {
           if (signal.aborted) throw new Error('CANCELLED')
           // fallback to navigation below
         }
-        await this.runner.navigate(win, logoutFullUrl)
+        await this.runner.navigate(win, logoutFullUrl, undefined, signal)
         await waitCf(win, '退出会话')
       } else if (
         effectiveSite.rules?.logoutButtonSelector ||
@@ -576,6 +593,7 @@ export class SiteExecutor {
         }
       }
 
+      if (signal.aborted) throw new Error('CANCELLED')
       if (effectiveSite.rules?.clearSiteCookiesOnLogout !== false) {
         const cleared = await clearTargetSiteAuthCookies(
           partition,
@@ -591,13 +609,14 @@ export class SiteExecutor {
       }
 
       const nextLoginUrl = effectiveSite.loginUrl || targetUrl
-      await this.runner.navigate(win, nextLoginUrl)
+      await this.runner.navigate(win, nextLoginUrl, undefined, signal)
       await waitCf(win, '退登后加载登录页')
       // Allow SPA login page (e.g. New-API /api/status) to hydrate OAuth client_id before clicking
       await sleep(500, signal)
     }
 
     const performActiveLogin = async (): Promise<'ok' | 'provider_auth_required' | string> => {
+      if (signal.aborted) throw new Error('CANCELLED')
       if (effectiveSite.authType === 'linuxdo' || effectiveSite.authType === 'github') {
         return await this.performOAuthLogin(
           win,
@@ -690,6 +709,7 @@ export class SiteExecutor {
     }
 
     const smartSettleWait = async (rawDelayMs?: number): Promise<void> => {
+      if (signal.aborted) throw new Error('CANCELLED')
       if (!rawDelayMs || rawDelayMs <= 0) return
       const maxMs = Math.min(rawDelayMs, 5000)
       const isClick = effectiveSite.checkinRule.mode === 'click'
@@ -729,7 +749,7 @@ export class SiteExecutor {
 
     const executeInWindow = async (): Promise<SiteRunResult> => {
       updateStatus('navigating', `正在访问 ${targetUrl}`)
-      await this.runner.navigate(win, targetUrl)
+      await this.runner.navigate(win, targetUrl, undefined, signal)
       await waitCf(win, '加载目标页')
 
       await smartSettleWait(effectiveSite.checkinRule.settleDelayMs)
@@ -803,7 +823,7 @@ export class SiteExecutor {
               effectiveSite.loginUrl
             )
           ) {
-            await this.runner.navigate(win, postLoginTarget)
+            await this.runner.navigate(win, postLoginTarget, undefined, signal)
             await waitCf(win, '加载签到页')
           }
           await smartSettleWait(effectiveSite.checkinRule.settleDelayMs)
@@ -816,7 +836,7 @@ export class SiteExecutor {
           {
             goto: async (u, doWaitCf) => {
               const full = resolveTargetUrl(effectiveSite.siteUrl, u)
-              await this.runner.navigate(win, full)
+              await this.runner.navigate(win, full, undefined, signal)
               if (doWaitCf) await waitCf(win, `步骤访问 ${sanitizeUrlForLog(full)}`)
               await startTransientTextObserver(win)
             },
@@ -910,7 +930,7 @@ export class SiteExecutor {
           )
         ) {
           updateStatus('navigating', `登录完成，前往签到页 ${postLoginTarget}`)
-          await this.runner.navigate(win, postLoginTarget)
+          await this.runner.navigate(win, postLoginTarget, undefined, signal)
           await waitCf(win, '加载签到页')
           await smartSettleWait(effectiveSite.checkinRule.settleDelayMs)
         }
@@ -1322,9 +1342,27 @@ export class SiteExecutor {
       return finish('failed', fallbackMsg)
     }
 
+    const stopWindow = (): void => {
+      if (!win.isDestroyed() && typeof win.webContents?.stop === 'function') {
+        try {
+          win.webContents.stop()
+        } catch {
+          // ignore stop errors on closing/destroyed webContents
+        }
+      }
+      const popup = this.runner.getActivePopupFor(win)
+      if (popup && !popup.isDestroyed() && typeof popup.webContents?.stop === 'function') {
+        try {
+          popup.webContents.stop()
+        } catch {
+          // ignore stop errors on closing/destroyed popup
+        }
+      }
+    }
+
     let outcome: SiteRunResult
     try {
-      outcome = await executeInWindow()
+      outcome = await raceWithAbort(executeInWindow(), signal, stopWindow)
     } catch (err) {
       if (err instanceof DeferredManualChallengeError) {
         const msg = `已转入手工待办队列: ${err.reason}`
@@ -1349,6 +1387,8 @@ export class SiteExecutor {
           outcome = finish('failed', msg)
         }
       }
+    } finally {
+      executionSettled = true
     }
 
     try {
@@ -1575,7 +1615,7 @@ export class SiteExecutor {
       {
         goto: async (u, doWaitCf) => {
           const full = resolveTargetUrl(site.siteUrl, u)
-          await this.runner.navigate(win, full)
+          await this.runner.navigate(win, full, undefined, signal)
           if (doWaitCf) await waitCf(win, `登录前访问 ${sanitizeUrlForLog(full)}`)
         },
         wait: (ms) => sleep(ms, signal),
@@ -1651,7 +1691,7 @@ export class SiteExecutor {
       )
     } else {
       if (site.loginUrl && !win.webContents.getURL().startsWith(site.loginUrl)) {
-        await this.runner.navigate(win, site.loginUrl)
+        await this.runner.navigate(win, site.loginUrl, undefined, signal)
         await waitCf(win, '加载登录页')
         const afterNavUrl = win.webContents.getURL()
         if (isRedirectedToProviderLogin(afterNavUrl, provider)) {
@@ -1907,7 +1947,7 @@ export class SiteExecutor {
             this.runner.closePopupsFor(win)
           } else {
             const retryLoginUrl = site.loginUrl || site.siteUrl
-            await this.runner.navigate(win, retryLoginUrl)
+            await this.runner.navigate(win, retryLoginUrl, undefined, signal)
             await waitCf(win, '重新加载登录页')
           }
           await sleep(1500, signal)
@@ -2007,7 +2047,7 @@ export class SiteExecutor {
     updateStatus('logging_in', '目标站未登录，正在填充账号密码登录')
 
     if (site.loginUrl && !win.webContents.getURL().startsWith(site.loginUrl)) {
-      await this.runner.navigate(win, site.loginUrl)
+      await this.runner.navigate(win, site.loginUrl, undefined, signal)
       await waitCf(win, '加载登录页')
     }
 

@@ -729,9 +729,11 @@ export function App() {
               editingSite={editingSite}
               initialPreset={drawerPreset}
               isAnyRunActive={interfaceRun.running}
+              isCancelling={Boolean(interfaceRun.cancelling)}
               onClose={handleCloseDrawer}
               onSave={store.upsertSite}
               onDryRun={store.dryRunSite}
+              onCancelRun={handleCancelRun}
             />
           )}
         </Suspense>

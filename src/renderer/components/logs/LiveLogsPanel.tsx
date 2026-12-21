@@ -16,11 +16,13 @@ export function LiveLogsPanel({ activeRun, liveLogs }: LiveLogsPanelProps) {
       <div className="log-site-head" style={{ marginBottom: '14px' }}>
         <h2 className="section-heading">
           {activeRun.running
-            ? `实时执行流: ${activeRun.currentSiteName || '初始化中'}`
+            ? activeRun.cancelling
+              ? '实时执行流: 正在停止任务...'
+              : `实时执行流: ${activeRun.currentSiteName || '初始化中'}`
             : '最近一次实时执行流'}
         </h2>
         <span className={`status-cell ${activeRun.running ? activeMeta.tone : 'neutral'}`}>
-          {activeRun.running ? activeMeta.label : '已结束'}
+          {activeRun.running ? (activeRun.cancelling ? '停止中' : activeMeta.label) : '已结束'}
         </span>
       </div>
 

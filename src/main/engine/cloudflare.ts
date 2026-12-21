@@ -1,4 +1,5 @@
 import type { BrowserWindow, Session } from 'electron'
+import { raceWithAbort } from '../../shared/concurrency-utils'
 
 export type CfKind = 'none' | 'js_challenge' | 'turnstile_interactive'
 
@@ -385,7 +386,7 @@ export async function waitForPageReadyAndClearCF(
           reason: `检测到 Cloudflare 安全检查页 (${nativeTitle})`
         }
       } else {
-        const probe = await probeWindowForCf(win)
+        const probe = await raceWithAbort(probeWindowForCf(win), signal)
         if (!probe) {
           await sleep(500, signal)
           continue

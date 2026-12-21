@@ -1,6 +1,60 @@
 import type { SiteAccount, SiteConfig } from './types'
 
 /**
+ * Race an arbitrary promise against an optional AbortSignal.
+ * When the signal aborts (or is already aborted), invokes `onAbort` once,
+ * suppresses any late rejection from the original promise, and rejects
+ * immediately with `Error('CANCELLED')`.
+ */
+export function raceWithAbort<T>(
+  promise: Promise<T>,
+  signal?: AbortSignal,
+  onAbort?: () => void
+): Promise<T> {
+  if (!signal) return promise
+
+  const invokeOnAbort = (): void => {
+    try {
+      onAbort?.()
+    } catch {
+      // ignore cleanup callback failures during abort
+    }
+  }
+
+  if (signal.aborted) {
+    promise.catch(() => {})
+    invokeOnAbort()
+    return Promise.reject(new Error('CANCELLED'))
+  }
+
+  return new Promise<T>((resolve, reject) => {
+    let settled = false
+    const handleAbort = (): void => {
+      if (settled) return
+      settled = true
+      invokeOnAbort()
+      reject(new Error('CANCELLED'))
+    }
+
+    signal.addEventListener('abort', handleAbort, { once: true })
+    promise.then(
+      (value) => {
+        if (settled) return
+        settled = true
+        signal.removeEventListener('abort', handleAbort)
+        resolve(value)
+      },
+      (err) => {
+        if (settled) return
+        settled = true
+        signal.removeEventListener('abort', handleAbort)
+        reject(err)
+      }
+    )
+  })
+}
+
+/**
  * Extract normalized host key for conflict detection.
  * Tasks targeting the same site host always run serially to avoid rate-limit
  * collisions and allow cf_clearance replication between sibling accounts.

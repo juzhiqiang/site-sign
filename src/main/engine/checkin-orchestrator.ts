@@ -223,9 +223,13 @@ export class CheckinOrchestrator {
   }
 
   cancel(): void {
+    if (!this.activeRun.running) return
+    if (this.activeRun.cancelling && this.abortController?.signal.aborted) return
+    this.activeRun.cancelling = true
     if (this.abortController && !this.abortController.signal.aborted) {
       this.abortController.abort()
     }
+    this.emit({ type: 'state', activeRun: this.getActiveRun() })
   }
 
   async waitForIdle(): Promise<void> {
@@ -472,6 +476,7 @@ export class CheckinOrchestrator {
     const dryRunId = `dry-run-${crypto.randomUUID()}`
     this.abortController = controller
     this.activeRun.running = true
+    this.activeRun.cancelling = false
     this.activeRun.runId = dryRunId
     this.activeRun.currentSiteId = tempSite.id
     this.activeRun.currentSiteName = `试运行 · ${displayName}`
@@ -526,6 +531,7 @@ export class CheckinOrchestrator {
           signal
         })
 
+        if (signal.aborted) return makeImmediateResult('cancelled', '已取消试运行')
         if (identityState.status !== 'authenticated') {
           return makeImmediateResult(
             'auth_required',
@@ -562,6 +568,7 @@ export class CheckinOrchestrator {
           // Dry-run logs are returned inside SiteRunResult without polluting main run logs
         },
         onCfManualRequired: (targetSite, reason) => {
+          if (signal.aborted) return
           this.activeRun.cfManualSiteId = targetSite.id
           this.activeRun.cfManualSiteName = `试运行 · ${displayName}`
           this.activeRun.cfManualMessage = reason
@@ -574,6 +581,7 @@ export class CheckinOrchestrator {
     } finally {
       if (this.activeRun.runId === dryRunId && this.abortController === controller) {
         this.activeRun.running = false
+        this.activeRun.cancelling = false
         this.activeRun.runId = undefined
         this.activeRun.currentSiteId = undefined
         this.activeRun.currentSiteName = undefined
@@ -716,6 +724,7 @@ export class CheckinOrchestrator {
     }
 
     this.activeRun.running = true
+    this.activeRun.cancelling = false
     this.activeRun.runId = runId
     this.activeRun.currentSiteId = undefined
     this.activeRun.currentSiteName = undefined
@@ -806,6 +815,7 @@ export class CheckinOrchestrator {
               alwaysShowWindow: settings.showRunnerWindowAlways,
               signal
             })
+            if (signal.aborted) return
 
             const isAuthed = state.status === 'authenticated'
             providerValidity[provider] = isAuthed
@@ -1019,6 +1029,7 @@ export class CheckinOrchestrator {
                 this.emit({ type: 'log', siteId: site.id, log: entry })
               },
               onCfManualRequired: (targetSite, reason) => {
+                if (signal.aborted) return
                 this.activeRun.cfManualSiteId = targetSite.id
                 this.activeRun.cfManualSiteName = displayName
                 this.activeRun.cfManualMessage = reason
@@ -1189,6 +1200,7 @@ export class CheckinOrchestrator {
       return runRecord
     } finally {
       this.activeRun.running = false
+      this.activeRun.cancelling = false
       this.activeRun.activeSiteIds = undefined
       if (signal.aborted) {
         await this.repo

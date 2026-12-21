@@ -434,6 +434,8 @@ export interface AppUpdateState {
 
 export interface ActiveRunState {
   running: boolean
+  /** True once user requested cancellation and the orchestrator is unwinding in-flight tasks */
+  cancelling?: boolean
   runId?: string
   currentSiteId?: string
   currentSiteName?: string

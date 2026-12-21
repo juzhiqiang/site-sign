@@ -8,7 +8,7 @@ import {
   type FormEvent,
   type RefObject
 } from 'react'
-import { Play, X } from 'lucide-react'
+import { Play, Square, X } from 'lucide-react'
 import { formatLocalTimeWithSeconds } from '../../../shared/date'
 import { SITE_PRESETS } from '../../../shared/presets'
 import { createTemplateSource, mergeTemplateUpdate } from '../../../shared/template-utils'
@@ -33,9 +33,11 @@ interface SiteDrawerProps {
   editingSite: SiteConfig | null
   initialPreset?: SitePreset | null
   isAnyRunActive?: boolean
+  isCancelling?: boolean
   onClose: () => void
   onSave: (input: SiteUpsertInput) => Promise<void>
   onDryRun?: (input: SiteUpsertInput) => Promise<SiteRunResult>
+  onCancelRun?: () => void
 }
 
 interface SiteDrawerFormProps {
@@ -43,9 +45,11 @@ interface SiteDrawerFormProps {
   editingSite: SiteConfig | null
   initialPreset?: SitePreset | null
   isAnyRunActive?: boolean
+  isCancelling?: boolean
   onClose: () => void
   onSave: (input: SiteUpsertInput) => Promise<void>
   onDryRun?: (input: SiteUpsertInput) => Promise<SiteRunResult>
+  onCancelRun?: () => void
 }
 
 function SiteDrawerForm({
@@ -53,9 +57,11 @@ function SiteDrawerForm({
   editingSite,
   initialPreset,
   isAnyRunActive = false,
+  isCancelling = false,
   onClose,
   onSave,
-  onDryRun
+  onDryRun,
+  onCancelRun
 }: SiteDrawerFormProps) {
   const [form, setForm] = useState<DrawerFormState>(() =>
     buildInitialFormState(editingSite, initialPreset)
@@ -393,19 +399,31 @@ function SiteDrawerForm({
       </div>
 
       <div className="drawer-footer">
-        {canDryRun && (
-          <button
-            type="button"
-            className="btn-secondary drawer-dry-run-btn"
-            disabled={saving || dryRunning || isAnyRunActive}
-            onClick={() => void handleDryRun()}
-            title="在可见窗口中试跑当前配置一次，不保存站点、不写入今日账本与历史日志"
-            data-testid="btn-dry-run-site"
-          >
-            <Play size={14} strokeWidth={2} />
-            {dryRunning ? '试运行中...' : '试运行 (可见窗口)'}
-          </button>
-        )}
+        {canDryRun &&
+          (dryRunning && onCancelRun ? (
+            <button
+              type="button"
+              className="btn-danger-outline drawer-dry-run-btn"
+              disabled={isCancelling}
+              onClick={onCancelRun}
+              data-testid="btn-cancel-dry-run"
+            >
+              <Square size={13} strokeWidth={2.2} />
+              {isCancelling ? '停止中...' : '停止试运行'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn-secondary drawer-dry-run-btn"
+              disabled={saving || dryRunning || isAnyRunActive}
+              onClick={() => void handleDryRun()}
+              title="在可见窗口中试跑当前配置一次，不保存站点、不写入今日账本与历史日志"
+              data-testid="btn-dry-run-site"
+            >
+              <Play size={14} strokeWidth={2} />
+              {dryRunning ? '试运行中...' : '试运行 (可见窗口)'}
+            </button>
+          ))}
         <div className="drawer-footer-actions">
           <button
             type="button"
@@ -503,9 +521,11 @@ function SiteDrawerInner({
   editingSite,
   initialPreset,
   isAnyRunActive,
+  isCancelling,
   onClose,
   onSave,
-  onDryRun
+  onDryRun,
+  onCancelRun
 }: SiteDrawerProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const closeRequestRef = useRef<(() => void) | null>(null)
@@ -567,9 +587,11 @@ function SiteDrawerInner({
           editingSite={editingSite}
           initialPreset={initialPreset}
           isAnyRunActive={isAnyRunActive}
+          isCancelling={isCancelling}
           onClose={onClose}
           onSave={onSave}
           onDryRun={onDryRun}
+          onCancelRun={onCancelRun}
         />
       )}
     </dialog>

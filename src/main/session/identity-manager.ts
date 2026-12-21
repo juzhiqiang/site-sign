@@ -1,4 +1,5 @@
 import { BrowserWindow, type Cookie } from 'electron'
+import { raceWithAbort } from '../../shared/concurrency-utils'
 import type { IdentityProvider, IdentityState } from '../../shared/types'
 import {
   attachCfHeaderTracker,
@@ -282,7 +283,7 @@ export class IdentityManager {
     const lease = this.runner.acquireWindow(linuxdoPartition, Boolean(options?.alwaysShowWindow))
     const { win } = lease
     try {
-      await this.runner.navigate(win, `${linuxdoBaseUrl}/`)
+      await this.runner.navigate(win, `${linuxdoBaseUrl}/`, undefined, options?.signal)
       options?.signal?.throwIfAborted()
       const cfResult = await waitForPageReadyAndClearCF(win, {
         siteName: 'Linux.do 身份检查',
@@ -305,9 +306,9 @@ export class IdentityManager {
         })
       }
 
-      const result = (await win.webContents.executeJavaScript(
-        LINUXDO_PAGE_SESSION_PROBE_SCRIPT,
-        true
+      const result = (await raceWithAbort(
+        win.webContents.executeJavaScript(LINUXDO_PAGE_SESSION_PROBE_SCRIPT, true),
+        options?.signal
       )) as { authenticated: boolean; username?: string; httpStatus?: number }
 
       if (result.authenticated) {
@@ -399,7 +400,7 @@ export class IdentityManager {
     const lease = this.runner.acquireWindow(githubPartition, Boolean(options?.alwaysShowWindow))
     const { win } = lease
     try {
-      await this.runner.navigate(win, `${githubBaseUrl}/settings/profile`)
+      await this.runner.navigate(win, `${githubBaseUrl}/settings/profile`, undefined, options?.signal)
       await waitForPageReadyAndClearCF(win, {
         siteName: 'GitHub 身份检查',
         autoWaitSeconds: options?.cfAutoWaitSeconds ?? 10,
@@ -410,8 +411,9 @@ export class IdentityManager {
         onManualRequired: (reason) => this.onAttention?.('github', reason)
       })
 
-      const result = (await win.webContents.executeJavaScript(
-        `(() => {
+      const result = (await raceWithAbort(
+        win.webContents.executeJavaScript(
+          `(() => {
           const url = window.location.href;
           if (url.includes('/login') || url.includes('/sessions')) {
             return { authenticated: false };
@@ -420,7 +422,9 @@ export class IdentityManager {
           const username = meta?.getAttribute('content')?.trim() || '';
           return { authenticated: Boolean(username), username };
         })()`,
-        true
+          true
+        ),
+        options?.signal
       )) as { authenticated: boolean; username?: string }
 
       if (result.authenticated) {
@@ -769,7 +773,7 @@ export class IdentityManager {
     const timeout = setTimeout(() => controller.abort(), (autoWaitSeconds + 25) * 1000)
     const lease = this.runner.acquireWindow(getPartitionForProvider('linuxdo'), false)
     try {
-      await this.runner.navigate(lease.win, `${linuxdoBaseUrl}/`, 20_000)
+      await this.runner.navigate(lease.win, `${linuxdoBaseUrl}/`, 20_000, controller.signal)
       if (
         controller.signal.aborted ||
         this.inFlightChecks.has('linuxdo') ||
@@ -798,9 +802,9 @@ export class IdentityManager {
         return
       }
 
-      const result = (await lease.win.webContents.executeJavaScript(
-        LINUXDO_PAGE_SESSION_PROBE_SCRIPT,
-        true
+      const result = (await raceWithAbort(
+        lease.win.webContents.executeJavaScript(LINUXDO_PAGE_SESSION_PROBE_SCRIPT, true),
+        controller.signal
       )) as { authenticated: boolean; username?: string; httpStatus?: number }
 
       if (this.inFlightChecks.has('linuxdo') || this.loginWindows.has('linuxdo')) {

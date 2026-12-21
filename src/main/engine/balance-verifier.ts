@@ -1,4 +1,5 @@
 import type { BrowserWindow, Session } from 'electron'
+import { raceWithAbort } from '../../shared/concurrency-utils'
 import type { BalanceSnapshot, BalanceVerifyRule } from '../../shared/types'
 import { orderFramesForSelector, parseIframeSelector } from '../../shared/selector-utils'
 import { executePageContextFetch, withRequestDeadline } from './dom-helpers'
@@ -127,7 +128,8 @@ export async function readBalanceFromWindow(
       return el ? (el.innerText || el.textContent || '').trim() : '';
     })()`
     for (const frame of frames) {
-      const text = await safeExecuteInFrame<string>(frame, script)
+      if (signal?.aborted) throw new Error('CANCELLED')
+      const text = await raceWithAbort(safeExecuteInFrame<string>(frame, script), signal)
       if (!text) continue
       const raw = parseNumericText(text)
       if (raw !== undefined) {
