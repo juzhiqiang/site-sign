@@ -165,6 +165,12 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
       if (v !== undefined) env[k] = v
     }
     delete env.ELECTRON_RUN_AS_NODE
+    delete env.HTTP_PROXY
+    delete env.HTTPS_PROXY
+    delete env.ALL_PROXY
+    delete env.http_proxy
+    delete env.https_proxy
+    delete env.all_proxy
     env.SITESIGN_E2E = '1'
     env.SITESIGN_DISABLE_TRAY = '1'
     env.SITESIGN_DISABLE_STARTUP_CATCHUP = '1'
@@ -174,7 +180,7 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     env.SITESIGN_UPDATE_API_URL = `${mock.sitesBaseUrl}/mock-github/releases/latest`
 
     electronApp = await electron.launch({
-      args: [path.resolve(process.cwd(), 'out/main/index.js')],
+      args: ['--no-proxy-server', path.resolve(process.cwd(), 'out/main/index.js')],
       env
     })
 

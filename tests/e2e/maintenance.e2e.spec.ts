@@ -31,7 +31,16 @@ test.describe('Maintenance and IPC boundaries', () => {
       SITESIGN_USER_DATA_DIR: dataDir
     }
     delete env.ELECTRON_RUN_AS_NODE
-    app = await electron.launch({ args: [path.resolve('out/main/index.js')], env })
+    delete env.HTTP_PROXY
+    delete env.HTTPS_PROXY
+    delete env.ALL_PROXY
+    delete env.http_proxy
+    delete env.https_proxy
+    delete env.all_proxy
+    app = await electron.launch({
+      args: ['--no-proxy-server', path.resolve('out/main/index.js')],
+      env
+    })
     page = await app.firstWindow()
     await expect(page.locator('.brand-title')).toHaveText('SiteSign')
     await page.evaluate(async () =>
@@ -178,6 +187,7 @@ test.describe('Maintenance and IPC boundaries', () => {
     const counts: Record<string, number> = {}
     let balanceReads = 0
     const server = http.createServer((req, res) => {
+      req.resume()
       const key =
         (req.url ?? '') + ':' + (req.headers.cookie?.includes('account=bad') ? 'bad' : 'good')
       counts[key] = (counts[key] ?? 0) + 1
@@ -327,6 +337,7 @@ test.describe('Maintenance and IPC boundaries', () => {
       expect(counts['/business:good']).toBe(1)
       expect(counts['/unknown:good']).toBe(1)
     } finally {
+      server.closeAllConnections?.()
       await new Promise<void>((resolve) => server.close(() => resolve()))
     }
   })
