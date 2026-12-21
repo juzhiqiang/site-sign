@@ -223,31 +223,32 @@ export function aggregateSiteDailyStatus(
   }
 }
 
+const SITE_SIDE_FAULT_PATTERNS: ReadonlyArray<{ code: string; label: string; re: RegExp }> = [
+  {
+    code: 'unauthorized_client',
+    label: '目标站 OAuth 应用异常',
+    re: /unauthorized_client|not authorized to request an authorization code/i
+  },
+  {
+    code: 'invalid_client',
+    label: '目标站 OAuth 客户端无效',
+    re: /invalid_client|client.*not found|无效的客户端/i
+  },
+  {
+    code: 'redirect_uri_mismatch',
+    label: '目标站 OAuth 回调地址异常',
+    re: /redirect_uri_mismatch|redirect uri.*mismatch|回调地址不匹配/i
+  },
+  {
+    code: 'invalid_scope',
+    label: '目标站 OAuth 权限范围异常',
+    re: /invalid_scope/i
+  }
+]
+
 export function classifySiteSideFault(message: string): SiteFaultInfo | undefined {
   if (!message) return undefined
-  const patterns: Array<{ code: string; label: string; re: RegExp }> = [
-    {
-      code: 'unauthorized_client',
-      label: '目标站 OAuth 应用异常',
-      re: /unauthorized_client|not authorized to request an authorization code/i
-    },
-    {
-      code: 'invalid_client',
-      label: '目标站 OAuth 客户端无效',
-      re: /invalid_client|client.*not found|无效的客户端/i
-    },
-    {
-      code: 'redirect_uri_mismatch',
-      label: '目标站 OAuth 回调地址异常',
-      re: /redirect_uri_mismatch|redirect uri.*mismatch|回调地址不匹配/i
-    },
-    {
-      code: 'invalid_scope',
-      label: '目标站 OAuth 权限范围异常',
-      re: /invalid_scope/i
-    }
-  ]
-  for (const item of patterns) {
+  for (const item of SITE_SIDE_FAULT_PATTERNS) {
     if (item.re.test(message)) {
       return { code: item.code, label: item.label }
     }

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Search, X } from 'lucide-react'
-import { computeSiteHealthSummaries } from '../../../shared/health-utils'
+import { computeSiteHealthSummaries, type SiteHealthSummary } from '../../../shared/health-utils'
 import { matchesSiteSearch } from '../../../shared/site-utils'
 import type {
   ActiveRunState,
@@ -23,6 +23,7 @@ interface SitesWorkspaceProps {
   today: string
   dailyStatus: Record<string, SiteDailyStatus>
   doneDailyStatus?: Record<string, SiteDailyStatus>
+  healthBySiteId?: Map<string, SiteHealthSummary>
   activeRun: ActiveRunState
   onAddSite: (preset?: SitePreset) => void
   onEditSite: (site: SiteConfig) => void
@@ -45,13 +46,14 @@ const FILTERS: Array<{ key: FilterKey; label: string }> = [
   { key: 'manual', label: '手动签到' }
 ]
 
-export function SitesWorkspace({
+function SitesWorkspaceInner({
   hidden = false,
   sites,
   runs,
   today,
   dailyStatus,
   doneDailyStatus,
+  healthBySiteId: precomputedHealthBySiteId,
   activeRun,
   onAddSite,
   onEditSite,
@@ -119,17 +121,27 @@ export function SitesWorkspace({
   const healthDailyStatus = doneDailyStatus ?? dailyStatus
   const healthBySiteId = useMemo(
     () =>
+      precomputedHealthBySiteId ??
       new Map(
         computeSiteHealthSummaries(sites, runs, today, 7, healthDailyStatus).map((h) => [
           h.siteId,
           h
         ])
       ),
-    [sites, runs, today, healthDailyStatus]
+    [precomputedHealthBySiteId, sites, runs, today, healthDailyStatus]
   )
-  const selectedSites = sites.filter((site) => selectedIds.has(site.id))
-  const selectedSiteIds = selectedSites.map((site) => site.id)
-  const visibleSelectedCount = filteredSites.filter((site) => selectedIds.has(site.id)).length
+  const selectedSites = useMemo(
+    () => sites.filter((site) => selectedIds.has(site.id)),
+    [sites, selectedIds]
+  )
+  const selectedSiteIds = useMemo(
+    () => selectedSites.map((site) => site.id),
+    [selectedSites]
+  )
+  const visibleSelectedCount = useMemo(
+    () => filteredSites.filter((site) => selectedIds.has(site.id)).length,
+    [filteredSites, selectedIds]
+  )
   const allVisibleSelected =
     filteredSites.length > 0 && visibleSelectedCount === filteredSites.length
   useEffect(() => {
@@ -334,3 +346,8 @@ export function SitesWorkspace({
     </main>
   )
 }
+
+export const SitesWorkspace = memo(
+  SitesWorkspaceInner,
+  (prev, next) => Boolean(prev.hidden && next.hidden)
+)

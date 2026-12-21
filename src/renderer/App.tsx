@@ -147,6 +147,10 @@ export function App() {
     setDrawerOpen(true)
   }, [])
 
+  const handleTopBarAddSite = useCallback((): void => {
+    handleOpenAddSite()
+  }, [handleOpenAddSite])
+
   const handleOpenEditSite = useCallback((site: SiteConfig): void => {
     setDrawerPreset(null)
     setEditingSite(site)
@@ -413,26 +417,39 @@ export function App() {
   )
 
   const snapshot = store.snapshot
+  const snapshotSites = snapshot?.sites
+  const snapshotRuns = snapshot?.runs
+  const snapshotToday = snapshot?.today
   const interfaceRun = useMemo(() => {
     if (!snapshot) return null
     return store.runPending ? { ...snapshot.activeRun, running: true } : snapshot.activeRun
   }, [snapshot, store.runPending])
 
   const hasEnabledAutoSites = useMemo(
-    () => (snapshot ? snapshot.sites.some((s) => hasAutoCheckinTarget(s)) : false),
-    [snapshot]
+    () => (snapshotSites ? snapshotSites.some((s) => hasAutoCheckinTarget(s)) : false),
+    [snapshotSites]
   )
 
-  const attentionCount = useMemo(() => {
-    if (!snapshot) return 0
+  const healthSummaries = useMemo(() => {
+    if (!snapshotSites || !snapshotRuns || !snapshotToday) return []
     return computeSiteHealthSummaries(
-      snapshot.sites,
-      snapshot.runs,
-      snapshot.today,
+      snapshotSites,
+      snapshotRuns,
+      snapshotToday,
       7,
       store.doneDailyStatus
-    ).filter((h) => h.needsAttention).length
-  }, [snapshot, store.doneDailyStatus])
+    )
+  }, [snapshotSites, snapshotRuns, snapshotToday, store.doneDailyStatus])
+
+  const healthBySiteId = useMemo(
+    () => new Map(healthSummaries.map((h) => [h.siteId, h])),
+    [healthSummaries]
+  )
+
+  const attentionCount = useMemo(
+    () => healthSummaries.filter((h) => h.needsAttention).length,
+    [healthSummaries]
+  )
 
   const hasUpdateAvailable = Boolean(
     snapshot?.update &&
@@ -603,7 +620,7 @@ export function App() {
         today={snapshot.today}
         sites={snapshot.sites}
         identities={snapshot.identities}
-        dailyStatus={snapshot.dailyStatus}
+        dailyStatus={store.doneDailyStatus}
         nextScheduledTime={snapshot.nextScheduledTime}
         running={interfaceRun.running}
         hasEmbeddedBrowser={snapshot.embeddedBrowser.open}
@@ -623,7 +640,7 @@ export function App() {
           hasEnabledAutoSites={hasEnabledAutoSites}
           effectiveTheme={effectiveTheme}
           onToggleTheme={handleCycleTheme}
-          onAddSite={() => handleOpenAddSite()}
+          onAddSite={handleTopBarAddSite}
           onRunAll={handleRunAll}
           onCancelRun={handleCancelRun}
         />
@@ -672,6 +689,7 @@ export function App() {
           today={snapshot.today}
           dailyStatus={snapshot.dailyStatus}
           doneDailyStatus={store.doneDailyStatus}
+          healthBySiteId={healthBySiteId}
           activeRun={interfaceRun}
           onAddSite={handleOpenAddSite}
           onEditSite={handleOpenEditSite}
@@ -719,6 +737,7 @@ export function App() {
               runs={snapshot.runs}
               today={snapshot.today}
               dailyStatus={store.doneDailyStatus}
+              healthSummaries={healthSummaries}
               activeRun={snapshot.activeRun}
               onClearLogs={handleClearLogs}
               onRunSingle={handleRunSingle}

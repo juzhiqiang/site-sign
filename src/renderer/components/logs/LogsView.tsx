@@ -1,7 +1,7 @@
 import { memo, useMemo, useState } from 'react'
 import { Activity, HeartPulse, ListChecks, Trash2 } from 'lucide-react'
 import { formatLocalTimeWithSeconds } from '../../../shared/date'
-import { computeSiteHealthSummaries } from '../../../shared/health-utils'
+import { computeSiteHealthSummaries, type SiteHealthSummary } from '../../../shared/health-utils'
 import type { ActiveRunState, RunRecord, SiteConfig, SiteDailyStatus } from '../../../shared/types'
 import { useLiveLogs } from '../../hooks/useAppStore'
 import { getSiteStatusMeta, getTriggerLabel } from '../status-meta'
@@ -10,6 +10,7 @@ import { RunRecordDetail } from './RunRecordDetail'
 import { SiteHealthPanel } from './SiteHealthPanel'
 
 const LIVE_RUN_KEY = '__live__'
+const RUNS_PAGE_SIZE = 40
 
 interface RunListSummary {
   id: string
@@ -63,6 +64,7 @@ interface LogsViewProps {
   runs: RunRecord[]
   today: string
   dailyStatus?: Record<string, SiteDailyStatus>
+  healthSummaries?: SiteHealthSummary[]
   activeRun: ActiveRunState
   onClearLogs: () => void
   onRunSingle: (siteId: string) => void
@@ -74,6 +76,7 @@ export function LogsView({
   runs,
   today,
   dailyStatus,
+  healthSummaries: precomputedHealthSummaries,
   activeRun,
   onClearLogs,
   onRunSingle,
@@ -83,10 +86,12 @@ export function LogsView({
   const [subTab, setSubTab] = useState<'runs' | 'health'>('runs')
   const showLiveEntry = activeRun.running || liveLogs.length > 0
   const [userSelectedId, setUserSelectedId] = useState<string | null>(null)
+  const [visibleRunCount, setVisibleRunCount] = useState(RUNS_PAGE_SIZE)
 
   const healthSummaries = useMemo(
-    () => computeSiteHealthSummaries(sites, runs, today, 7, dailyStatus),
-    [sites, runs, today, dailyStatus]
+    () =>
+      precomputedHealthSummaries ?? computeSiteHealthSummaries(sites, runs, today, 7, dailyStatus),
+    [precomputedHealthSummaries, sites, runs, today, dailyStatus]
   )
   const attentionCount = useMemo(
     () => healthSummaries.filter((s) => s.needsAttention).length,
@@ -219,7 +224,7 @@ export function LogsView({
               </button>
             )}
 
-            {runSummaries.map((summary) => (
+            {runSummaries.slice(0, visibleRunCount).map((summary) => (
               <RunListItem
                 key={summary.id}
                 summary={summary}
@@ -227,6 +232,16 @@ export function LogsView({
                 onSelect={setUserSelectedId}
               />
             ))}
+
+            {runSummaries.length > visibleRunCount && (
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => setVisibleRunCount((count) => count + RUNS_PAGE_SIZE)}
+              >
+                加载更多历史记录 ({runSummaries.length - visibleRunCount} 条)
+              </button>
+            )}
           </div>
 
           <div className="logs-detail">

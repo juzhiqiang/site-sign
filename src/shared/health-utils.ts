@@ -63,6 +63,8 @@ export interface OverallHealthOverview {
   avgDurationMs: number | null
 }
 
+const zhCnCollator = new Intl.Collator('zh-CN')
+
 function buildRecentDateList(referenceDate: string, windowDays: number): string[] {
   const days = Math.max(1, Math.floor(windowDays))
   const parts = referenceDate.split('-').map((n) => Number(n))
@@ -360,7 +362,7 @@ export function computeSiteHealthSummaries(
     const rateA = a.successRate ?? 101
     const rateB = b.successRate ?? 101
     if (rateA !== rateB) return rateA - rateB
-    return a.siteName.localeCompare(b.siteName, 'zh-CN')
+    return zhCnCollator.compare(a.siteName, b.siteName)
   })
 }
 
