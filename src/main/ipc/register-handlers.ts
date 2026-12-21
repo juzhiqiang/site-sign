@@ -69,7 +69,7 @@ export function registerIpcHandlers(deps: {
       identities: identity.getStates(),
       dailyStatus: repo.getDailyStatus(today),
       activeRun: orchestrator.getActiveRun(),
-      runs: repo.getRuns(),
+      runs: repo.getRunsForSnapshot(),
       nextScheduledTime: settings.scheduleEnabled
         ? getNextScheduledTime(settings.scheduleTimes)
         : undefined,
@@ -414,6 +414,10 @@ export function registerIpcHandlers(deps: {
 
   handle(IPC_CHANNELS.CLEAR_LOGS, async () => {
     repo.clearLogs()
+  })
+
+  handle(IPC_CHANNELS.GET_RUN_DETAIL, (_e, runId: string) => {
+    return repo.getRunById(runId) ?? null
   })
 
   handle(IPC_CHANNELS.READ_EVIDENCE_IMAGE, async (_e, fileName: string) => {

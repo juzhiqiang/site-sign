@@ -56,5 +56,8 @@ describe('IPC boundary', () => {
     expect(() =>
       validateIpcArguments(IPC_CHANNELS.EMBEDDED_BROWSER_RECORDING_EDIT, ['drop'])
     ).toThrow()
+    expect(() => validateIpcArguments(IPC_CHANNELS.GET_RUN_DETAIL, ['run-123'])).not.toThrow()
+    expect(() => validateIpcArguments(IPC_CHANNELS.GET_RUN_DETAIL, [])).toThrow()
+    expect(() => validateIpcArguments(IPC_CHANNELS.GET_RUN_DETAIL, ['run-123', 'extra'])).toThrow()
   })
 })

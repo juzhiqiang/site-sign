@@ -140,4 +140,89 @@ describe('repository flush state', () => {
     }))
     expect(repo.getRecoveryState()?.completedKeys).toEqual(['s'])
   })
+
+  it('deduplicates addRun() + flushAsync() into a single runs.json write and skips no-op recovery updates', async () => {
+    const { dir, repo } = setup()
+    const runsPath = path.join(dir, 'runs.json')
+    const recoveryPath = path.join(dir, 'recovery.json')
+    const rename = vi.spyOn(fs, 'renameSync')
+
+    repo.addRun({
+      id: 'single-write-run',
+      trigger: 'manual_all',
+      date: formatLocalDate(),
+      startedAt: new Date().toISOString(),
+      finishedAt: new Date().toISOString(),
+      results: []
+    })
+    await repo.flushAsync()
+
+    const runsRenames = rename.mock.calls.filter(([, target]) => String(target) === runsPath)
+    expect(runsRenames).toHaveLength(1)
+
+    await repo.setRecoveryStateAsync({
+      runId: 'rec-1',
+      trigger: 'manual_all',
+      date: formatLocalDate(),
+      startedAt: new Date().toISOString(),
+      targets: [{ siteId: 's1', phase: 'started' }],
+      completedKeys: [],
+      manualQueue: []
+    })
+    rename.mockClear()
+    await repo.updateRecoveryStateAsync('rec-1', (cur) => cur)
+    const recoveryRenames = rename.mock.calls.filter(([, target]) => String(target) === recoveryPath)
+    expect(recoveryRenames).toHaveLength(0)
+  })
+
+  it('bounds excessive per-site logs on addRun and omits logs for older runs in getRunsForSnapshot', async () => {
+    const { repo } = setup()
+    const now = new Date().toISOString()
+    const longMsg = 'x'.repeat(800)
+    const bigLogs = Array.from({ length: 120 }, (_, i) => ({
+      timestamp: now,
+      level: 'info' as const,
+      phase: 'checking_in' as const,
+      message: i === 0 ? longMsg : `step-${i}`
+    }))
+
+    for (let i = 0; i < 25; i += 1) {
+      repo.addRun({
+        id: `run-${i}`,
+        trigger: 'manual_all',
+        date: formatLocalDate(),
+        startedAt: now,
+        finishedAt: now,
+        results: [
+          {
+            siteId: 's1',
+            siteName: 'Site 1',
+            authType: 'password',
+            status: 'success',
+            message: 'ok',
+            startedAt: now,
+            finishedAt: now,
+            durationMs: 10,
+            logs: i === 0 ? bigLogs : [{ timestamp: now, level: 'info', phase: 'success', message: `log-${i}` }]
+          }
+        ]
+      })
+    }
+    await repo.flushAsync()
+
+    const oldestStored = repo.getRunById('run-0')!
+    expect(oldestStored.results[0].logs).toHaveLength(80)
+    expect(oldestStored.results[0].logs[0].message.length).toBeLessThanOrEqual(501)
+
+    const snapshotRuns = repo.getRunsForSnapshot(20)
+    expect(snapshotRuns).toHaveLength(25)
+    // Newest 20 keep full logs
+    expect(snapshotRuns[0].logsOmitted).toBeUndefined()
+    expect(snapshotRuns[0].results[0].logs).toHaveLength(1)
+    // Older runs omit logs for lean snapshot IPC while full record stays available by ID
+    expect(snapshotRuns[24].id).toBe('run-0')
+    expect(snapshotRuns[24].logsOmitted).toBe(true)
+    expect(snapshotRuns[24].results[0].logs).toEqual([])
+    expect(repo.getRunById('run-0')?.results[0].logs).toHaveLength(80)
+  })
 })

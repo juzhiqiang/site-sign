@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import { Activity, HeartPulse, ListChecks, Trash2 } from 'lucide-react'
 import { formatLocalTimeWithSeconds } from '../../../shared/date'
 import { computeSiteHealthSummaries, type SiteHealthSummary } from '../../../shared/health-utils'
@@ -87,6 +87,7 @@ export function LogsView({
   const showLiveEntry = activeRun.running || liveLogs.length > 0
   const [userSelectedId, setUserSelectedId] = useState<string | null>(null)
   const [visibleRunCount, setVisibleRunCount] = useState(RUNS_PAGE_SIZE)
+  const [hydratedRuns, setHydratedRuns] = useState<Record<string, RunRecord>>({})
 
   const healthSummaries = useMemo(
     () =>
@@ -132,12 +133,31 @@ export function LogsView({
   }
 
   const effectiveSelectedId = resolveSelectedId()
-  const selectedRun =
+  const selectedRunSummary =
     effectiveSelectedId && effectiveSelectedId !== LIVE_RUN_KEY
       ? runs.find((r) => r.id === effectiveSelectedId) ?? runs[0]
       : undefined
+  const selectedRun = selectedRunSummary
+    ? hydratedRuns[selectedRunSummary.id] ?? selectedRunSummary
+    : undefined
   const isViewingLive = effectiveSelectedId === LIVE_RUN_KEY && showLiveEntry
   const activeMeta = getSiteStatusMeta(activeRun.currentStatus)
+
+  useEffect(() => {
+    if (!selectedRunSummary?.logsOmitted) return
+    if (hydratedRuns[selectedRunSummary.id]) return
+    let active = true
+    void window.siteSignApi
+      .getRunDetail(selectedRunSummary.id)
+      .then((full) => {
+        if (!active || !full) return
+        setHydratedRuns((prev) => ({ ...prev, [full.id]: full }))
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [hydratedRuns, selectedRunSummary?.id, selectedRunSummary?.logsOmitted])
 
   return (
     <main className="workspace">

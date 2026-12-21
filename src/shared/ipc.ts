@@ -12,6 +12,7 @@ import type {
   IdentityProvider,
   IdentityState,
   LiveProgressEvent,
+  RunRecord,
   SelectorHighlightResult,
   SiteConfig,
   SiteRunResult,
@@ -64,6 +65,7 @@ export const IPC_CHANNELS = {
   MARK_MANUAL_SIGNED: 'sitesign:mark-manual-signed',
   CLEAR_BROWSER_CACHE: 'sitesign:clear-browser-cache',
   CLEAR_LOGS: 'sitesign:clear-logs',
+  GET_RUN_DETAIL: 'sitesign:get-run-detail',
   READ_EVIDENCE_IMAGE: 'sitesign:read-evidence-image',
   EXPORT_SITES: 'sitesign:export-sites',
   IMPORT_SITES: 'sitesign:import-sites',
@@ -123,6 +125,7 @@ export interface SiteSignApi {
   markManualSigned(siteId: string, alreadySigned?: boolean): Promise<void>
   clearBrowserCache(scope: 'all' | 'cookies'): Promise<void>
   clearLogs(): Promise<void>
+  getRunDetail(runId: string): Promise<RunRecord | null>
   readEvidenceImage(fileName: string): Promise<string | null>
   exportSites(): Promise<string>
   exportBackup(): Promise<string>

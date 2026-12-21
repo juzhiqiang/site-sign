@@ -391,6 +391,9 @@ function isMigrationCheckpoint(value: unknown): boolean {
 }
 
 const MAX_RUNS = 300
+const MAX_LOGS_PER_SITE_RESULT = 80
+const MAX_LOG_MESSAGE_LENGTH = 500
+const SNAPSHOT_FULL_LOGS_RUNS = 20
 
 export class AppRepository {
   private readonly dataDir: string
@@ -410,6 +413,9 @@ export class AppRepository {
   private runsDirty = false
   private dailyRevision = 0
   private runsRevision = 0
+  private dailyInFlightRevision = 0
+  private runsInFlightRevision = 0
+  private dailyInFlightPromise: Promise<void> | null = null
   private recovery?: RunRecoveryState
   private storageWarnings: string[] = []
 
@@ -803,6 +809,41 @@ export class AppRepository {
     return { ...(this.dailyStore.byDate[date] ?? {}) }
   }
 
+  private enqueueDailyWrite(): Promise<void> {
+    const rev = this.dailyRevision
+    this.dailyInFlightRevision = rev
+    const writePromise = writeJsonAtomicAsync(this.dailyPath, this.dailyStore, true, true)
+      .then(() => {
+        if (this.dailyRevision === rev) this.dailyDirty = false
+      })
+      .catch((error) => {
+        if (this.dailyInFlightRevision === rev) this.dailyInFlightRevision = 0
+        this.dailyDirty = true
+        throw error
+      })
+      .finally(() => {
+        if (this.dailyInFlightPromise === writePromise) {
+          this.dailyInFlightPromise = null
+        }
+      })
+    this.dailyInFlightPromise = writePromise
+    return writePromise
+  }
+
+  private enqueueRunsWrite(): Promise<void> {
+    const rev = this.runsRevision
+    this.runsInFlightRevision = rev
+    return writeJsonAtomicAsync(this.runsPath, this.runs, true, true)
+      .then(() => {
+        if (this.runsRevision === rev) this.runsDirty = false
+      })
+      .catch((error) => {
+        if (this.runsInFlightRevision === rev) this.runsInFlightRevision = 0
+        this.runsDirty = true
+        throw error
+      })
+  }
+
   private scheduleDailyFlush(immediate: boolean): void {
     this.dailyDirty = true
     this.dailyRevision += 1
@@ -811,15 +852,10 @@ export class AppRepository {
       this.dailyFlushTimer = null
     }
     const flushNow = (): void => {
-      const rev = this.dailyRevision
-      void writeJsonAtomicAsync(this.dailyPath, this.dailyStore, true, true)
-        .then(() => {
-          if (this.dailyRevision === rev) this.dailyDirty = false
-        })
-        .catch(() => {
-          this.dailyDirty = true
-          this.storageWarnings.push('今日状态保存失败，请检查磁盘后重试')
-        })
+      if (!this.dailyDirty || this.dailyInFlightRevision === this.dailyRevision) return
+      void this.enqueueDailyWrite().catch(() => {
+        this.storageWarnings.push('今日状态保存失败，请检查磁盘后重试')
+      })
     }
     if (immediate) {
       flushNow()
@@ -843,9 +879,11 @@ export class AppRepository {
         clearTimeout(this.dailyFlushTimer)
         this.dailyFlushTimer = null
       }
-      const rev = this.dailyRevision
-      await writeJsonAtomicAsync(this.dailyPath, this.dailyStore, true, true)
-      if (this.dailyRevision === rev) this.dailyDirty = false
+      if (this.dailyInFlightRevision === this.dailyRevision && this.dailyInFlightPromise) {
+        await this.dailyInFlightPromise
+      } else {
+        await this.enqueueDailyWrite()
+      }
     }
   }
 
@@ -857,10 +895,12 @@ export class AppRepository {
     if (this.dailyDirty) {
       writeJsonAtomic(this.dailyPath, this.dailyStore, true, true)
       this.dailyDirty = false
+      this.dailyInFlightRevision = this.dailyRevision
     }
     if (this.runsDirty) {
       writeJsonAtomic(this.runsPath, this.runs, true, true)
       this.runsDirty = false
+      this.runsInFlightRevision = this.runsRevision
     }
   }
 
@@ -871,21 +911,11 @@ export class AppRepository {
         this.dailyFlushTimer = null
       }
       const writes: Promise<void>[] = []
-      if (this.dailyDirty) {
-        const rev = this.dailyRevision
-        writes.push(
-          writeJsonAtomicAsync(this.dailyPath, this.dailyStore, true, true).then(() => {
-            if (this.dailyRevision === rev) this.dailyDirty = false
-          })
-        )
+      if (this.dailyDirty && this.dailyInFlightRevision !== this.dailyRevision) {
+        writes.push(this.enqueueDailyWrite())
       }
-      if (this.runsDirty) {
-        const rev = this.runsRevision
-        writes.push(
-          writeJsonAtomicAsync(this.runsPath, this.runs, true, true).then(() => {
-            if (this.runsRevision === rev) this.runsDirty = false
-          })
-        )
+      if (this.runsDirty && this.runsInFlightRevision !== this.runsRevision) {
+        writes.push(this.enqueueRunsWrite())
       }
       await Promise.all(writes)
       await flushPendingJsonWrites()
@@ -973,20 +1003,63 @@ export class AppRepository {
     return this.runs
   }
 
+  getRunById(runId: string): RunRecord | undefined {
+    return this.runs.find((run) => run.id === runId)
+  }
+
+  /**
+   * Keep step logs for recent runs so the Logs view opens instantaneously, while omitting
+   * heavy `logs[]` arrays from older historical runs to shrink GET_SNAPSHOT IPC payload.
+   * Older runs remain fully hydrated on demand via `GET_RUN_DETAIL`.
+   */
+  getRunsForSnapshot(fullLogsCount: number = SNAPSHOT_FULL_LOGS_RUNS): RunRecord[] {
+    if (this.runs.length <= fullLogsCount) return this.runs
+    return this.runs.map((run, index) => {
+      if (index < fullLogsCount) return run
+      const hasAnyLogs = run.results.some((res) => res.logs.length > 0)
+      if (!hasAnyLogs) return run
+      return {
+        ...run,
+        logsOmitted: true,
+        results: run.results.map((res) => (res.logs.length > 0 ? { ...res, logs: [] } : res))
+      }
+    })
+  }
+
+  private boundRunRecord(run: RunRecord): RunRecord {
+    return {
+      ...run,
+      results: run.results.map((res) => {
+        let boundedLogs = res.logs
+        if (boundedLogs.length > MAX_LOGS_PER_SITE_RESULT) {
+          boundedLogs = [boundedLogs[0], ...boundedLogs.slice(-(MAX_LOGS_PER_SITE_RESULT - 1))]
+        }
+        const trimmedLogs = boundedLogs.map((entry) =>
+          entry.message.length > MAX_LOG_MESSAGE_LENGTH
+            ? { ...entry, message: `${entry.message.slice(0, MAX_LOG_MESSAGE_LENGTH)}…` }
+            : entry
+        )
+        const evidence =
+          res.evidence?.bodySnippet && res.evidence.bodySnippet.length > 300
+            ? { ...res.evidence, bodySnippet: res.evidence.bodySnippet.slice(0, 300) }
+            : res.evidence
+        return {
+          ...res,
+          logs: trimmedLogs,
+          evidence
+        }
+      })
+    }
+  }
+
   addRun(run: RunRecord): void {
-    this.runs.unshift(run)
+    this.runs.unshift(this.boundRunRecord(run))
     this.pruneOldRecords(false)
     this.runsDirty = true
     this.runsRevision += 1
-    const rev = this.runsRevision
-    void writeJsonAtomicAsync(this.runsPath, this.runs, true, true)
-      .then(() => {
-        if (this.runsRevision === rev) this.runsDirty = false
-      })
-      .catch(() => {
-        this.runsDirty = true
-        this.storageWarnings.push('历史日志保存失败，请检查磁盘后重试')
-      })
+    void this.enqueueRunsWrite().catch(() => {
+      this.storageWarnings.push('历史日志保存失败，请检查磁盘后重试')
+    })
   }
 
   getEvidenceDir(): string {
@@ -1023,6 +1096,7 @@ export class AppRepository {
     this.runs = []
     this.runsDirty = false
     this.runsRevision += 1
+    this.runsInFlightRevision = this.runsRevision
     this.pruneOrphanedEvidence()
   }
 
@@ -1177,6 +1251,7 @@ export class AppRepository {
   ): Promise<void> {
     if (!this.recovery || this.recovery.runId !== runId) return
     const next = updater(this.recovery)
+    if (next === this.recovery) return
     this.recovery = next
     await writeJsonAtomicAsync(path.join(this.dataDir, 'recovery.json'), next, true, true)
   }
@@ -1290,6 +1365,7 @@ export class AppRepository {
       writeJsonAtomic(this.runsPath, nextRuns, true, true)
       this.runs = nextRuns
       this.runsRevision += 1
+      this.runsInFlightRevision = this.runsRevision
     }
 
     const cutoffDate = formatLocalDate(new Date(cutoff))
@@ -1301,6 +1377,7 @@ export class AppRepository {
       writeJsonAtomic(this.dailyPath, nextDaily, true, true)
       this.dailyStore = nextDaily
       this.dailyRevision += 1
+      this.dailyInFlightRevision = this.dailyRevision
     }
     if (runsPruned || forceEvidenceScan) {
       this.pruneOrphanedEvidence()

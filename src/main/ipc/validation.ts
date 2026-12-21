@@ -34,6 +34,9 @@ export function validateIpcArguments(channel: string, args: unknown[]): void {
     case IPC_CHANNELS.RUN_ACCOUNT:
       if (!id(first) || !id(second)) fail()
       break
+    case IPC_CHANNELS.GET_RUN_DETAIL:
+      if (args.length !== 1 || !id(first)) fail()
+      break
     case IPC_CHANNELS.CHECK_IDENTITY:
     case IPC_CHANNELS.OPEN_IDENTITY_LOGIN:
       if (first !== 'linuxdo' && first !== 'github') fail()

@@ -62,6 +62,7 @@ const api: SiteSignApi = {
     ipcRenderer.invoke(IPC_CHANNELS.MARK_MANUAL_SIGNED, siteId, alreadySigned),
   clearBrowserCache: (scope) => ipcRenderer.invoke(IPC_CHANNELS.CLEAR_BROWSER_CACHE, scope),
   clearLogs: () => ipcRenderer.invoke(IPC_CHANNELS.CLEAR_LOGS),
+  getRunDetail: (runId) => ipcRenderer.invoke(IPC_CHANNELS.GET_RUN_DETAIL, runId),
   readEvidenceImage: (fileName) => ipcRenderer.invoke(IPC_CHANNELS.READ_EVIDENCE_IMAGE, fileName),
   exportSites: () => ipcRenderer.invoke(IPC_CHANNELS.EXPORT_SITES),
   exportBackup: () => ipcRenderer.invoke(IPC_CHANNELS.EXPORT_BACKUP),

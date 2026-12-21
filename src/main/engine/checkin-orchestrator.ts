@@ -973,15 +973,20 @@ export class CheckinOrchestrator {
             (trigger !== 'recovery' &&
               ['unverified', 'interrupted'].includes(todayLedger[ledgerKey]?.status ?? 'idle'))
           try {
-            await this.repo.updateRecoveryStateAsync(runId, (checkpoint) => ({
-              ...checkpoint,
-              targets: checkpoint.targets.map((target) =>
-                (target.accountId ? target.siteId + '::' + target.accountId : target.siteId) ===
-                ledgerKey
-                  ? { ...target, phase: 'started' }
-                  : target
-              )
-            }))
+            await this.repo.updateRecoveryStateAsync(runId, (checkpoint) => {
+              let changed = false
+              const targets = checkpoint.targets.map((target) => {
+                const targetKey = target.accountId
+                  ? target.siteId + '::' + target.accountId
+                  : target.siteId
+                if (targetKey === ledgerKey && target.phase !== 'started') {
+                  changed = true
+                  return { ...target, phase: 'started' as const }
+                }
+                return target
+              })
+              return changed ? { ...checkpoint, targets } : checkpoint
+            })
             result = await this.runner.executeAutoSite({
               site,
               account,
@@ -994,16 +999,20 @@ export class CheckinOrchestrator {
                 todayLedger[ledgerKey]?.balance?.before,
               onBalanceBaseline: (balanceBefore) => {
                 void this.repo
-                  .updateRecoveryStateAsync(runId, (balanceCheckpoint) => ({
-                    ...balanceCheckpoint,
-                    targets: balanceCheckpoint.targets.map((target) =>
-                      (target.accountId
+                  .updateRecoveryStateAsync(runId, (balanceCheckpoint) => {
+                    let changed = false
+                    const targets = balanceCheckpoint.targets.map((target) => {
+                      const targetKey = target.accountId
                         ? target.siteId + '::' + target.accountId
-                        : target.siteId) === ledgerKey
-                        ? { ...target, balanceBefore }
-                        : target
-                    )
-                  }))
+                        : target.siteId
+                      if (targetKey === ledgerKey && target.balanceBefore !== balanceBefore) {
+                        changed = true
+                        return { ...target, balanceBefore }
+                      }
+                      return target
+                    })
+                    return changed ? { ...balanceCheckpoint, targets } : balanceCheckpoint
+                  })
                   .catch(() => {})
               },
               evidenceDir: this.repo.getEvidenceDir(),

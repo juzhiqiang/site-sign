@@ -331,6 +331,8 @@ export interface RunRecord {
   startedAt: string
   finishedAt?: string
   results: SiteRunResult[]
+  /** True in snapshot summaries when historical step logs were omitted and should be fetched on demand */
+  logsOmitted?: boolean
 }
 
 export interface ManualQueueItem {
