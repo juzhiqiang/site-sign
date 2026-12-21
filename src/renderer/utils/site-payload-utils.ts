@@ -1,0 +1,125 @@
+import { buildPreLoginStepFromPicked } from '../../shared/selector-utils'
+import type {
+  PickedElementResult,
+  PreLoginStep,
+  RecipeStep,
+  SiteConfig,
+  SiteUpsertInput
+} from '../../shared/types'
+import type { PickedApplyTarget } from '../components/EmbeddedBrowserView'
+
+export function buildSiteUpsertPayload(site: SiteConfig): SiteUpsertInput {
+  return {
+    id: site.id,
+    name: site.name,
+    siteUrl: site.siteUrl,
+    loginUrl: site.loginUrl,
+    checkinUrl: site.checkinUrl,
+    authType: site.authType,
+    enabled: site.enabled,
+    autoCheckin: site.autoCheckin,
+    sessionScope: site.sessionScope,
+    partition: site.partition,
+    cfAutoWaitSeconds: site.cfAutoWaitSeconds,
+    notes: site.notes,
+    template: site.template,
+    loginRule: {
+      oauthButtonSelector: site.loginRule.oauthButtonSelector,
+      oauthButtonText: site.loginRule.oauthButtonText,
+      autoApproveOAuth: site.loginRule.autoApproveOAuth,
+      username: site.loginRule.username,
+      usernameSelector: site.loginRule.usernameSelector,
+      passwordSelector: site.loginRule.passwordSelector,
+      submitSelector: site.loginRule.submitSelector,
+      loggedInSelector: site.loginRule.loggedInSelector,
+      loginRedirectPatterns: site.loginRule.loginRedirectPatterns,
+      preLoginSteps: site.loginRule.preLoginSteps
+        ? site.loginRule.preLoginSteps.map((st) => ({ ...st }))
+        : undefined
+    },
+    checkinRule: { ...site.checkinRule },
+    accounts: site.accounts?.map((a) => ({
+      id: a.id,
+      label: a.label,
+      authType: a.authType,
+      partition: a.partition,
+      enabled: a.enabled,
+      username: a.username,
+      oauthButtonSelector: a.oauthButtonSelector,
+      oauthButtonText: a.oauthButtonText
+    })),
+    rules: site.rules ? { ...site.rules } : undefined,
+    verify: site.verify ? { ...site.verify } : undefined,
+    challenge: site.challenge ? { ...site.challenge } : undefined,
+    steps: site.steps ? site.steps.map((st) => ({ ...st })) : undefined
+  }
+}
+
+export function applyPickedElementToSite(
+  site: SiteConfig,
+  target: PickedApplyTarget,
+  picked: PickedElementResult
+): SiteUpsertInput {
+  const basePayload = buildSiteUpsertPayload(site)
+  const shortText = picked.text.trim().length <= 24 ? picked.text.trim() : ''
+  if (target === 'checkin_button') {
+    basePayload.checkinRule.buttonSelector = picked.selector
+    if (shortText) {
+      basePayload.checkinRule.buttonText = shortText
+    }
+  } else if (target === 'oauth_button') {
+    basePayload.loginRule.oauthButtonSelector = picked.selector
+    if (shortText) {
+      basePayload.loginRule.oauthButtonText = shortText
+    }
+  } else if (target === 'logged_in_selector') {
+    basePayload.loginRule.loggedInSelector = picked.selector
+  } else if (target === 'balance_selector') {
+    basePayload.verify = {
+      ...site.verify,
+      enabled: true,
+      mode: 'dom_selector',
+      selector: picked.selector,
+      requirePositiveDelta: site.verify?.requirePositiveDelta ?? true
+    }
+  } else if (target === 'append_step') {
+    basePayload.checkinRule.mode = 'steps'
+    basePayload.steps = [...(basePayload.steps ?? []), picked.suggestedStep]
+  } else if (target === 'append_pre_login_step') {
+    basePayload.loginRule.preLoginSteps = [
+      ...(basePayload.loginRule.preLoginSteps ?? []),
+      buildPreLoginStepFromPicked(picked)
+    ]
+  }
+  return basePayload
+}
+
+export function appendRecordedStepsToSite(
+  site: SiteConfig,
+  target: 'steps' | 'preLoginSteps',
+  recorded: RecipeStep[]
+): SiteUpsertInput | null {
+  if (recorded.length === 0) return null
+  const basePayload = buildSiteUpsertPayload(site)
+  if (target === 'steps') {
+    basePayload.checkinRule.mode = 'steps'
+    basePayload.steps = [...(basePayload.steps ?? []), ...recorded]
+    return basePayload
+  }
+  const converted: PreLoginStep[] = []
+  for (const st of recorded) {
+    if (st.type === 'click') {
+      converted.push({ type: 'click', selector: st.selector, text: st.text })
+    } else if (st.type === 'fill') {
+      converted.push({ type: 'fill', selector: st.selector, value: st.value })
+    } else if (st.type === 'wait') {
+      converted.push({ type: 'wait', ms: st.ms })
+    }
+  }
+  if (converted.length === 0) return null
+  basePayload.loginRule.preLoginSteps = [
+    ...(basePayload.loginRule.preLoginSteps ?? []),
+    ...converted
+  ]
+  return basePayload
+}

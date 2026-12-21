@@ -7,7 +7,8 @@ import './styles/controls.css'
 import './styles/workspace.css'
 import './styles/drawer.css'
 import './styles/browser.css'
-import './styles/logs-settings.css'
+import './styles/logs.css'
+import './styles/settings.css'
 import { App } from './App'
 
 createRoot(document.getElementById('root')!).render(

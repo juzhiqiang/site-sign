@@ -107,99 +107,135 @@ export function defaultAccountPartition(authType: AuthType, index: number): stri
   return `persist:sitesign-custom-${index + 1}`
 }
 
+type SiteFormSource = Omit<SiteUpsertInput, 'id'> | SiteConfig
+
+function mapSiteSourceToForm(
+  src: SiteFormSource,
+  options: {
+    presetId: string
+    templateSource?: SiteTemplateSource
+    blankIdentityFields?: boolean
+    defaultOauthText?: boolean
+    defaultButtonText?: string
+    defaultRedirectPatterns?: string[]
+    accountsList: AccountDraft[]
+  }
+): DrawerFormState {
+  const {
+    presetId,
+    templateSource,
+    blankIdentityFields = false,
+    defaultOauthText = false,
+    defaultButtonText = '',
+    defaultRedirectPatterns,
+    accountsList
+  } = options
+
+  return {
+    presetId,
+    templateSource,
+    name: blankIdentityFields ? '' : src.name,
+    siteUrl: blankIdentityFields ? '' : src.siteUrl,
+    loginUrl: blankIdentityFields ? '' : (src.loginUrl ?? ''),
+    checkinUrl: blankIdentityFields ? '' : (src.checkinUrl ?? ''),
+    authType: src.authType,
+    enabled: src.enabled,
+    autoCheckin: src.autoCheckin !== false,
+    sessionScope: src.sessionScope ?? 'shared',
+    sitePartition: src.partition ?? '',
+    cfAutoWaitSeconds: src.cfAutoWaitSeconds ? String(src.cfAutoWaitSeconds) : '',
+    notes: src.notes ?? '',
+    oauthButtonText:
+      src.loginRule.oauthButtonText ??
+      (defaultOauthText ? (src.authType === 'github' ? 'GitHub' : 'Linux') : ''),
+    oauthButtonSelector: src.loginRule.oauthButtonSelector ?? '',
+    autoApproveOAuth: src.loginRule.autoApproveOAuth ?? true,
+    username: src.loginRule.username ?? '',
+    password: '',
+    usernameSelector: src.loginRule.usernameSelector ?? '',
+    passwordSelector: src.loginRule.passwordSelector ?? '',
+    submitSelector: src.loginRule.submitSelector ?? '',
+    loggedInSelector: src.loginRule.loggedInSelector ?? '',
+    loginRedirectPatterns: joinKeywords(
+      src.loginRule.loginRedirectPatterns ?? defaultRedirectPatterns
+    ),
+    preLoginStepsJson:
+      src.loginRule.preLoginSteps && src.loginRule.preLoginSteps.length > 0
+        ? JSON.stringify(src.loginRule.preLoginSteps, null, 2)
+        : '',
+    mode: src.checkinRule.mode,
+    buttonText: src.checkinRule.buttonText ?? defaultButtonText,
+    buttonSelector: src.checkinRule.buttonSelector ?? '',
+    fetchUrl: src.checkinRule.fetchUrl ?? '',
+    fetchMethod: src.checkinRule.fetchMethod ?? 'POST',
+    fetchHeadersJson:
+      src.checkinRule.fetchHeaders && Object.keys(src.checkinRule.fetchHeaders).length > 0
+        ? JSON.stringify(src.checkinRule.fetchHeaders, null, 2)
+        : '',
+    fetchBody: src.checkinRule.fetchBody ?? '',
+    responseJsonPath: src.checkinRule.responseAssertion?.jsonPath ?? '',
+    responseEqualsJson: src.checkinRule.responseAssertion
+      ? JSON.stringify(src.checkinRule.responseAssertion.equals)
+      : '',
+    extractNewApiUserHeader: Boolean(src.checkinRule.extractNewApiUserHeader),
+    successKeywords: joinKeywords(src.checkinRule.successKeywords),
+    alreadySignedKeywords: joinKeywords(src.checkinRule.alreadySignedKeywords),
+    failureKeywords: joinKeywords(src.checkinRule.failureKeywords),
+    settleDelayMs:
+      src.checkinRule.settleDelayMs !== undefined ? String(src.checkinRule.settleDelayMs) : '1000',
+    requireFreshLogin: Boolean(src.rules?.requireFreshLogin),
+    rewardOnLogin: Boolean(src.rules?.rewardOnLogin),
+    logoutUrl: src.rules?.logoutUrl ?? '',
+    logoutButtonSelector: src.rules?.logoutButtonSelector ?? '',
+    logoutButtonText: src.rules?.logoutButtonText ?? '',
+    clearSiteCookiesOnLogout: src.rules?.clearSiteCookiesOnLogout ?? true,
+    directHttpEnabled: Boolean(src.rules?.directHttpEnabled),
+    idempotentOverride:
+      src.rules?.idempotentSkipToday === true
+        ? 'skip'
+        : src.rules?.idempotentSkipToday === false
+          ? 'always_run'
+          : 'default',
+    verifyEnabled: Boolean(src.verify?.enabled),
+    verifyMode: src.verify?.mode ?? 'fetch_json',
+    verifyMethod: src.verify?.method ?? 'GET',
+    verifyUrl: src.verify?.url ?? '/api/user/self',
+    verifyJsonPath: src.verify?.jsonPath ?? 'data.quota',
+    verifySelector: src.verify?.selector ?? '',
+    verifyDivisor: src.verify?.unitDivisor ? String(src.verify.unitDivisor) : '',
+    verifyUnitLabel: src.verify?.unitLabel ?? '',
+    verifyRequirePositive: Boolean(src.verify?.requirePositiveDelta),
+    challengeHardSec: src.challenge?.hardTimeoutSeconds
+      ? String(src.challenge.hardTimeoutSeconds)
+      : '',
+    challengeIdleSec: src.challenge?.idleTimeoutSeconds
+      ? String(src.challenge.idleTimeoutSeconds)
+      : '',
+    deferToManualQueue: Boolean(src.challenge?.deferToManualQueue),
+    accountsList,
+    stepsJson: src.steps && src.steps.length > 0 ? JSON.stringify(src.steps, null, 2) : ''
+  }
+}
+
 export function buildFormFromTemplate(
   tpl: Omit<SiteUpsertInput, 'id'>,
   presetId: string,
   blankIdentityFields = false
 ): DrawerFormState {
   const preset = SITE_PRESETS.find((p) => p.id === presetId)
-  return {
+  return mapSiteSourceToForm(tpl, {
     presetId,
     templateSource: tpl.template
       ? sanitizeTemplateSource(tpl.template)
       : preset
         ? createTemplateSource(preset)
         : undefined,
-    name: blankIdentityFields ? '' : tpl.name,
-    siteUrl: blankIdentityFields ? '' : tpl.siteUrl,
-    loginUrl: blankIdentityFields ? '' : (tpl.loginUrl ?? ''),
-    checkinUrl: blankIdentityFields ? '' : (tpl.checkinUrl ?? ''),
-    authType: tpl.authType,
-    enabled: tpl.enabled,
-    autoCheckin: tpl.autoCheckin !== false,
-    sessionScope: tpl.sessionScope ?? 'shared',
-    sitePartition: tpl.partition ?? '',
-    cfAutoWaitSeconds: tpl.cfAutoWaitSeconds ? String(tpl.cfAutoWaitSeconds) : '',
-    notes: tpl.notes ?? '',
-    oauthButtonText:
-      tpl.loginRule.oauthButtonText ?? (tpl.authType === 'github' ? 'GitHub' : 'Linux'),
-    oauthButtonSelector: tpl.loginRule.oauthButtonSelector ?? '',
-    autoApproveOAuth: tpl.loginRule.autoApproveOAuth ?? true,
-    username: tpl.loginRule.username ?? '',
-    password: '',
-    usernameSelector: tpl.loginRule.usernameSelector ?? '',
-    passwordSelector: tpl.loginRule.passwordSelector ?? '',
-    submitSelector: tpl.loginRule.submitSelector ?? '',
-    loggedInSelector: tpl.loginRule.loggedInSelector ?? '',
-    loginRedirectPatterns: joinKeywords(
-      tpl.loginRule.loginRedirectPatterns ?? ['/login', '/signin']
-    ),
-    preLoginStepsJson:
-      tpl.loginRule.preLoginSteps && tpl.loginRule.preLoginSteps.length > 0
-        ? JSON.stringify(tpl.loginRule.preLoginSteps, null, 2)
-        : '',
-    mode: tpl.checkinRule.mode,
-    buttonText: tpl.checkinRule.buttonText ?? '签到',
-    buttonSelector: tpl.checkinRule.buttonSelector ?? '',
-    fetchUrl: tpl.checkinRule.fetchUrl ?? '',
-    fetchMethod: tpl.checkinRule.fetchMethod ?? 'POST',
-    fetchHeadersJson:
-      tpl.checkinRule.fetchHeaders && Object.keys(tpl.checkinRule.fetchHeaders).length > 0
-        ? JSON.stringify(tpl.checkinRule.fetchHeaders, null, 2)
-        : '',
-    fetchBody: tpl.checkinRule.fetchBody ?? '',
-    responseJsonPath: tpl.checkinRule.responseAssertion?.jsonPath ?? '',
-    responseEqualsJson: tpl.checkinRule.responseAssertion
-      ? JSON.stringify(tpl.checkinRule.responseAssertion.equals)
-      : '',
-    extractNewApiUserHeader: Boolean(tpl.checkinRule.extractNewApiUserHeader),
-    successKeywords: joinKeywords(tpl.checkinRule.successKeywords),
-    alreadySignedKeywords: joinKeywords(tpl.checkinRule.alreadySignedKeywords),
-    failureKeywords: joinKeywords(tpl.checkinRule.failureKeywords),
-    settleDelayMs:
-      tpl.checkinRule.settleDelayMs !== undefined ? String(tpl.checkinRule.settleDelayMs) : '1000',
-    requireFreshLogin: Boolean(tpl.rules?.requireFreshLogin),
-    rewardOnLogin: Boolean(tpl.rules?.rewardOnLogin),
-    logoutUrl: tpl.rules?.logoutUrl ?? '',
-    logoutButtonSelector: tpl.rules?.logoutButtonSelector ?? '',
-    logoutButtonText: tpl.rules?.logoutButtonText ?? '',
-    clearSiteCookiesOnLogout: tpl.rules?.clearSiteCookiesOnLogout ?? true,
-    directHttpEnabled: Boolean(tpl.rules?.directHttpEnabled),
-    idempotentOverride:
-      tpl.rules?.idempotentSkipToday === true
-        ? 'skip'
-        : tpl.rules?.idempotentSkipToday === false
-          ? 'always_run'
-          : 'default',
-    verifyEnabled: Boolean(tpl.verify?.enabled),
-    verifyMode: tpl.verify?.mode ?? 'fetch_json',
-    verifyMethod: tpl.verify?.method ?? 'GET',
-    verifyUrl: tpl.verify?.url ?? '/api/user/self',
-    verifyJsonPath: tpl.verify?.jsonPath ?? 'data.quota',
-    verifySelector: tpl.verify?.selector ?? '',
-    verifyDivisor: tpl.verify?.unitDivisor ? String(tpl.verify.unitDivisor) : '',
-    verifyUnitLabel: tpl.verify?.unitLabel ?? '',
-    verifyRequirePositive: Boolean(tpl.verify?.requirePositiveDelta),
-    challengeHardSec: tpl.challenge?.hardTimeoutSeconds
-      ? String(tpl.challenge.hardTimeoutSeconds)
-      : '',
-    challengeIdleSec: tpl.challenge?.idleTimeoutSeconds
-      ? String(tpl.challenge.idleTimeoutSeconds)
-      : '',
-    deferToManualQueue: Boolean(tpl.challenge?.deferToManualQueue),
-    accountsList: tpl.accounts ? tpl.accounts.map((a) => ({ ...a })) : [],
-    stepsJson: tpl.steps && tpl.steps.length > 0 ? JSON.stringify(tpl.steps, null, 2) : ''
-  }
+    blankIdentityFields,
+    defaultOauthText: true,
+    defaultButtonText: '签到',
+    defaultRedirectPatterns: ['/login', '/signin'],
+    accountsList: tpl.accounts ? tpl.accounts.map((a) => ({ ...a })) : []
+  })
 }
 
 export function buildInitialFormState(
@@ -207,88 +243,11 @@ export function buildInitialFormState(
   initialPreset?: SitePreset | null
 ): DrawerFormState {
   if (editingSite) {
-    return {
+    return mapSiteSourceToForm(editingSite, {
       presetId: editingSite.template?.presetId ?? '',
       templateSource: editingSite.template
         ? sanitizeTemplateSource(editingSite.template)
         : undefined,
-      name: editingSite.name,
-      siteUrl: editingSite.siteUrl,
-      loginUrl: editingSite.loginUrl ?? '',
-      checkinUrl: editingSite.checkinUrl ?? '',
-      authType: editingSite.authType,
-      enabled: editingSite.enabled,
-      autoCheckin: editingSite.autoCheckin !== false,
-      sessionScope: editingSite.sessionScope ?? 'shared',
-      sitePartition: editingSite.partition ?? '',
-      cfAutoWaitSeconds: editingSite.cfAutoWaitSeconds ? String(editingSite.cfAutoWaitSeconds) : '',
-      notes: editingSite.notes ?? '',
-      oauthButtonText: editingSite.loginRule.oauthButtonText ?? '',
-      oauthButtonSelector: editingSite.loginRule.oauthButtonSelector ?? '',
-      autoApproveOAuth: editingSite.loginRule.autoApproveOAuth ?? true,
-      username: editingSite.loginRule.username ?? '',
-      password: '',
-      usernameSelector: editingSite.loginRule.usernameSelector ?? '',
-      passwordSelector: editingSite.loginRule.passwordSelector ?? '',
-      submitSelector: editingSite.loginRule.submitSelector ?? '',
-      loggedInSelector: editingSite.loginRule.loggedInSelector ?? '',
-      loginRedirectPatterns: joinKeywords(editingSite.loginRule.loginRedirectPatterns),
-      preLoginStepsJson:
-        editingSite.loginRule.preLoginSteps && editingSite.loginRule.preLoginSteps.length > 0
-          ? JSON.stringify(editingSite.loginRule.preLoginSteps, null, 2)
-          : '',
-      mode: editingSite.checkinRule.mode,
-      buttonText: editingSite.checkinRule.buttonText ?? '',
-      buttonSelector: editingSite.checkinRule.buttonSelector ?? '',
-      fetchUrl: editingSite.checkinRule.fetchUrl ?? '',
-      fetchMethod: editingSite.checkinRule.fetchMethod ?? 'POST',
-      fetchHeadersJson:
-        editingSite.checkinRule.fetchHeaders &&
-        Object.keys(editingSite.checkinRule.fetchHeaders).length > 0
-          ? JSON.stringify(editingSite.checkinRule.fetchHeaders, null, 2)
-          : '',
-      fetchBody: editingSite.checkinRule.fetchBody ?? '',
-      responseJsonPath: editingSite.checkinRule.responseAssertion?.jsonPath ?? '',
-      responseEqualsJson: editingSite.checkinRule.responseAssertion
-        ? JSON.stringify(editingSite.checkinRule.responseAssertion.equals)
-        : '',
-      extractNewApiUserHeader: Boolean(editingSite.checkinRule.extractNewApiUserHeader),
-      successKeywords: joinKeywords(editingSite.checkinRule.successKeywords),
-      alreadySignedKeywords: joinKeywords(editingSite.checkinRule.alreadySignedKeywords),
-      failureKeywords: joinKeywords(editingSite.checkinRule.failureKeywords),
-      settleDelayMs:
-        editingSite.checkinRule.settleDelayMs !== undefined
-          ? String(editingSite.checkinRule.settleDelayMs)
-          : '1000',
-      requireFreshLogin: Boolean(editingSite.rules?.requireFreshLogin),
-      rewardOnLogin: Boolean(editingSite.rules?.rewardOnLogin),
-      logoutUrl: editingSite.rules?.logoutUrl ?? '',
-      logoutButtonSelector: editingSite.rules?.logoutButtonSelector ?? '',
-      logoutButtonText: editingSite.rules?.logoutButtonText ?? '',
-      clearSiteCookiesOnLogout: editingSite.rules?.clearSiteCookiesOnLogout ?? true,
-      directHttpEnabled: Boolean(editingSite.rules?.directHttpEnabled),
-      idempotentOverride:
-        editingSite.rules?.idempotentSkipToday === true
-          ? 'skip'
-          : editingSite.rules?.idempotentSkipToday === false
-            ? 'always_run'
-            : 'default',
-      verifyEnabled: Boolean(editingSite.verify?.enabled),
-      verifyMode: editingSite.verify?.mode ?? 'fetch_json',
-      verifyMethod: editingSite.verify?.method ?? 'GET',
-      verifyUrl: editingSite.verify?.url ?? '/api/user/self',
-      verifyJsonPath: editingSite.verify?.jsonPath ?? 'data.quota',
-      verifySelector: editingSite.verify?.selector ?? '',
-      verifyDivisor: editingSite.verify?.unitDivisor ? String(editingSite.verify.unitDivisor) : '',
-      verifyUnitLabel: editingSite.verify?.unitLabel ?? '',
-      verifyRequirePositive: Boolean(editingSite.verify?.requirePositiveDelta),
-      challengeHardSec: editingSite.challenge?.hardTimeoutSeconds
-        ? String(editingSite.challenge.hardTimeoutSeconds)
-        : '',
-      challengeIdleSec: editingSite.challenge?.idleTimeoutSeconds
-        ? String(editingSite.challenge.idleTimeoutSeconds)
-        : '',
-      deferToManualQueue: Boolean(editingSite.challenge?.deferToManualQueue),
       accountsList: editingSite.accounts
         ? editingSite.accounts.map((a) => ({
             id: a.id,
@@ -301,12 +260,8 @@ export function buildInitialFormState(
             oauthButtonSelector: a.oauthButtonSelector,
             oauthButtonText: a.oauthButtonText
           }))
-        : [],
-      stepsJson:
-        editingSite.steps && editingSite.steps.length > 0
-          ? JSON.stringify(editingSite.steps, null, 2)
-          : ''
-    }
+        : []
+    })
   }
   if (initialPreset) {
     return {
@@ -317,129 +272,137 @@ export function buildInitialFormState(
   return buildFormFromTemplate(SITE_PRESETS[0].template, SITE_PRESETS[0].id, true)
 }
 
+function validateBasicAndAccounts(
+  form: DrawerFormState,
+  editingSite: SiteConfig | null
+): string | null {
+  if (!form.name.trim()) return '请填写站点名称'
+  if (!isHttpOrHttpsUrl(form.siteUrl.trim())) {
+    return '请输入有效的站点地址（仅支持 http:// 或 https://）'
+  }
+  if (form.loginUrl.trim() && !isHttpOrHttpsUrl(form.loginUrl.trim())) {
+    return '登录页地址必须是有效的 http:// 或 https:// 地址'
+  }
+  if (form.checkinUrl.trim() && !isHttpOrHttpsUrl(form.checkinUrl.trim())) {
+    return '签到页地址必须是有效的 http:// 或 https:// 地址'
+  }
+
+  if (form.accountsList.length === 0) {
+    if (form.authType === 'password' && !form.username.trim()) {
+      return '账号密码模式下请填写登录账号'
+    }
+    if (form.authType === 'password' && !editingSite?.loginRule.hasPassword && !form.password) {
+      return '首次配置账号密码站点时请填写登录密码'
+    }
+    return null
+  }
+
+  for (let i = 0; i < form.accountsList.length; i += 1) {
+    const acct = form.accountsList[i]
+    if (!acct.label.trim()) return `第 ${i + 1} 个子账号未填写名称`
+    if (acct.enabled && acct.authType === 'password') {
+      if (!acct.username?.trim()) return `子账号「${acct.label}」未填写登录账号`
+      if (!acct.hasPassword && !acct.password) {
+        return `子账号「${acct.label}」首次配置需填写登录密码`
+      }
+    }
+  }
+  return null
+}
+
+function parseFetchHeadersInput(
+  rawText: string
+): { ok: true; headers?: Record<string, string> } | { ok: false; error: string } {
+  if (!rawText.trim()) return { ok: true }
+  try {
+    const rawHeaders = JSON.parse(rawText) as unknown
+    if (!rawHeaders || typeof rawHeaders !== 'object' || Array.isArray(rawHeaders)) {
+      return {
+        ok: false,
+        error: '自定义请求头 (fetchHeaders) 必须是 JSON 对象，例如 {"X-Token":"abc"}'
+      }
+    }
+    const parsed: Record<string, string> = {}
+    for (const [k, v] of Object.entries(rawHeaders as Record<string, unknown>)) {
+      if (k.trim() && v !== undefined && v !== null) {
+        parsed[k.trim()] = String(v)
+      }
+    }
+    return { ok: true, headers: parsed }
+  } catch {
+    return { ok: false, error: '自定义请求头 (fetchHeaders) JSON 格式有误，请检查语法' }
+  }
+}
+
+function parseResponseAssertionInput(
+  jsonPath: string,
+  equalsJson: string
+): { ok: true; assertion?: JsonResponseAssertion } | { ok: false; error: string } {
+  if (!jsonPath.trim() && !equalsJson.trim()) return { ok: true }
+  if (!jsonPath.trim() || !equalsJson.trim()) {
+    return {
+      ok: false,
+      error: '响应断言需同时填写 JSON 路径和 JSON 标量期望值；不使用时请清空两项'
+    }
+  }
+  try {
+    const equals: unknown = JSON.parse(equalsJson)
+    if (
+      equals !== null &&
+      typeof equals !== 'string' &&
+      typeof equals !== 'boolean' &&
+      !(typeof equals === 'number' && Number.isFinite(equals))
+    ) {
+      return {
+        ok: false,
+        error: '响应断言期望值必须是 JSON 标量（字符串、有限数字、布尔值或 null）'
+      }
+    }
+    return {
+      ok: true,
+      assertion: {
+        jsonPath: jsonPath.trim(),
+        equals: equals as JsonResponseAssertion['equals']
+      }
+    }
+  } catch {
+    return { ok: false, error: '响应断言期望值 JSON 格式有误；字符串请使用双引号' }
+  }
+}
+
 export function validateAndBuildSitePayload(
   form: DrawerFormState,
   editingSite: SiteConfig | null
 ): { ok: true; payload: SiteUpsertInput } | { ok: false; error: string } {
-  const trimmedName = form.name.trim()
-  const trimmedSiteUrl = form.siteUrl.trim()
-  if (!trimmedName) {
-    return { ok: false, error: '请填写站点名称' }
-  }
-  if (!isHttpOrHttpsUrl(trimmedSiteUrl)) {
-    return { ok: false, error: '请输入有效的站点地址（仅支持 http:// 或 https://）' }
-  }
-  if (form.loginUrl.trim() && !isHttpOrHttpsUrl(form.loginUrl.trim())) {
-    return { ok: false, error: '登录页地址必须是有效的 http:// 或 https:// 地址' }
-  }
-  if (form.checkinUrl.trim() && !isHttpOrHttpsUrl(form.checkinUrl.trim())) {
-    return { ok: false, error: '签到页地址必须是有效的 http:// 或 https:// 地址' }
-  }
-
-  const hasSubAccounts = form.accountsList.length > 0
-  if (!hasSubAccounts) {
-    if (form.authType === 'password' && !form.username.trim()) {
-      return { ok: false, error: '账号密码模式下请填写登录账号' }
-    }
-    if (form.authType === 'password' && !editingSite?.loginRule.hasPassword && !form.password) {
-      return { ok: false, error: '首次配置账号密码站点时请填写登录密码' }
-    }
-  } else {
-    for (let i = 0; i < form.accountsList.length; i += 1) {
-      const acct = form.accountsList[i]
-      if (!acct.label.trim()) {
-        return { ok: false, error: `第 ${i + 1} 个子账号未填写名称` }
-      }
-      if (acct.enabled && acct.authType === 'password') {
-        if (!acct.username?.trim()) {
-          return { ok: false, error: `子账号「${acct.label}」未填写登录账号` }
-        }
-        if (!acct.hasPassword && !acct.password) {
-          return { ok: false, error: `子账号「${acct.label}」首次配置需填写登录密码` }
-        }
-      }
-    }
-  }
+  const basicErr = validateBasicAndAccounts(form, editingSite)
+  if (basicErr) return { ok: false, error: basicErr }
 
   let parsedFetchHeaders: Record<string, string> | undefined
-  if (form.mode === 'fetch' && form.fetchHeadersJson.trim()) {
-    try {
-      const rawHeaders = JSON.parse(form.fetchHeadersJson) as unknown
-      if (!rawHeaders || typeof rawHeaders !== 'object' || Array.isArray(rawHeaders)) {
-        return {
-          ok: false,
-          error: '自定义请求头 (fetchHeaders) 必须是 JSON 对象，例如 {"X-Token":"abc"}'
-        }
-      }
-      parsedFetchHeaders = {}
-      for (const [k, v] of Object.entries(rawHeaders as Record<string, unknown>)) {
-        if (k.trim() && v !== undefined && v !== null) {
-          parsedFetchHeaders[k.trim()] = String(v)
-        }
-      }
-    } catch {
-      return { ok: false, error: '自定义请求头 (fetchHeaders) JSON 格式有误，请检查语法' }
-    }
+  if (form.mode === 'fetch') {
+    const headersRes = parseFetchHeadersInput(form.fetchHeadersJson)
+    if (!headersRes.ok) return headersRes
+    parsedFetchHeaders = headersRes.headers
   }
 
-  let responseAssertion: JsonResponseAssertion | undefined
-  if (form.responseJsonPath.trim() || form.responseEqualsJson.trim()) {
-    if (!form.responseJsonPath.trim() || !form.responseEqualsJson.trim()) {
-      return {
-        ok: false,
-        error: '响应断言需同时填写 JSON 路径和 JSON 标量期望值；不使用时请清空两项'
-      }
-    }
-    try {
-      const equals: unknown = JSON.parse(form.responseEqualsJson)
-      if (
-        equals !== null &&
-        typeof equals !== 'string' &&
-        typeof equals !== 'boolean' &&
-        !(typeof equals === 'number' && Number.isFinite(equals))
-      ) {
-        return {
-          ok: false,
-          error: '响应断言期望值必须是 JSON 标量（字符串、有限数字、布尔值或 null）'
-        }
-      }
-      responseAssertion = {
-        jsonPath: form.responseJsonPath.trim(),
-        equals: equals as JsonResponseAssertion['equals']
-      }
-    } catch {
-      return { ok: false, error: '响应断言期望值 JSON 格式有误；字符串请使用双引号' }
-    }
-  }
+  const assertionRes = parseResponseAssertionInput(form.responseJsonPath, form.responseEqualsJson)
+  if (!assertionRes.ok) return assertionRes
 
   let parsedPreLoginSteps: PreLoginStep[] | undefined
   if (form.authType !== 'manual' && form.preLoginStepsJson.trim()) {
     const preParsed = parsePreLoginStepsJson(form.preLoginStepsJson)
-    if (!preParsed.ok) {
-      return { ok: false, error: preParsed.error }
-    }
+    if (!preParsed.ok) return { ok: false, error: preParsed.error }
     const preErr = validatePreLoginSteps(preParsed.steps)
-    if (preErr) {
-      return { ok: false, error: preErr }
-    }
-    if (preParsed.steps.length > 0) {
-      parsedPreLoginSteps = preParsed.steps
-    }
+    if (preErr) return { ok: false, error: preErr }
+    if (preParsed.steps.length > 0) parsedPreLoginSteps = preParsed.steps
   }
 
   let parsedSteps: RecipeStep[] | undefined
   if (form.stepsJson.trim()) {
     const stepParsed = parseRecipeStepsJson(form.stepsJson)
-    if (!stepParsed.ok) {
-      return { ok: false, error: stepParsed.error }
-    }
+    if (!stepParsed.ok) return { ok: false, error: stepParsed.error }
     const semanticErr = validateRecipeSteps(stepParsed.steps)
-    if (semanticErr) {
-      return { ok: false, error: semanticErr }
-    }
-    if (stepParsed.steps.length > 0) {
-      parsedSteps = stepParsed.steps
-    }
+    if (semanticErr) return { ok: false, error: semanticErr }
+    if (stepParsed.steps.length > 0) parsedSteps = stepParsed.steps
   }
 
   const parsedCfWait = form.cfAutoWaitSeconds.trim() ? Number(form.cfAutoWaitSeconds) : undefined
@@ -485,8 +448,8 @@ export function validateAndBuildSitePayload(
 
   const payload: SiteUpsertInput = {
     id: editingSite?.id,
-    name: trimmedName,
-    siteUrl: trimmedSiteUrl,
+    name: form.name.trim(),
+    siteUrl: form.siteUrl.trim(),
     loginUrl: form.loginUrl.trim() || undefined,
     checkinUrl: form.checkinUrl.trim() || undefined,
     authType: form.authType,
@@ -524,7 +487,7 @@ export function validateAndBuildSitePayload(
       preLoginSteps: form.authType !== 'manual' ? parsedPreLoginSteps : undefined
     },
     checkinRule: {
-      responseAssertion,
+      responseAssertion: assertionRes.assertion,
       mode: form.authType === 'manual' ? 'click' : form.mode,
       buttonText: form.mode === 'click' ? form.buttonText.trim() || undefined : undefined,
       buttonSelector: form.mode === 'click' ? form.buttonSelector.trim() || undefined : undefined,

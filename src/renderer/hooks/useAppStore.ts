@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { formatLocalDate, getNextScheduledTime } from '../../shared/date'
 import type {
   AppSettings,
@@ -10,114 +10,16 @@ import type {
   LiveProgressEvent,
   SiteDailyStatus,
   SiteRunStatus,
-  SiteUpsertInput,
-  StepLogEntry
+  SiteUpsertInput
 } from '../../shared/types'
+import { liveLogsStore, useLiveLogs, type LiveLogItem } from './live-logs-store'
+import {
+  applyDoneDailyStatusPatch,
+  applyProgressEventToSnapshot,
+  extractDoneDailyStatus
+} from './progress-reducer'
 
-export interface LiveLogItem {
-  id: string
-  siteId?: string
-  siteName?: string
-  entry: StepLogEntry
-}
-
-const MAX_LIVE_LOGS = 150
-
-/**
- * Isolated external store for high-frequency live logs with rAF batching so
- * streaming check-in logs only re-render the Logs view and never re-render App / SitesWorkspace.
- */
-class LiveLogsStore {
-  private items: LiveLogItem[] = []
-  private pending: LiveLogItem[] = []
-  private rafId = 0
-  private listeners = new Set<() => void>()
-
-  subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener)
-    return () => {
-      this.listeners.delete(listener)
-    }
-  }
-
-  getSnapshot = (): LiveLogItem[] => {
-    return this.items
-  }
-
-  private notify(): void {
-    for (const listener of this.listeners) {
-      listener()
-    }
-  }
-
-  private flushPending(): void {
-    this.rafId = 0
-    if (this.pending.length === 0) return
-    const combined = [...this.items, ...this.pending]
-    this.pending = []
-    this.items = combined.length > MAX_LIVE_LOGS ? combined.slice(-MAX_LIVE_LOGS) : combined
-    this.notify()
-  }
-
-  append(item: LiveLogItem): void {
-    this.pending.push(item)
-    if (this.listeners.size === 0) {
-      // No subscriber mounted (e.g. user is on Sites tab): merge immediately without scheduling rAF
-      const combined = [...this.items, ...this.pending]
-      this.pending = []
-      this.items = combined.length > MAX_LIVE_LOGS ? combined.slice(-MAX_LIVE_LOGS) : combined
-      return
-    }
-    if (!this.rafId) {
-      this.rafId = window.requestAnimationFrame(() => this.flushPending())
-    }
-  }
-
-  clear(): void {
-    if (this.rafId) {
-      window.cancelAnimationFrame(this.rafId)
-      this.rafId = 0
-    }
-    this.pending = []
-    if (this.items.length === 0) return
-    this.items = []
-    this.notify()
-  }
-}
-
-const liveLogsStore = new LiveLogsStore()
-
-export function useLiveLogs(): LiveLogItem[] {
-  return useSyncExternalStore(liveLogsStore.subscribe, liveLogsStore.getSnapshot)
-}
-
-function extractDoneDailyStatus(
-  dailyStatus: Record<string, SiteDailyStatus>,
-  today: string,
-  prevDone?: Record<string, SiteDailyStatus>
-): Record<string, SiteDailyStatus> {
-  const next: Record<string, SiteDailyStatus> = {}
-  let nextCount = 0
-  let sameAsPrev = Boolean(prevDone)
-  for (const key of Object.keys(dailyStatus)) {
-    const entry = dailyStatus[key]
-    if (
-      entry &&
-      entry.date === today &&
-      (entry.status === 'success' || entry.status === 'already_signed')
-    ) {
-      next[key] = entry
-      nextCount += 1
-      if (sameAsPrev && prevDone![key] !== entry) {
-        sameAsPrev = false
-      }
-    }
-  }
-  if (sameAsPrev && prevDone && Object.keys(prevDone).length === nextCount) {
-    return prevDone
-  }
-  return next
-}
+export { useLiveLogs, type LiveLogItem }
 
 export function useAppStore() {
   const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null)
@@ -253,89 +155,10 @@ export function useAppStore() {
         )
       } else if (event.dailyStatusPatch) {
         const patch = event.dailyStatusPatch
-        setDoneDailyStatus((prevDone) => {
-          let mutated = false
-          let next: Record<string, SiteDailyStatus> | null = null
-          for (const key of Object.keys(patch)) {
-            const entry = patch[key]
-            const isDone =
-              Boolean(entry) &&
-              entry.date === currentDate &&
-              (entry.status === 'success' || entry.status === 'already_signed')
-            if (isDone) {
-              if (prevDone[key] !== entry) {
-                next = next ?? { ...prevDone }
-                next[key] = entry
-                mutated = true
-              }
-            } else if (key in prevDone) {
-              next = next ?? { ...prevDone }
-              delete next[key]
-              mutated = true
-            }
-          }
-          return mutated && next ? next : prevDone
-        })
+        setDoneDailyStatus((prevDone) => applyDoneDailyStatusPatch(prevDone, patch, currentDate))
       }
 
-      setSnapshot((prev) => {
-        if (!prev) return prev
-        let changed = false
-        let nextActiveRun = prev.activeRun
-        let nextIdentities = prev.identities
-        let nextDailyStatus = prev.dailyStatus
-        let nextRuns = prev.runs
-        let nextEmbeddedBrowser = prev.embeddedBrowser
-        let nextUpdate = prev.update
-        let nextToday = prev.today
-
-        if (currentDate !== prev.today) {
-          nextToday = currentDate
-          changed = true
-        }
-
-        if (event.activeRun) {
-          nextActiveRun = event.activeRun
-          changed = true
-        }
-        if (event.identities) {
-          nextIdentities = event.identities
-          changed = true
-        }
-        if (event.dailyStatus) {
-          nextDailyStatus = event.dailyStatus
-          changed = true
-        } else if (event.dailyStatusPatch) {
-          nextDailyStatus = { ...prev.dailyStatus, ...event.dailyStatusPatch }
-          changed = true
-        }
-        if (event.runRecord) {
-          const exists = prev.runs.some((r) => r.id === event.runRecord!.id)
-          if (!exists) {
-            nextRuns = [event.runRecord, ...prev.runs]
-            changed = true
-          }
-        }
-        if (event.embeddedBrowser) {
-          nextEmbeddedBrowser = event.embeddedBrowser
-          changed = true
-        }
-        if (event.update) {
-          nextUpdate = event.update
-          changed = true
-        }
-        if (!changed) return prev
-        return {
-          ...prev,
-          today: nextToday,
-          activeRun: nextActiveRun,
-          identities: nextIdentities,
-          dailyStatus: nextDailyStatus,
-          runs: nextRuns,
-          embeddedBrowser: nextEmbeddedBrowser,
-          update: nextUpdate
-        }
-      })
+      setSnapshot((prev) => applyProgressEventToSnapshot(prev, event, currentDate))
     })
     return () => {
       active = false

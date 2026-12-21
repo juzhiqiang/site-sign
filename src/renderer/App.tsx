@@ -10,24 +10,27 @@ import {
 } from 'react'
 import { computeSiteHealthSummaries } from '../shared/health-utils'
 import { hasAutoCheckinTarget } from '../shared/site-utils'
-import { buildPreLoginStepFromPicked } from '../shared/selector-utils'
 import type {
   EmbeddedBrowserActionType,
   EmbeddedBrowserSessionActionType,
   PickedElementResult,
-  PreLoginStep,
   RecipeStep,
   SiteConfig,
-  SitePreset,
-  SiteUpsertInput
+  SitePreset
 } from '../shared/types'
 import { ActionBanner } from './components/ActionBanner'
 import { AppSidebar } from './components/AppSidebar'
+import type { PickedApplyTarget } from './components/EmbeddedBrowserView'
 import type { SettingsCategoryId } from './components/settings/settings-search'
 import { SitesWorkspace } from './components/sites/SitesWorkspace'
-import { TopBar, type AppView, type ThemePreference } from './components/TopBar'
+import { TopBar, type AppView } from './components/TopBar'
 import { getSiteStatusMeta } from './components/status-meta'
 import { useAppStore } from './hooks/useAppStore'
+import { useThemePreference } from './hooks/useThemePreference'
+import {
+  appendRecordedStepsToSite,
+  applyPickedElementToSite
+} from './utils/site-payload-utils'
 
 const EmbeddedBrowserView = lazy(() =>
   import('./components/EmbeddedBrowserView').then((m) => ({ default: m.EmbeddedBrowserView }))
@@ -42,18 +45,6 @@ const SiteDrawer = lazy(() =>
   import('./components/site-drawer/SiteDrawer').then((m) => ({ default: m.SiteDrawer }))
 )
 
-const THEME_STORAGE_KEY = 'sitesign-theme'
-
-function readInitialTheme(): ThemePreference {
-  try {
-    const saved = localStorage.getItem(THEME_STORAGE_KEY)
-    if (saved === 'light' || saved === 'dark') return saved
-  } catch {
-    // ignore storage errors
-  }
-  return 'system'
-}
-
 export function App() {
   const store = useAppStore()
   const [activeView, setActiveView] = useState<AppView>('sites')
@@ -65,43 +56,7 @@ export function App() {
     id: SettingsCategoryId
     seq: number
   } | null>(null)
-  const [theme, setTheme] = useState<ThemePreference>(readInitialTheme)
-  const [systemDark, setSystemDark] = useState<boolean>(
-    () => typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches
-  )
-
-  useEffect(() => {
-    const mq = window.matchMedia('(prefers-color-scheme: dark)')
-    const onChange = (e: MediaQueryListEvent): void => setSystemDark(e.matches)
-    mq.addEventListener('change', onChange)
-    return () => mq.removeEventListener('change', onChange)
-  }, [])
-
-  useEffect(() => {
-    const root = document.documentElement
-    if (theme === 'system') {
-      delete root.dataset.theme
-      try {
-        localStorage.removeItem(THEME_STORAGE_KEY)
-      } catch {}
-    } else {
-      root.dataset.theme = theme
-      try {
-        localStorage.setItem(THEME_STORAGE_KEY, theme)
-      } catch {}
-    }
-  }, [theme])
-
-  const effectiveTheme: 'light' | 'dark' =
-    theme === 'system' ? (systemDark ? 'dark' : 'light') : theme
-
-  const handleCycleTheme = useCallback((): void => {
-    setTheme((prev) => {
-      if (prev === 'system') return systemDark ? 'light' : 'dark'
-      if (prev === 'light') return 'dark'
-      return 'light'
-    })
-  }, [systemDark])
+  const { effectiveTheme, cycleTheme: handleCycleTheme } = useThemePreference()
 
   const {
     setEmbeddedBrowserVisible,
@@ -470,98 +425,14 @@ export function App() {
 
   const messageMeta = getSiteStatusMeta(store.stateMessage?.status)
 
-  const buildSiteUpsertPayload = (site: SiteConfig): SiteUpsertInput => ({
-    id: site.id,
-    name: site.name,
-    siteUrl: site.siteUrl,
-    loginUrl: site.loginUrl,
-    checkinUrl: site.checkinUrl,
-    authType: site.authType,
-    enabled: site.enabled,
-    autoCheckin: site.autoCheckin,
-    sessionScope: site.sessionScope,
-    partition: site.partition,
-    cfAutoWaitSeconds: site.cfAutoWaitSeconds,
-    notes: site.notes,
-    template: site.template,
-    loginRule: {
-      oauthButtonSelector: site.loginRule.oauthButtonSelector,
-      oauthButtonText: site.loginRule.oauthButtonText,
-      autoApproveOAuth: site.loginRule.autoApproveOAuth,
-      username: site.loginRule.username,
-      usernameSelector: site.loginRule.usernameSelector,
-      passwordSelector: site.loginRule.passwordSelector,
-      submitSelector: site.loginRule.submitSelector,
-      loggedInSelector: site.loginRule.loggedInSelector,
-      loginRedirectPatterns: site.loginRule.loginRedirectPatterns,
-      preLoginSteps: site.loginRule.preLoginSteps
-        ? site.loginRule.preLoginSteps.map((st) => ({ ...st }))
-        : undefined
-    },
-    checkinRule: { ...site.checkinRule },
-    accounts: site.accounts?.map((a) => ({
-      id: a.id,
-      label: a.label,
-      authType: a.authType,
-      partition: a.partition,
-      enabled: a.enabled,
-      username: a.username,
-      oauthButtonSelector: a.oauthButtonSelector,
-      oauthButtonText: a.oauthButtonText
-    })),
-    rules: site.rules ? { ...site.rules } : undefined,
-    verify: site.verify ? { ...site.verify } : undefined,
-    challenge: site.challenge ? { ...site.challenge } : undefined,
-    steps: site.steps ? site.steps.map((st) => ({ ...st })) : undefined
-  })
-
   const handleApplyPickedElement = async (
     siteId: string,
-    target:
-      | 'checkin_button'
-      | 'oauth_button'
-      | 'logged_in_selector'
-      | 'balance_selector'
-      | 'append_step'
-      | 'append_pre_login_step',
+    target: PickedApplyTarget,
     picked: PickedElementResult
   ): Promise<void> => {
     const site = snapshot.sites.find((s) => s.id === siteId)
     if (!site) return
-
-    const basePayload = buildSiteUpsertPayload(site)
-    const shortText = picked.text.trim().length <= 24 ? picked.text.trim() : ''
-    if (target === 'checkin_button') {
-      basePayload.checkinRule.buttonSelector = picked.selector
-      if (shortText) {
-        basePayload.checkinRule.buttonText = shortText
-      }
-    } else if (target === 'oauth_button') {
-      basePayload.loginRule.oauthButtonSelector = picked.selector
-      if (shortText) {
-        basePayload.loginRule.oauthButtonText = shortText
-      }
-    } else if (target === 'logged_in_selector') {
-      basePayload.loginRule.loggedInSelector = picked.selector
-    } else if (target === 'balance_selector') {
-      basePayload.verify = {
-        ...site.verify,
-        enabled: true,
-        mode: 'dom_selector',
-        selector: picked.selector,
-        requirePositiveDelta: site.verify?.requirePositiveDelta ?? true
-      }
-    } else if (target === 'append_step') {
-      basePayload.checkinRule.mode = 'steps'
-      basePayload.steps = [...(basePayload.steps ?? []), picked.suggestedStep]
-    } else if (target === 'append_pre_login_step') {
-      basePayload.loginRule.preLoginSteps = [
-        ...(basePayload.loginRule.preLoginSteps ?? []),
-        buildPreLoginStepFromPicked(picked)
-      ]
-    }
-
-    await store.upsertSite(basePayload)
+    await store.upsertSite(applyPickedElementToSite(site, target, picked))
   }
 
   const handleSaveRecordedSteps = async (
@@ -570,30 +441,11 @@ export function App() {
     recorded: RecipeStep[]
   ): Promise<void> => {
     const site = snapshot.sites.find((s) => s.id === siteId)
-    if (!site || recorded.length === 0) return
-
-    const basePayload = buildSiteUpsertPayload(site)
-    if (target === 'steps') {
-      basePayload.checkinRule.mode = 'steps'
-      basePayload.steps = [...(basePayload.steps ?? []), ...recorded]
-    } else {
-      const converted: PreLoginStep[] = []
-      for (const st of recorded) {
-        if (st.type === 'click') {
-          converted.push({ type: 'click', selector: st.selector, text: st.text })
-        } else if (st.type === 'fill') {
-          converted.push({ type: 'fill', selector: st.selector, value: st.value })
-        } else if (st.type === 'wait') {
-          converted.push({ type: 'wait', ms: st.ms })
-        }
-      }
-      if (converted.length === 0) return
-      basePayload.loginRule.preLoginSteps = [
-        ...(basePayload.loginRule.preLoginSteps ?? []),
-        ...converted
-      ]
+    if (!site) return
+    const nextPayload = appendRecordedStepsToSite(site, target, recorded)
+    if (nextPayload) {
+      await store.upsertSite(nextPayload)
     }
-    await store.upsertSite(basePayload)
   }
 
   const viewTitle =
