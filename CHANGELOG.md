@@ -2,6 +2,14 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.8.3] - 2026-12-21
+
+### Changed
+- **全链路性能优化（渲染进程、内置浏览器与主进程磁盘 I/O）**：
+  - **渲染进程减负与 memo 修复（[App.tsx](src/renderer/App.tsx)、[SitesWorkspace.tsx](src/renderer/components/sites/SitesWorkspace.tsx)、[LogsView.tsx](src/renderer/components/logs/LogsView.tsx)、[health-utils.ts](src/shared/health-utils.ts)）**：收敛 `App.tsx` 中 `useMemo` 细粒度依赖并将 7 天健康聚合合并为单次计算下发；修复 `TopBar` 回调击穿 `memo`、`AppSidebar` 改订阅已完成账本、`SitesWorkspace` 在隐藏态跳过重渲染；复用模块级 `Intl.Collator('zh-CN')` 与 OAuth 故障正则；日志列表增加分页加载及 `content-visibility: auto`；
+  - **内置浏览器后台节流与零闲置轮询（[embedded-browser.ts](src/main/engine/embedded-browser.ts)、[useAppStore.ts](src/renderer/hooks/useAppStore.ts)、[dom-helpers.ts](src/main/engine/dom-helpers.ts)、[app-updater.ts](src/main/utils/app-updater.ts)）**：隐藏标签页自动启用 `setBackgroundThrottling(true)`，为下载进度 IPC 增加 150ms 节流并将拾取/录制兜底轮询放宽至 400ms；午夜跨日刷新改为指向次日 `00:00:01` 的单次定时器，`waitForIdle` 改为事件唤醒，减少空 Shadow DOM 全树扫描频率；旧安装包延迟清理改为 `fs/promises` 异步执行；
+  - **消除重复写盘与快照 IPC 瘦身（[repository.ts](src/main/storage/repository.ts)、[checkin-orchestrator.ts](src/main/engine/checkin-orchestrator.ts)、[register-handlers.ts](src/main/ipc/register-handlers.ts)）**：跟踪在途写入版本以消除 `addRun() + flushAsync()` 及 `daily-status.json` 重复双写，跳过未变化的 `recovery.json` 写入；对单站落盘日志设界（最多 80 条、单条 500 字符），`GET_SNAPSHOT` 仅对最近 20 条记录携带完整步骤日志，更早记录按需通过新增 `GET_RUN_DETAIL` IPC 懒加载详情。
+
 ## [1.8.2] - 2026-12-21
 
 ### Fixed
