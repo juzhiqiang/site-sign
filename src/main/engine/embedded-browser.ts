@@ -293,7 +293,7 @@ export class EmbeddedBrowserManager {
     if (!tab.view.webContents.isDestroyed()) {
       this.tabByWebContentsId.delete(tab.view.webContents.id)
       try {
-        tab.view.webContents.close()
+        tab.view.webContents.close({ waitForBeforeUnload: false })
       } catch {
         // ignore
       }

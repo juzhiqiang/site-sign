@@ -21,6 +21,7 @@ import {
   getEffectiveAppUserModelId,
   syncWindowsDevStartMenuShortcut
 } from './utils/app-icon'
+import { createAppShutdownCoordinator, type AppShutdownCoordinator } from './utils/app-shutdown'
 import { ExternalProtocolLauncher } from './utils/external-protocol'
 import { AppUpdater } from './utils/app-updater'
 
@@ -35,7 +36,8 @@ const isTestMode = process.env.SITESIGN_E2E === '1'
 const gotSingleInstanceLock = isTestMode ? true : app.requestSingleInstanceLock()
 
 let mainWindow: BrowserWindow | null = null
-let isQuitting = false
+let shutdown: AppShutdownCoordinator | null = null
+const isQuitting = (): boolean => Boolean(shutdown?.isQuitting())
 
 function showMainWindow(): void {
   if (!mainWindow || mainWindow.isDestroyed()) return
@@ -87,8 +89,8 @@ if (!gotSingleInstanceLock) {
       },
       onRequestQuitForInstall: () => {
         setTimeout(() => {
-          isQuitting = true
-          app.quit()
+          if (shutdown) shutdown.requestQuit()
+          else app.quit()
         }, 400)
       }
     })
@@ -194,8 +196,8 @@ if (!gotSingleInstanceLock) {
       },
       onFocusRunner: () => runner.focus(),
       onQuit: () => {
-        isQuitting = true
-        app.quit()
+        if (shutdown) shutdown.requestQuit()
+        else app.quit()
       }
     })
 
@@ -302,7 +304,7 @@ if (!gotSingleInstanceLock) {
     })
 
     mainWindow.on('close', (event) => {
-      if (!isQuitting && !isTestMode && repo.getSettings().minimizeToTrayOnClose) {
+      if (!isQuitting() && !isTestMode && repo.getSettings().minimizeToTrayOnClose) {
         event.preventDefault()
         mainWindow?.hide()
         trayManager.notifyMinimizedToTray()
@@ -316,40 +318,38 @@ if (!gotSingleInstanceLock) {
       void mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
     }
 
-    let quitReady = false
-    let quitPending = false
-    app.on('before-quit', (event) => {
-      if (quitReady) return
-      event.preventDefault()
-      if (quitPending) return
-      quitPending = true
-      isQuitting = true
-      if (trayRefreshTimer) {
-        clearTimeout(trayRefreshTimer)
-        trayRefreshTimer = null
-      }
-      scheduler.stop()
-      updater.stop()
-      identity.stopKeepAlive()
-      orchestrator.cancel()
-      void (async () => {
-        await orchestrator.waitForIdle()
-        await repo.flushAsync()
+    shutdown = createAppShutdownCoordinator({
+      stopBackgroundServices: () => {
+        if (trayRefreshTimer) {
+          clearTimeout(trayRefreshTimer)
+          trayRefreshTimer = null
+        }
+        scheduler.stop()
+        updater.stop()
+        identity.stopKeepAlive()
+        identity.abortAllChecks()
+      },
+      cancelOrchestrator: () => orchestrator.cancel(),
+      waitForOrchestratorIdle: (timeoutMs) => orchestrator.waitForIdle(timeoutMs),
+      flushAsync: () => repo.flushAsync(),
+      flushSync: () => repo.flushSync(),
+      destroyChildResources: () => {
         identity.closeAllLoginWindows()
         embeddedBrowser.destroy()
         runner.closeAll()
-        trayManager.destroy()
-        quitReady = true
-        app.quit()
-      })().catch((error) => {
-        quitPending = false
-        isQuitting = false
-        showMainWindow()
-        broadcast({
-          type: 'state',
-          message: error instanceof Error ? error.message : '退出前保存失败，请检查磁盘后重试'
-        })
-      })
+      },
+      destroyMainWindow: () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.destroy()
+        }
+      },
+      destroyTray: () => trayManager.destroy(),
+      quitApp: () => app.quit(),
+      forceExitApp: (code) => app.exit(code)
+    })
+
+    app.on('before-quit', (event) => {
+      shutdown?.handleBeforeQuit(event)
     })
     if (process.env.SITESIGN_DISABLE_STARTUP_CATCHUP !== '1') {
       setTimeout(() => {
@@ -364,7 +364,7 @@ if (!gotSingleInstanceLock) {
   })
 
   app.on('window-all-closed', () => {
-    if (isQuitting || isTestMode) {
+    if (isQuitting() || isTestMode) {
       app.quit()
     }
   })

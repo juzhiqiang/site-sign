@@ -243,7 +243,7 @@ export class CheckinOrchestrator {
     }
   }
 
-  async waitForIdle(): Promise<void> {
+  async waitForIdle(timeoutMs: number = 30_000): Promise<void> {
     if (!this.activeRun.running) return
     await new Promise<void>((resolve, reject) => {
       const onIdle = (): void => {
@@ -253,7 +253,7 @@ export class CheckinOrchestrator {
       const timer = setTimeout(() => {
         this.idleWaiters.delete(onIdle)
         reject(new Error('任务尚未取消，请稍后重试退出'))
-      }, 30_000)
+      }, timeoutMs)
       this.idleWaiters.add(onIdle)
     })
   }

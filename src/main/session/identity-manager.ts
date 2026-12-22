@@ -87,6 +87,7 @@ export class IdentityManager {
   }
   private loginWindows = new Map<IdentityProvider, BrowserWindow>()
   private inFlightChecks = new Set<IdentityProvider>()
+  private activeAbortControllers = new Set<AbortController>()
   private keepAliveTimer: NodeJS.Timeout | null = null
   private startupKeepAliveTimer: NodeJS.Timeout | null = null
   private keepAliveInFlight = false
@@ -154,22 +155,27 @@ export class IdentityManager {
     this.inFlightChecks.add(provider)
     this.setState(provider, { ...current, status: 'checking', error: undefined })
 
+    const localAbort = new AbortController()
+    this.activeAbortControllers.add(localAbort)
+    const combinedSignal = options?.signal
+      ? AbortSignal.any([options.signal, localAbort.signal])
+      : localAbort.signal
     const timeoutMs = computeIdentityCheckTimeoutMs(options)
     try {
       if (provider === 'linuxdo') {
         return await requestWithTimeout(
           (signal) => this.checkLinuxDo({ ...options, signal }),
-          options?.signal,
+          combinedSignal,
           timeoutMs
         )
       }
       return await requestWithTimeout(
         (signal) => this.checkGitHub({ ...options, signal }),
-        options?.signal,
+        combinedSignal,
         timeoutMs
       )
     } catch (err) {
-      if (options?.signal?.aborted) return this.setState(provider, current)
+      if (combinedSignal.aborted) return this.setState(provider, current)
       const msg = err instanceof Error ? err.message : String(err)
       return this.setState(provider, {
         provider,
@@ -178,6 +184,7 @@ export class IdentityManager {
         error: msg
       })
     } finally {
+      this.activeAbortControllers.delete(localAbort)
       this.inFlightChecks.delete(provider)
     }
   }
@@ -451,8 +458,18 @@ export class IdentityManager {
     })
   }
 
+  abortAllChecks(): void {
+    for (const controller of this.activeAbortControllers) {
+      if (!controller.signal.aborted) {
+        controller.abort()
+      }
+    }
+    this.activeAbortControllers.clear()
+  }
+
   closeAllLoginWindows(): void {
     this.stopKeepAlive()
+    this.abortAllChecks()
     for (const win of this.loginWindows.values()) {
       if (!win.isDestroyed()) win.destroy()
     }
@@ -510,6 +527,7 @@ export class IdentityManager {
   ): Promise<void> {
     const autoWaitSeconds = Math.min(20, Math.max(10, configuredAutoWaitSeconds ?? 12))
     const controller = new AbortController()
+    this.activeAbortControllers.add(controller)
     const timeout = setTimeout(() => controller.abort(), (autoWaitSeconds + 25) * 1000)
     const lease = this.runner.acquireWindow(getPartitionForProvider('linuxdo'), false)
     try {
@@ -565,6 +583,7 @@ export class IdentityManager {
       // keep silent on background CF/network errors
     } finally {
       clearTimeout(timeout)
+      this.activeAbortControllers.delete(controller)
       this.runner.releaseWindow(lease, false)
     }
   }
