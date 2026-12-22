@@ -37,10 +37,26 @@ const gotSingleInstanceLock = isTestMode ? true : app.requestSingleInstanceLock(
 
 let mainWindow: BrowserWindow | null = null
 let shutdown: AppShutdownCoordinator | null = null
+let ensureMainWindow: ((showWhenReady: boolean) => BrowserWindow) | null = null
+let trayDestroyTimer: NodeJS.Timeout | null = null
+const TRAY_IDLE_DESTROY_MS = 30_000
 const isQuitting = (): boolean => Boolean(shutdown?.isQuitting())
 
+function cancelTrayDestroyTimer(): void {
+  if (trayDestroyTimer) {
+    clearTimeout(trayDestroyTimer)
+    trayDestroyTimer = null
+  }
+}
+
 function showMainWindow(): void {
-  if (!mainWindow || mainWindow.isDestroyed()) return
+  cancelTrayDestroyTimer()
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    if (ensureMainWindow) {
+      ensureMainWindow(true)
+    }
+    return
+  }
   if (mainWindow.isMinimized()) mainWindow.restore()
   mainWindow.show()
   mainWindow.focus()
@@ -136,7 +152,7 @@ if (!gotSingleInstanceLock) {
       emit: (event) => {
         broadcast(event)
         if (event.type === 'run_finished') {
-          runner.shrinkIdlePool(1)
+          runner.shrinkIdlePool(repo.getSettings().showRunnerWindowAlways ? 1 : 0)
         }
         if (event.type !== 'log') {
           refreshTray()
@@ -248,78 +264,123 @@ if (!gotSingleInstanceLock) {
       getMainWindow: () => mainWindow
     })
 
-    const startHidden = process.argv.includes('--hidden')
-    mainWindow = new BrowserWindow({
-      width: 1200,
-      height: 780,
-      minWidth: 960,
-      minHeight: 640,
-      show: false,
-      title: 'SiteSign 自动签到控制台',
-      backgroundColor: nativeTheme.shouldUseDarkColors ? '#000000' : '#f5f5f7',
-      icon: createAppWindowIcon(),
-      autoHideMenuBar: true,
-      webPreferences: {
-        preload: path.join(__dirname, '../preload/index.cjs'),
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true
-      }
-    })
-    applyWindowIcon(mainWindow)
-    mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-    mainWindow.webContents.on('will-navigate', (event) => event.preventDefault())
+    const scheduleTrayWindowReclaim = (): void => {
+      if (isTestMode) return
+      cancelTrayDestroyTimer()
+      trayDestroyTimer = setTimeout(() => {
+        trayDestroyTimer = null
+        if (
+          isQuitting() ||
+          !mainWindow ||
+          mainWindow.isDestroyed() ||
+          mainWindow.isVisible() ||
+          embeddedBrowser.getState().open ||
+          orchestrator.isRunning()
+        ) {
+          return
+        }
+        const stale = mainWindow
+        mainWindow = null
+        stale.destroy()
+      }, TRAY_IDLE_DESTROY_MS)
+    }
 
-    mainWindow.once('ready-to-show', () => {
-      if (process.env.SITESIGN_PACKAGE_SMOKE === '1') {
-        const win = mainWindow
-        void (async () => {
-          if (!win) throw new Error('冒烟窗口不存在')
-          const deadline = Date.now() + 5000
-          while (Date.now() < deadline) {
-            const ready = await win.webContents.executeJavaScript(`(async () => {
-              if (document.querySelector('.brand-title')?.textContent !== 'SiteSign' || !window.siteSignApi) return false;
-              const snapshot = await window.siteSignApi.getSnapshot();
-              return Array.isArray(snapshot.sites) && !!snapshot.settings;
-            })()`)
-            if (ready) {
-              console.log('SITESIGN_PACKAGE_SMOKE_READY')
-              setTimeout(() => app.quit(), 300)
-              return
+    const createMainWindow = (showWhenReady: boolean): BrowserWindow => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (showWhenReady) showMainWindow()
+        return mainWindow
+      }
+      const win = new BrowserWindow({
+        width: 1200,
+        height: 780,
+        minWidth: 960,
+        minHeight: 640,
+        show: false,
+        title: 'SiteSign 自动签到控制台',
+        backgroundColor: nativeTheme.shouldUseDarkColors ? '#191a1e' : '#f7f8fa',
+        icon: createAppWindowIcon(),
+        autoHideMenuBar: true,
+        webPreferences: {
+          preload: path.join(__dirname, '../preload/index.cjs'),
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true
+        }
+      })
+      mainWindow = win
+      applyWindowIcon(win)
+      win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+      win.webContents.on('will-navigate', (event) => event.preventDefault())
+
+      win.once('ready-to-show', () => {
+        if (process.env.SITESIGN_PACKAGE_SMOKE === '1') {
+          void (async () => {
+            const deadline = Date.now() + 5000
+            while (Date.now() < deadline) {
+              const ready = await win.webContents.executeJavaScript(`(async () => {
+                if (document.querySelector('.brand-title')?.textContent !== 'SiteSign' || !window.siteSignApi) return false;
+                const snapshot = await window.siteSignApi.getSnapshot();
+                return Array.isArray(snapshot.sites) && !!snapshot.settings;
+              })()`)
+              if (ready) {
+                console.log('SITESIGN_PACKAGE_SMOKE_READY')
+                setTimeout(() => app.quit(), 300)
+                return
+              }
+              await new Promise<void>((resolve) => setTimeout(resolve, 50))
             }
-            await new Promise<void>((resolve) => setTimeout(resolve, 50))
-          }
-          throw new Error('冒烟界面或 IPC 未就绪')
-        })().catch((error) => {
-          console.error(error instanceof Error ? error.message : '冒烟失败')
-          app.exit(1)
-        })
-      }
-      if (mainWindow) {
-        applyWindowIcon(mainWindow)
-      }
-      if (!startHidden) {
-        showMainWindow()
-      }
-    })
+            throw new Error('冒烟界面或 IPC 未就绪')
+          })().catch((error) => {
+            console.error(error instanceof Error ? error.message : '冒烟失败')
+            app.exit(1)
+          })
+        }
+        if (!win.isDestroyed()) {
+          applyWindowIcon(win)
+        }
+        if (showWhenReady) {
+          showMainWindow()
+        }
+      })
 
-    mainWindow.on('close', (event) => {
-      if (!isQuitting() && !isTestMode && repo.getSettings().minimizeToTrayOnClose) {
-        event.preventDefault()
-        mainWindow?.hide()
-        trayManager.notifyMinimizedToTray()
-      }
-    })
+      win.on('show', () => {
+        cancelTrayDestroyTimer()
+      })
 
-    const rendererUrl = process.env['ELECTRON_RENDERER_URL']
-    if (rendererUrl) {
-      void mainWindow.loadURL(rendererUrl)
-    } else {
-      void mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
+      win.on('close', (event) => {
+        if (!isQuitting() && !isTestMode && repo.getSettings().minimizeToTrayOnClose) {
+          event.preventDefault()
+          win.hide()
+          trayManager.notifyMinimizedToTray()
+          scheduleTrayWindowReclaim()
+        }
+      })
+
+      win.on('closed', () => {
+        if (mainWindow === win) {
+          mainWindow = null
+        }
+      })
+
+      const rendererUrl = process.env['ELECTRON_RENDERER_URL']
+      if (rendererUrl) {
+        void win.loadURL(rendererUrl)
+      } else {
+        void win.loadFile(path.join(__dirname, '../renderer/index.html'))
+      }
+      return win
+    }
+
+    ensureMainWindow = createMainWindow
+
+    const startHidden = process.argv.includes('--hidden')
+    if (!startHidden || isTestMode || process.env.SITESIGN_PACKAGE_SMOKE === '1') {
+      createMainWindow(!startHidden)
     }
 
     shutdown = createAppShutdownCoordinator({
       stopBackgroundServices: () => {
+        cancelTrayDestroyTimer()
         if (trayRefreshTimer) {
           clearTimeout(trayRefreshTimer)
           trayRefreshTimer = null
