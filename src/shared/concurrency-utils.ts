@@ -84,26 +84,39 @@ export function getTaskConflictKeys(site: SiteConfig, _account?: SiteAccount): s
 }
 
 /**
- * Execute tasks with up to `maxConcurrency` workers while strictly serializing
- * any tasks that share a conflict key (e.g. same host or same session partition).
+ * Execute tasks with up to `maxConcurrency` workers (or per-lane limits via `laneLimits`)
+ * while strictly serializing any tasks that share a conflict key (e.g. same host).
  * Results are returned in the exact original input order.
  */
 export async function runConflictAwarePool<T, R>(params: {
   items: T[]
   maxConcurrency: number
   getConflictKeys: (item: T) => string[]
+  getLane?: (item: T) => string
+  laneLimits?: Record<string, number>
   shouldPauseDispatch?: () => boolean
   signal?: AbortSignal
   worker: (item: T, index: number) => Promise<R>
 }): Promise<Array<R | undefined>> {
-  const { items, getConflictKeys, shouldPauseDispatch, signal, worker } = params
-  const limit = Math.max(1, Math.min(4, Math.floor(params.maxConcurrency) || 1))
+  const { items, getConflictKeys, getLane, laneLimits, shouldPauseDispatch, signal, worker } =
+    params
+  const hasLaneLimits = Boolean(getLane && laneLimits)
+  const fallbackLimit = Math.max(1, Math.min(4, Math.floor(params.maxConcurrency) || 1))
+  const totalLimit = hasLaneLimits
+    ? Math.max(
+        1,
+        Math.min(
+          32,
+          Object.values(laneLimits!).reduce((sum, n) => sum + Math.max(1, Math.floor(n) || 1), 0)
+        )
+      )
+    : fallbackLimit
   const results: Array<R | undefined> = new Array(items.length).fill(undefined)
 
   if (items.length === 0) return results
 
-  // Fast path: concurrency = 1 preserves exact sequential execution without overhead
-  if (limit === 1) {
+  // Fast path: single-lane concurrency = 1 preserves exact sequential execution without overhead
+  if (!hasLaneLimits && totalLimit === 1) {
     for (let i = 0; i < items.length; i += 1) {
       if (signal?.aborted) break
       results[i] = await worker(items[i], i)
@@ -111,17 +124,29 @@ export async function runConflictAwarePool<T, R>(params: {
     return results
   }
 
-  const pending: Array<{ item: T; index: number; keys: string[] }> = items.map((item, index) => ({
-    item,
-    index,
-    keys: getConflictKeys(item)
-  }))
+  const pending: Array<{ item: T; index: number; keys: string[]; lane: string }> = items.map(
+    (item, index) => ({
+      item,
+      index,
+      keys: getConflictKeys(item),
+      lane: getLane ? getLane(item) : 'default'
+    })
+  )
   const activeKeys = new Set<string>()
+  const activeByLane = new Map<string, number>()
   const running = new Set<Promise<void>>()
+
+  const getLimitForLane = (lane: string): number => {
+    if (!hasLaneLimits) return fallbackLimit
+    const raw = laneLimits?.[lane]
+    return Math.max(1, Math.min(32, Math.floor(raw ?? fallbackLimit) || 1))
+  }
 
   const pickNextEligibleIndex = (): number => {
     for (let i = 0; i < pending.length; i += 1) {
       const candidate = pending[i]
+      const laneRunning = activeByLane.get(candidate.lane) ?? 0
+      if (laneRunning >= getLimitForLane(candidate.lane)) continue
       if (candidate.keys.every((k) => !activeKeys.has(k))) {
         return i
       }
@@ -130,7 +155,7 @@ export async function runConflictAwarePool<T, R>(params: {
   }
 
   while (pending.length > 0 || running.size > 0) {
-    while (running.size < limit && pending.length > 0) {
+    while (running.size < totalLimit && pending.length > 0) {
       if (signal?.aborted) break
       if (shouldPauseDispatch?.() && running.size > 0) break
       const nextIdx = pickNextEligibleIndex()
@@ -140,6 +165,7 @@ export async function runConflictAwarePool<T, R>(params: {
       for (const key of entry.keys) {
         activeKeys.add(key)
       }
+      activeByLane.set(entry.lane, (activeByLane.get(entry.lane) ?? 0) + 1)
 
       const taskPromise = (async () => {
         try {
@@ -148,6 +174,9 @@ export async function runConflictAwarePool<T, R>(params: {
           for (const key of entry.keys) {
             activeKeys.delete(key)
           }
+          const remainingLane = (activeByLane.get(entry.lane) ?? 1) - 1
+          if (remainingLane <= 0) activeByLane.delete(entry.lane)
+          else activeByLane.set(entry.lane, remainingLane)
         }
       })()
 

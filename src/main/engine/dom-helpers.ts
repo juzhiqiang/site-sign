@@ -2,7 +2,9 @@ export {
   inspectPage,
   inspectPageWithCf,
   isActionTargetMounted,
+  readRecordedCheckinRequests,
   startTransientTextObserver,
+  waitForDomMutationOrTimeout,
   type PageInspectionResult
 } from './dom-inspect'
 export {

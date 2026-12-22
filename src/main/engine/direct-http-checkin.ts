@@ -22,6 +22,7 @@ export async function tryDirectHttpCheckin(params: {
   site: SiteConfig
   partition: string
   cachedNewApiUserId?: string
+  allowFallbackOnAuthOrChallenge?: boolean
   updateStatus: (status: SiteRunStatus, message: string) => void
   pushLog: (level: StepLogEntry['level'], phase: SiteRunStatus, message: string) => void
   signal: AbortSignal
@@ -31,6 +32,7 @@ export async function tryDirectHttpCheckin(params: {
     site,
     partition,
     cachedNewApiUserId,
+    allowFallbackOnAuthOrChallenge = false,
     updateStatus,
     pushLog,
     signal,
@@ -175,8 +177,12 @@ export async function tryDirectHttpCheckin(params: {
       response.status === 503 ||
       (contentType.includes('text/html') && /just a moment|cloudflare|login/i.test(bodyText))
     ) {
-      if (method === 'GET') {
-        pushLog('info', 'navigating', `HTTP 直连 GET 返回登录或验证页，降级至隐藏浏览器窗口`)
+      if (method === 'GET' || allowFallbackOnAuthOrChallenge) {
+        pushLog(
+          'info',
+          'navigating',
+          `HTTP 快路径返回登录或安全验证页 (HTTP ${response.status})，自动降级至浏览器窗口自愈`
+        )
         return null
       }
       return await finalizeDirect(

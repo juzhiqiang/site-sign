@@ -405,6 +405,7 @@ export function registerIpcHandlers(deps: {
   handle(IPC_CHANNELS.CLEAR_BROWSER_CACHE, async (_e, scope: 'all' | 'cookies') => {
     await clearBrowserSessionData(scope, repo.getAllConfiguredPartitions())
     repo.clearNewApiUserIdCache()
+    repo.clearAllLearnedFastPaths()
     if (scope === 'cookies' || scope === 'all') {
       identity.markUnauthenticated('linuxdo', '已清除浏览器会话缓存')
       identity.markUnauthenticated('github', '已清除浏览器会话缓存')

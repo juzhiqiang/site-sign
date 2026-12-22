@@ -13,6 +13,7 @@ import {
   type AppSettings,
   type BackupConflictPolicy,
   type BackupPreview,
+  type LearnedFastPath,
   type RunRecord,
   type RunRecoveryState,
   type SiteConfig,
@@ -51,6 +52,7 @@ interface DailyStatusStore {
   byDate: Record<string, Record<string, SiteDailyStatus>>
   lastScheduledKeys: string[]
   newApiUserIds?: Record<string, string>
+  learnedFastPaths?: Record<string, LearnedFastPath>
 }
 
 const MAX_RUNS = 300
@@ -106,7 +108,8 @@ export class AppRepository {
     this.dailyStore = {
       byDate: savedDaily.byDate ?? {},
       lastScheduledKeys: savedDaily.lastScheduledKeys ?? [],
-      newApiUserIds: savedDaily.newApiUserIds ?? {}
+      newApiUserIds: savedDaily.newApiUserIds ?? {},
+      learnedFastPaths: savedDaily.learnedFastPaths ?? {}
     }
     this.runs = readJsonFile<RunRecord[]>(this.runsPath, [], isStoredRuns)
     this.recovery =
@@ -659,6 +662,48 @@ export class AppRepository {
       return
     }
     this.dailyStore.newApiUserIds = {}
+    this.scheduleDailyFlush(true)
+  }
+
+  getLearnedFastPath(ledgerKey: string): LearnedFastPath | undefined {
+    const fp = this.dailyStore.learnedFastPaths?.[ledgerKey]
+    return fp ? { ...fp, headers: fp.headers ? { ...fp.headers } : undefined } : undefined
+  }
+
+  setLearnedFastPath(ledgerKey: string, fastPath: LearnedFastPath): void {
+    if (!this.dailyStore.learnedFastPaths) {
+      this.dailyStore.learnedFastPaths = {}
+    }
+    const prev = this.dailyStore.learnedFastPaths[ledgerKey]
+    if (
+      prev &&
+      prev.url === fastPath.url &&
+      prev.method === fastPath.method &&
+      prev.body === fastPath.body &&
+      prev.extractNewApiUserHeader === fastPath.extractNewApiUserHeader
+    ) {
+      return
+    }
+    this.dailyStore.learnedFastPaths[ledgerKey] = fastPath
+    this.scheduleDailyFlush(false)
+  }
+
+  clearLearnedFastPath(ledgerKey: string): void {
+    if (!this.dailyStore.learnedFastPaths || !(ledgerKey in this.dailyStore.learnedFastPaths)) {
+      return
+    }
+    delete this.dailyStore.learnedFastPaths[ledgerKey]
+    this.scheduleDailyFlush(false)
+  }
+
+  clearAllLearnedFastPaths(): void {
+    if (
+      !this.dailyStore.learnedFastPaths ||
+      Object.keys(this.dailyStore.learnedFastPaths).length === 0
+    ) {
+      return
+    }
+    this.dailyStore.learnedFastPaths = {}
     this.scheduleDailyFlush(true)
   }
 

@@ -279,6 +279,16 @@ export interface SiteFaultInfo {
   label: string
 }
 
+/** Learned HTTP check-in endpoint observed automatically during a successful browser click run */
+export interface LearnedFastPath {
+  url: string
+  method: 'GET' | 'POST'
+  headers?: Record<string, string>
+  body?: string
+  extractNewApiUserHeader?: boolean
+  learnedAt: string
+}
+
 export type VerificationLevel = 'balance_verified' | 'action_verified' | 'passive_unverified'
 
 export interface SiteDailyStatus {

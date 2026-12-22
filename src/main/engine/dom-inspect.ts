@@ -1,4 +1,5 @@
 import type { BrowserWindow } from 'electron'
+import { raceWithAbort } from '../../shared/concurrency-utils'
 import { orderFramesForSelector, parseIframeSelector } from '../../shared/selector-utils'
 import {
   classifyCloudflareSignals,
@@ -9,11 +10,13 @@ import {
   type CfDomProbe
 } from './cloudflare'
 import { SHADOW_DOM_QUERY_HELPER_JS } from './dom-scripts'
+import type { RecordedCheckinRequest } from './fast-path-learner'
 import {
   getInteractableFrames,
   safeExecuteInFrame,
   type ExecutableFrame
 } from './frame-utils'
+import { sleep } from './site-executor-utils'
 
 export interface PageInspectionResult {
   url: string
@@ -43,6 +46,19 @@ export async function startTransientTextObserver(
       try { window.__sitesignTextObserver.disconnect(); } catch {}
     }
     window.__sitesignObservedTexts = [];
+    window.__sitesignMutationSeq = 0;
+    window.__sitesignMutationWaiters = [];
+    const notifyMutation = () => {
+      window.__sitesignMutationSeq = (window.__sitesignMutationSeq || 0) + 1;
+      const waiters = window.__sitesignMutationWaiters || [];
+      if (waiters.length > 0) {
+        window.__sitesignMutationWaiters = [];
+        for (const fn of waiters) {
+          try { fn(); } catch {}
+        }
+      }
+    };
+    window.__sitesignNotifyMutation = notifyMutation;
     const record = (text) => {
       const clean = (text || '').replace(/\\s+/g, ' ').trim();
       if (clean && clean.length <= 400 && !window.__sitesignObservedTexts.includes(clean)) {
@@ -50,8 +66,77 @@ export async function startTransientTextObserver(
         if (window.__sitesignObservedTexts.length > 40) {
           window.__sitesignObservedTexts.shift();
         }
+        notifyMutation();
       }
     };
+    window.__sitesignRecordedRequests = [];
+    if (!window.__sitesignNetSpyInstalled) {
+      window.__sitesignNetSpyInstalled = true;
+      const pushNet = (entry) => {
+        try {
+          if (!Array.isArray(window.__sitesignRecordedRequests)) window.__sitesignRecordedRequests = [];
+          window.__sitesignRecordedRequests.push(entry);
+          if (window.__sitesignRecordedRequests.length > 15) window.__sitesignRecordedRequests.shift();
+          notifyMutation();
+        } catch {}
+      };
+      const origFetch = window.fetch;
+      if (typeof origFetch === 'function') {
+        window.fetch = function(input, init) {
+          let reqUrl = '';
+          let method = 'GET';
+          let reqContentType = '';
+          let reqBody = undefined;
+          let hasNewApiUser = false;
+          let hasDynAuth = false;
+          try {
+            reqUrl = typeof input === 'string' ? input : (input && input.url) || '';
+            reqUrl = new URL(reqUrl, window.location.href).toString();
+            method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+            if (init && typeof init.body === 'string') reqBody = init.body.slice(0, 2048);
+            const rawHeaders = (init && init.headers) || (input && input.headers);
+            const inspectHeader = (k, v) => {
+              const lk = String(k || '').toLowerCase();
+              if (lk === 'content-type') reqContentType = String(v || '');
+              else if (lk === 'new-api-user') hasNewApiUser = true;
+              else if (lk === 'authorization' || lk === 'x-csrf-token' || lk === 'x-xsrf-token') hasDynAuth = true;
+            };
+            if (rawHeaders instanceof Headers) {
+              rawHeaders.forEach((v, k) => inspectHeader(k, v));
+            } else if (Array.isArray(rawHeaders)) {
+              for (const pair of rawHeaders) if (Array.isArray(pair)) inspectHeader(pair[0], pair[1]);
+            } else if (rawHeaders && typeof rawHeaders === 'object') {
+              for (const k of Object.keys(rawHeaders)) inspectHeader(k, rawHeaders[k]);
+            }
+          } catch {}
+          const p = origFetch.apply(this, arguments);
+          try {
+            if (reqUrl && new URL(reqUrl).origin === window.location.origin) {
+              p.then((res) => {
+                try {
+                  const ct = (res.headers && res.headers.get('content-type')) || '';
+                  if (ct.toLowerCase().includes('text/html')) return;
+                  res.clone().text().then((bodyText) => {
+                    pushNet({
+                      url: reqUrl,
+                      method,
+                      requestContentType: reqContentType || undefined,
+                      requestBody: reqBody,
+                      hasNewApiUserHeader: hasNewApiUser,
+                      hasDynamicAuthHeader: hasDynAuth,
+                      status: res.status,
+                      contentType: ct,
+                      bodyText: (bodyText || '').slice(0, 2000)
+                    });
+                  }).catch(() => {});
+                } catch {}
+              }).catch(() => {});
+            }
+          } catch {}
+          return p;
+        };
+      }
+    }
     const observer = new MutationObserver((mutations) => {
       for (const m of mutations) {
         if (m.type === 'characterData' && m.target?.textContent) {
@@ -542,4 +627,76 @@ export async function isActionTargetMounted(
     if (await checkInFrame(frame)) return true
   }
   return false
+}
+
+/**
+ * Event-driven wait that wakes up in ~1-5ms as soon as the page's MutationObserver
+ * or XHR/fetch spy observes new content, avoiding fixed 220ms/300ms sleeps.
+ * Gracefully falls back to `sleep(timeoutMs, signal)` for destroyed/mocked windows.
+ */
+export async function waitForDomMutationOrTimeout(
+  win: BrowserWindow,
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<void> {
+  if (signal?.aborted) throw new Error('CANCELLED')
+  if (
+    !win ||
+    win.isDestroyed() ||
+    typeof win.webContents?.executeJavaScript !== 'function'
+  ) {
+    await sleep(timeoutMs, signal)
+    return
+  }
+  const safeMs = Math.max(10, Math.min(timeoutMs, 5000))
+  try {
+    await raceWithAbort(
+      win.webContents.executeJavaScript(
+        `new Promise((resolve) => {
+          const startSeq = window.__sitesignMutationSeq || 0;
+          if (!Array.isArray(window.__sitesignMutationWaiters)) {
+            setTimeout(() => resolve(false), ${safeMs});
+            return;
+          }
+          if ((window.__sitesignMutationSeq || 0) !== startSeq) {
+            resolve(true);
+            return;
+          }
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            resolve(true);
+          };
+          const timer = setTimeout(finish, ${safeMs});
+          window.__sitesignMutationWaiters.push(finish);
+        })`,
+        true
+      ),
+      signal
+    )
+  } catch (err) {
+    if (signal?.aborted || (err instanceof Error && err.message === 'CANCELLED')) {
+      throw new Error('CANCELLED', { cause: err })
+    }
+    await sleep(Math.min(50, safeMs), signal)
+  }
+}
+
+export async function readRecordedCheckinRequests(
+  win: BrowserWindow
+): Promise<RecordedCheckinRequest[]> {
+  if (!win || win.isDestroyed() || typeof win.webContents?.executeJavaScript !== 'function') {
+    return []
+  }
+  try {
+    const raw = (await win.webContents.executeJavaScript(
+      `Array.isArray(window.__sitesignRecordedRequests) ? window.__sitesignRecordedRequests.slice() : []`,
+      true
+    )) as RecordedCheckinRequest[]
+    return Array.isArray(raw) ? raw : []
+  } catch {
+    return []
+  }
 }

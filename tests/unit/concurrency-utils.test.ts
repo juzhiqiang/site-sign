@@ -81,6 +81,51 @@ describe('concurrency-utils', () => {
     expect(overlapPairs.some((p) => p.includes('a1') && p.includes('c1'))).toBe(false)
     expect(overlapPairs.some((p) => p.includes('a2') && p.includes('b1'))).toBe(false)
   })
+
+  it('supports dual-lane concurrency limits (high-concurrency HTTP lane + bounded browser lane) while honoring conflict keys', async () => {
+    const items = [
+      ...Array.from({ length: 8 }, (_, i) => ({
+        id: `http-${i}`,
+        lane: 'http',
+        keys: [`host:h${i}.example.com`]
+      })),
+      ...Array.from({ length: 4 }, (_, i) => ({
+        id: `browser-${i}`,
+        lane: 'browser',
+        keys: [`host:b${i}.example.com`]
+      }))
+    ]
+
+    let activeHttp = 0
+    let maxHttp = 0
+    let activeBrowser = 0
+    let maxBrowser = 0
+
+    const results = await runConflictAwarePool({
+      items,
+      maxConcurrency: 2,
+      getConflictKeys: (item) => item.keys,
+      getLane: (item) => item.lane,
+      laneLimits: { http: 8, browser: 2 },
+      worker: async (item) => {
+        if (item.lane === 'http') {
+          activeHttp += 1
+          maxHttp = Math.max(maxHttp, activeHttp)
+        } else {
+          activeBrowser += 1
+          maxBrowser = Math.max(maxBrowser, activeBrowser)
+        }
+        await new Promise((r) => setTimeout(r, 30))
+        if (item.lane === 'http') activeHttp -= 1
+        else activeBrowser -= 1
+        return item.id
+      }
+    })
+
+    expect(results).toHaveLength(12)
+    expect(maxHttp).toBeGreaterThanOrEqual(6)
+    expect(maxBrowser).toBeLessThanOrEqual(2)
+  })
 })
 
 describe('raceWithAbort', () => {

@@ -284,6 +284,18 @@ function isDailyEntry(value: unknown): boolean {
   )
 }
 
+function isLearnedFastPath(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    textFields(value, ['url', 'method', 'learnedAt']) &&
+    (value.method === 'GET' || value.method === 'POST') &&
+    isHttpOrHttpsUrl(value.url as string) &&
+    optional(value, 'headers', (h) => recordValues(h, isText)) &&
+    optional(value, 'body', isText) &&
+    optional(value, 'extractNewApiUserHeader', isBoolean)
+  )
+}
+
 export function isDailyStore(value: unknown): boolean {
   return (
     isRecord(value) &&
@@ -291,7 +303,8 @@ export function isDailyStore(value: unknown): boolean {
       recordValues(dates, (entries) => recordValues(entries, isDailyEntry))
     ) &&
     optional(value, 'lastScheduledKeys', isTextList) &&
-    optional(value, 'newApiUserIds', (ids) => recordValues(ids, isText))
+    optional(value, 'newApiUserIds', (ids) => recordValues(ids, isText)) &&
+    optional(value, 'learnedFastPaths', (paths) => recordValues(paths, isLearnedFastPath))
   )
 }
 

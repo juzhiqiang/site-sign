@@ -8,6 +8,7 @@ import type {
   BalanceSnapshot,
   FailureEvidence,
   IdentityProvider,
+  LearnedFastPath,
   SiteAccount,
   SiteConfig,
   SiteFaultInfo,
@@ -40,9 +41,11 @@ import {
   inspectPage,
   inspectPageWithCf,
   isActionTargetMounted,
+  readRecordedCheckinRequests,
   startTransientTextObserver
 } from './dom-helpers'
 import { captureFailureEvidence } from './failure-evidence'
+import { selectLearnedFastPathFromRequests } from './fast-path-learner'
 import { getInteractableFramesSignature } from './frame-utils'
 import { runRecipeSteps } from './recipe-runner'
 import { RunnerWindowManager } from './runner-window'
@@ -91,6 +94,12 @@ export interface SiteExecutionContext {
   cachedNewApiUserId?: string
   /** Callback invoked when a New-Api-User ID is discovered from localStorage */
   onNewApiUserIdDiscovered?: (userId: string) => void
+  /** Previously learned HTTP check-in endpoint for click-mode HTTP-first fast path */
+  learnedFastPath?: LearnedFastPath
+  /** Callback invoked when a deterministic HTTP check-in endpoint is learned from a browser click */
+  onLearnedFastPathDiscovered?: (fastPath: LearnedFastPath) => void
+  /** Callback invoked when a learned HTTP fast path fails auth/challenge and needs re-learning */
+  onLearnedFastPathInvalidated?: () => void
   onStatus: (status: SiteRunStatus, message: string) => void
   onLog: (entry: StepLogEntry) => void
   onCfManualRequired: (site: SiteConfig, reason: string) => void
@@ -283,6 +292,49 @@ export class SiteExecutor {
           verification: directResult.verification
         })
       }
+    }
+
+    // Learned HTTP-First Fast-Path for click-mode sites (skips BrowserWindow completely when valid)
+    const learnedFp = ctx.learnedFastPath
+    if (
+      learnedFp &&
+      effectiveSite.checkinRule.mode === 'click' &&
+      !effectiveSite.rules?.requireFreshLogin &&
+      !effectiveSite.rules?.rewardOnLogin &&
+      directVerifyCompatible &&
+      (!learnedFp.extractNewApiUserHeader || Boolean(ctx.cachedNewApiUserId)) &&
+      (!effectiveSite.verify?.extractNewApiUserHeader || Boolean(ctx.cachedNewApiUserId))
+    ) {
+      const learnedSiteView: SiteConfig = {
+        ...effectiveSite,
+        checkinRule: {
+          ...effectiveSite.checkinRule,
+          mode: 'fetch',
+          fetchUrl: learnedFp.url,
+          fetchMethod: learnedFp.method,
+          fetchHeaders: learnedFp.headers,
+          fetchBody: learnedFp.body,
+          extractNewApiUserHeader: learnedFp.extractNewApiUserHeader
+        }
+      }
+      const learnedResult = await tryDirectHttpCheckin({
+        site: learnedSiteView,
+        partition,
+        cachedNewApiUserId: ctx.cachedNewApiUserId,
+        allowFallbackOnAuthOrChallenge: true,
+        updateStatus,
+        pushLog,
+        signal,
+        onBalanceBaseline: ctx.onBalanceBaseline
+      })
+      if (learnedResult) {
+        return finish(learnedResult.status, learnedResult.message, {
+          balance: learnedResult.balance,
+          verification: learnedResult.verification
+        })
+      }
+      // Auth/CF challenge or network mismatch -> invalidate stale fast path and self-heal in BrowserWindow
+      ctx.onLearnedFastPathInvalidated?.()
     }
 
     if (signal.aborted) return finish('cancelled', '已取消本次签到')
@@ -1150,6 +1202,28 @@ export class SiteExecutor {
     }
 
     try {
+      if (
+        outcome.status === 'success' &&
+        effectiveSite.checkinRule.mode === 'click' &&
+        ctx.onLearnedFastPathDiscovered &&
+        !effectiveSite.rules?.requireFreshLogin &&
+        !effectiveSite.rules?.rewardOnLogin
+      ) {
+        const recorded = await readRecordedCheckinRequests(win)
+        const learned = selectLearnedFastPathFromRequests(effectiveSite, recorded)
+        if (learned) {
+          if (learned.extractNewApiUserHeader && ctx.onNewApiUserIdDiscovered) {
+            const uid = await extractNewApiUserIdFromWindow(win)
+            if (uid) ctx.onNewApiUserIdDiscovered(uid)
+          }
+          ctx.onLearnedFastPathDiscovered(learned)
+          pushLog(
+            'info',
+            'checking_in',
+            `已自动学习 HTTP 快路径 (${learned.method} ${sanitizeUrlForLog(learned.url)})，下次将免窗口极速签到`
+          )
+        }
+      }
       if (
         (outcome.status === 'success' || outcome.status === 'already_signed') &&
         ctx.onNewApiUserIdDiscovered &&

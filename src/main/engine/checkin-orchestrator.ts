@@ -512,13 +512,16 @@ export class CheckinOrchestrator {
     })
   }
 
-  private async runPreflightChecks(params: {
+  private startPreflightChecks(params: {
     runnableTasks: ExecutionTask[]
     trigger: RunRecord['trigger']
     settings: AppSettings
     signal: AbortSignal
     failedProviders: Set<IdentityProvider>
-  }): Promise<Record<IdentityProvider, boolean>> {
+  }): {
+    providerValidity: Record<IdentityProvider, boolean>
+    providerPromises: Map<IdentityProvider, Promise<boolean>>
+  } {
     const { runnableTasks, trigger, settings, signal, failedProviders } = params
     const neededProviders = new Set<IdentityProvider>()
     for (const t of runnableTasks) {
@@ -531,9 +534,10 @@ export class CheckinOrchestrator {
       linuxdo: true,
       github: true
     }
+    const providerPromises = new Map<IdentityProvider, Promise<boolean>>()
 
     if (neededProviders.size === 0 || signal.aborted) {
-      return providerValidity
+      return { providerValidity, providerPromises }
     }
 
     const providerList = [...neededProviders]
@@ -543,9 +547,9 @@ export class CheckinOrchestrator {
     this.emit({ type: 'state', activeRun: this.getActiveRun() })
 
     const isScheduled = trigger === 'scheduled' || trigger === 'catchup'
-    await Promise.all(
-      providerList.map(async (provider) => {
-        if (signal.aborted) return
+    for (const provider of providerList) {
+      const checkPromise = (async (): Promise<boolean> => {
+        if (signal.aborted) return false
         const state = await this.identity.checkProvider(provider, {
           force: isScheduled,
           cacheMs: trigger === 'manual_single' ? 5 * 60_000 : 90_000,
@@ -555,7 +559,7 @@ export class CheckinOrchestrator {
           alwaysShowWindow: settings.showRunnerWindowAlways,
           signal
         })
-        if (signal.aborted) return
+        if (signal.aborted) return false
 
         const isAuthed = state.status === 'authenticated'
         providerValidity[provider] = isAuthed
@@ -566,9 +570,38 @@ export class CheckinOrchestrator {
             (p) => p !== provider
           )
         }
-      })
-    )
-    return providerValidity
+        return isAuthed
+      })()
+      providerPromises.set(provider, checkPromise)
+    }
+
+    return { providerValidity, providerPromises }
+  }
+
+  private isTaskHttpFastPathEligible(task: ExecutionTask): boolean {
+    const { site, ledgerKey } = task
+    if (site.rules?.requireFreshLogin || site.rules?.rewardOnLogin) return false
+    const directVerifyCompatible =
+      !site.verify?.enabled || (site.verify.mode === 'fetch_json' && Boolean(site.verify.url))
+    if (!directVerifyCompatible) return false
+    const cachedUid = this.repo.getCachedNewApiUserId(ledgerKey)
+    if (site.rules?.directHttpEnabled && site.checkinRule.mode === 'fetch' && site.checkinRule.fetchUrl) {
+      const needsUid = Boolean(
+        site.checkinRule.extractNewApiUserHeader ||
+          (site.verify?.enabled && site.verify.extractNewApiUserHeader)
+      )
+      return !needsUid || Boolean(cachedUid)
+    }
+    if (site.checkinRule.mode === 'click') {
+      const learned = this.repo.getLearnedFastPath(ledgerKey)
+      if (!learned) return false
+      const needsUid = Boolean(
+        learned.extractNewApiUserHeader ||
+          (site.verify?.enabled && site.verify.extractNewApiUserHeader)
+      )
+      return !needsUid || Boolean(cachedUid)
+    }
+    return false
   }
 
   private autoPauseConsecutiveSiteFaults(results: SiteRunResult[], today: string): void {
@@ -752,8 +785,8 @@ export class CheckinOrchestrator {
         runnableTasks.push(task)
       }
 
-      // 1. Stage-0 Pre-flight check strictly for required OAuth providers present in runnable queue
-      const providerValidity = await this.runPreflightChecks({
+      // 1. Launch Stage-0 OAuth pre-flight checks in background without blocking independent password/HTTP tasks
+      const { providerValidity, providerPromises } = this.startPreflightChecks({
         runnableTasks,
         trigger,
         settings,
@@ -761,10 +794,11 @@ export class CheckinOrchestrator {
         failedProviders
       })
 
-      // 2. Process sites x accounts with conflict-aware concurrency
-      //    (distinct hosts & distinct session partitions may run concurrently up to batchConcurrency;
-      //     same host or same partition strictly serialize)
-      const maxConcurrency = isBatchTrigger
+      // 2. Dual-lane conflict-aware scheduling:
+      //    - HTTP fast-path lane runs up to 16 distinct hosts concurrently (~0 MB extra Renderer RAM)
+      //    - Browser fallback lane stays bounded by batchConcurrency (1..3)
+      //    - Same-host tasks always serialize across both lanes
+      const browserConcurrency = isBatchTrigger
         ? Math.max(1, Math.min(3, settings.batchConcurrency ?? 2))
         : 1
 
@@ -793,12 +827,25 @@ export class CheckinOrchestrator {
 
       const poolResults = await runConflictAwarePool({
         items: runnableTasks,
-        maxConcurrency,
+        maxConcurrency: browserConcurrency,
         getConflictKeys: (task) => getTaskConflictKeys(task.site, task.account),
+        getLane: isBatchTrigger
+          ? (task) => (this.isTaskHttpFastPathEligible(task) ? 'http' : 'browser')
+          : undefined,
+        laneLimits: isBatchTrigger ? { http: 16, browser: browserConcurrency } : undefined,
         shouldPauseDispatch: () => Boolean(this.activeRun.cfManualSiteId),
         signal,
-        worker: async (task): Promise<SiteRunResult> => {
+        worker: async (task): Promise<SiteRunResult | undefined> => {
           const { site, account, effectiveAuthType, ledgerKey, displayName } = task
+
+          // Lazy provider gate: only tasks depending on linuxdo/github wait for their provider pre-flight
+          if (effectiveAuthType === 'linuxdo' || effectiveAuthType === 'github') {
+            const pendingCheck = providerPromises.get(effectiveAuthType)
+            if (pendingCheck) {
+              await pendingCheck
+            }
+            if (signal.aborted) return undefined
+          }
 
           // Strict gating: if dependent provider is unauthenticated, skip without navigating
           if (
@@ -934,6 +981,13 @@ export class CheckinOrchestrator {
               cachedNewApiUserId: this.repo.getCachedNewApiUserId(ledgerKey),
               onNewApiUserIdDiscovered: (userId) => {
                 this.repo.setCachedNewApiUserId(ledgerKey, userId)
+              },
+              learnedFastPath: this.repo.getLearnedFastPath(ledgerKey),
+              onLearnedFastPathDiscovered: (fp) => {
+                this.repo.setLearnedFastPath(ledgerKey, fp)
+              },
+              onLearnedFastPathInvalidated: () => {
+                this.repo.clearLearnedFastPath(ledgerKey)
               },
               onStatus: (status: SiteRunStatus, message: string) => {
                 activeTasks.set(ledgerKey, { siteId: site.id, displayName, status })
@@ -1082,6 +1136,9 @@ export class CheckinOrchestrator {
 
       for (const res of poolResults) {
         if (res) results.push(res)
+      }
+      if (providerPromises.size > 0) {
+        await Promise.allSettled([...providerPromises.values()])
       }
 
       if (failedProviders.size > 0 && totalSkippedForAuth > 0) {
