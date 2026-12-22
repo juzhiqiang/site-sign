@@ -47,6 +47,7 @@ export async function startTransientTextObserver(
     }
     window.__sitesignObservedTexts = [];
     window.__sitesignMutationSeq = 0;
+    window.__sitesignLastConsumedSeq = 0;
     window.__sitesignMutationWaiters = [];
     const notifyMutation = () => {
       window.__sitesignMutationSeq = (window.__sitesignMutationSeq || 0) + 1;
@@ -653,12 +654,14 @@ export async function waitForDomMutationOrTimeout(
     await raceWithAbort(
       win.webContents.executeJavaScript(
         `new Promise((resolve) => {
-          const startSeq = window.__sitesignMutationSeq || 0;
           if (!Array.isArray(window.__sitesignMutationWaiters)) {
             setTimeout(() => resolve(false), ${safeMs});
             return;
           }
-          if ((window.__sitesignMutationSeq || 0) !== startSeq) {
+          const curSeq = window.__sitesignMutationSeq || 0;
+          const consumedSeq = window.__sitesignLastConsumedSeq || 0;
+          if (curSeq > consumedSeq) {
+            window.__sitesignLastConsumedSeq = curSeq;
             resolve(true);
             return;
           }
@@ -667,6 +670,7 @@ export async function waitForDomMutationOrTimeout(
             if (done) return;
             done = true;
             clearTimeout(timer);
+            window.__sitesignLastConsumedSeq = window.__sitesignMutationSeq || 0;
             resolve(true);
           };
           const timer = setTimeout(finish, ${safeMs});

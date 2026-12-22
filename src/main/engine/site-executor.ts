@@ -42,7 +42,8 @@ import {
   inspectPageWithCf,
   isActionTargetMounted,
   readRecordedCheckinRequests,
-  startTransientTextObserver
+  startTransientTextObserver,
+  waitForDomMutationOrTimeout
 } from './dom-helpers'
 import { captureFailureEvidence } from './failure-evidence'
 import { selectLearnedFastPathFromRequests } from './fast-path-learner'
@@ -555,21 +556,24 @@ export class SiteExecutor {
           )) ||
         needsUserStorage ||
         Boolean(effectiveSite.loginRule.loggedInSelector)
-      if (!canEarlyExit || maxMs <= 220) {
+      if (!canEarlyExit || maxMs <= 120) {
         await sleep(maxMs, signal)
         return
       }
-      await sleep(140, signal)
-      const deadline = Date.now() + (maxMs - 140)
+      // Check immediately (0ms) so already-mounted pages incur zero artificial delay
+      const targetQuery = {
+        buttonSelector: isClick ? effectiveSite.checkinRule.buttonSelector : undefined,
+        buttonText: isClick ? effectiveSite.checkinRule.buttonText || '签到' : undefined,
+        loggedInSelector: effectiveSite.loginRule.loggedInSelector,
+        requireLocalStorageUser: needsUserStorage
+      }
+      if (await isActionTargetMounted(win, targetQuery)) return
+      const deadline = Date.now() + maxMs
+      let stepMs = 60
       while (Date.now() < deadline) {
-        const ready = await isActionTargetMounted(win, {
-          buttonSelector: isClick ? effectiveSite.checkinRule.buttonSelector : undefined,
-          buttonText: isClick ? effectiveSite.checkinRule.buttonText || '签到' : undefined,
-          loggedInSelector: effectiveSite.loginRule.loggedInSelector,
-          requireLocalStorageUser: needsUserStorage
-        })
-        if (ready) return
-        await sleep(Math.min(160, Math.max(40, deadline - Date.now())), signal)
+        await sleep(Math.min(stepMs, Math.max(25, deadline - Date.now())), signal)
+        if (await isActionTargetMounted(win, targetQuery)) return
+        stepMs = Math.min(140, stepMs + 40)
       }
     }
 
@@ -1018,7 +1022,7 @@ export class SiteExecutor {
           `已点击按钮「${clickResult.matchedLabel ?? '签到'}」${deliveryNote}，等待结果与可能的 Cloudflare 检查`
         )
 
-        await sleep(220, signal)
+        await waitForDomMutationOrTimeout(win, 180, signal)
         const postClickTitle =
           !win.isDestroyed() && typeof win.webContents.getTitle === 'function'
             ? win.webContents.getTitle() || ''
@@ -1120,7 +1124,7 @@ export class SiteExecutor {
             break
           }
 
-          await sleep(300, signal)
+          await waitForDomMutationOrTimeout(win, 250, signal)
         }
 
         if (redirectedToLogin) {

@@ -14,6 +14,7 @@ import {
   type BackupConflictPolicy,
   type BackupPreview,
   type LearnedFastPath,
+  type ManualQueueItem,
   type RunRecord,
   type RunRecoveryState,
   type SiteConfig,
@@ -35,6 +36,7 @@ import {
   writeJsonAtomic,
   writeJsonAtomicAsync
 } from './json-store'
+import { appendRunWalEntry, clearRunWalFile, clearRunWalFileSync, replayRunWal } from './run-wal'
 import { createElectronSecretCipher, type SecretCipher } from './secrets'
 import {
   isDailyStore,
@@ -67,6 +69,7 @@ export class AppRepository {
   private readonly settingsPath: string
   private readonly dailyPath: string
   private readonly runsPath: string
+  private readonly walPath: string
   private readonly cipher: SecretCipher
 
   private sites: SiteConfig[] = []
@@ -91,6 +94,7 @@ export class AppRepository {
     this.settingsPath = path.join(dataDir, 'settings.json')
     this.dailyPath = path.join(dataDir, 'daily-status.json')
     this.runsPath = path.join(dataDir, 'runs.json')
+    this.walPath = path.join(dataDir, 'run-journal.wal')
     this.cipher = cipher ?? createElectronSecretCipher(dataDir)
     ensureDir(this.dataDir)
     this.loadAll()
@@ -118,6 +122,18 @@ export class AppRepository {
         undefined,
         isRecoveryState
       ) ?? undefined
+    const walReplay = replayRunWal(this.walPath, this.dailyStore, this.recovery)
+    if (walReplay.replayedDaily) {
+      writeJsonAtomic(this.dailyPath, this.dailyStore, true, true)
+      this.dailyRevision += 1
+      this.dailyInFlightRevision = this.dailyRevision
+    }
+    if (walReplay.replayedRecovery && this.recovery) {
+      writeJsonAtomic(path.join(this.dataDir, 'recovery.json'), this.recovery, true, true)
+    }
+    if (walReplay.replayedDaily || walReplay.replayedRecovery) {
+      clearRunWalFileSync(this.walPath)
+    }
     const checkpoint = readJsonFile<MigrationCheckpoint | undefined>(
       path.join(this.dataDir, 'migration-checkpoint.json'),
       undefined,
@@ -945,6 +961,69 @@ export class AppRepository {
     if (next === this.recovery) return
     this.recovery = next
     await writeJsonAtomicAsync(path.join(this.dataDir, 'recovery.json'), next, true, true)
+  }
+
+  async recordTaskPhaseStartedAsync(runId: string, ledgerKey: string): Promise<void> {
+    if (!this.recovery || this.recovery.runId !== runId) return
+    let changed = false
+    const targets = this.recovery.targets.map((target) => {
+      const targetKey = target.accountId ? `${target.siteId}::${target.accountId}` : target.siteId
+      if (targetKey === ledgerKey && target.phase !== 'started') {
+        changed = true
+        return { ...target, phase: 'started' as const }
+      }
+      return target
+    })
+    if (!changed) return
+    this.recovery = { ...this.recovery, targets }
+    await appendRunWalEntry(this.walPath, { op: 'phase', runId, key: ledgerKey, phase: 'started' })
+  }
+
+  async recordTaskBalanceBaselineAsync(
+    runId: string,
+    ledgerKey: string,
+    balanceBefore: number
+  ): Promise<void> {
+    if (!this.recovery || this.recovery.runId !== runId) return
+    let changed = false
+    const targets = this.recovery.targets.map((target) => {
+      const targetKey = target.accountId ? `${target.siteId}::${target.accountId}` : target.siteId
+      if (targetKey === ledgerKey && target.balanceBefore !== balanceBefore) {
+        changed = true
+        return { ...target, balanceBefore }
+      }
+      return target
+    })
+    if (!changed) return
+    this.recovery = { ...this.recovery, targets }
+    await appendRunWalEntry(this.walPath, { op: 'baseline', runId, key: ledgerKey, balanceBefore })
+  }
+
+  async recordTaskCompletedAsync(
+    runId: string,
+    ledgerKey: string,
+    date: string,
+    dailyPatch: Record<string, SiteDailyStatus>,
+    manualQueue: ManualQueueItem[]
+  ): Promise<void> {
+    if (this.recovery && this.recovery.runId === runId) {
+      const completedKeys = this.recovery.completedKeys.includes(ledgerKey)
+        ? this.recovery.completedKeys
+        : [...this.recovery.completedKeys, ledgerKey]
+      this.recovery = { ...this.recovery, completedKeys, manualQueue }
+    }
+    await appendRunWalEntry(this.walPath, {
+      op: 'complete',
+      runId,
+      key: ledgerKey,
+      date,
+      dailyPatch,
+      manualQueue
+    })
+  }
+
+  async clearRunWalAsync(): Promise<void> {
+    await clearRunWalFile(this.walPath)
   }
 
   exportBackupJson(): string {

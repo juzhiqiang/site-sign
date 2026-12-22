@@ -933,20 +933,7 @@ export class CheckinOrchestrator {
             (trigger !== 'recovery' &&
               ['unverified', 'interrupted'].includes(todayLedger[ledgerKey]?.status ?? 'idle'))
           try {
-            await this.repo.updateRecoveryStateAsync(runId, (checkpoint) => {
-              let changed = false
-              const targets = checkpoint.targets.map((target) => {
-                const targetKey = target.accountId
-                  ? target.siteId + '::' + target.accountId
-                  : target.siteId
-                if (targetKey === ledgerKey && target.phase !== 'started') {
-                  changed = true
-                  return { ...target, phase: 'started' as const }
-                }
-                return target
-              })
-              return changed ? { ...checkpoint, targets } : checkpoint
-            })
+            await this.repo.recordTaskPhaseStartedAsync(runId, ledgerKey)
             result = await this.runner.executeAutoSite({
               site,
               account,
@@ -959,20 +946,7 @@ export class CheckinOrchestrator {
                 todayLedger[ledgerKey]?.balance?.before,
               onBalanceBaseline: (balanceBefore) => {
                 void this.repo
-                  .updateRecoveryStateAsync(runId, (balanceCheckpoint) => {
-                    let changed = false
-                    const targets = balanceCheckpoint.targets.map((target) => {
-                      const targetKey = target.accountId
-                        ? target.siteId + '::' + target.accountId
-                        : target.siteId
-                      if (targetKey === ledgerKey && target.balanceBefore !== balanceBefore) {
-                        changed = true
-                        return { ...target, balanceBefore }
-                      }
-                      return target
-                    })
-                    return changed ? { ...balanceCheckpoint, targets } : balanceCheckpoint
-                  })
+                  .recordTaskBalanceBaselineAsync(runId, ledgerKey, balanceBefore)
                   .catch(() => {})
               },
               evidenceDir: this.repo.getEvidenceDir(),
@@ -1123,13 +1097,14 @@ export class CheckinOrchestrator {
             activeRun: this.getActiveRun()
           })
 
-          // The ledger must survive a crash before the checkpoint excludes this target.
-          await this.repo.flushDailyOnlyAsync()
-          await this.repo.updateRecoveryStateAsync(runId, (checkpoint) => ({
-            ...checkpoint,
-            completedKeys: [...new Set([...checkpoint.completedKeys, ledgerKey])],
-            manualQueue: this.activeRun.manualQueue
-          }))
+          // Persist durable progress in a single ~200B WAL append; full JSON compaction runs once at batch end.
+          await this.repo.recordTaskCompletedAsync(
+            runId,
+            ledgerKey,
+            today,
+            dailyStatusPatch,
+            this.activeRun.manualQueue
+          )
           return result
         }
       })
@@ -1168,6 +1143,7 @@ export class CheckinOrchestrator {
         completedKeys: [],
         manualQueue: this.activeRun.manualQueue
       })
+      await this.repo.clearRunWalAsync()
 
       // Auto-pause sites that suffer a provider-side OAuth client fault (e.g. unauthorized_client) on 3 consecutive days
       this.autoPauseConsecutiveSiteFaults(results, today)
@@ -1188,6 +1164,7 @@ export class CheckinOrchestrator {
             manualQueue: this.activeRun.manualQueue
           }))
           .catch(() => {})
+        await this.repo.clearRunWalAsync().catch(() => {})
       }
       this.activeRun.activeSiteNames = undefined
       this.activeRun.currentSiteId = undefined

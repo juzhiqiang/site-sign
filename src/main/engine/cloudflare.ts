@@ -1,5 +1,6 @@
 import type { BrowserWindow, Session } from 'electron'
 import { raceWithAbort } from '../../shared/concurrency-utils'
+import { waitForNavigationOrSleep } from './site-executor-utils'
 
 export type CfKind = 'none' | 'js_challenge' | 'turnstile_interactive'
 
@@ -446,14 +447,14 @@ export async function waitForPageReadyAndClearCF(
           }
         }
 
-        await sleep(requiredManual ? 1100 : 800, signal)
+        await waitForNavigationOrSleep(win, requiredManual ? 1100 : 800, signal)
         continue
       }
 
       // No CF detected
       if (readyState === 'loading') {
         consecutiveCleanTicks = 0
-        await sleep(400, signal)
+        await waitForNavigationOrSleep(win, 400, signal)
         continue
       }
 
@@ -469,7 +470,7 @@ export async function waitForPageReadyAndClearCF(
         return { encounteredCf, requiredManual }
       }
 
-      await sleep(550, signal)
+      await waitForNavigationOrSleep(win, 550, signal)
     }
 
     throw new Error('等待页面就绪与 Cloudflare 验证超时')
