@@ -2,6 +2,14 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.8.4] - 2026-12-22
+
+### Fixed
+- **修复程序卡住时点击系统托盘「退出 SiteSign」无法退出进程的问题**：
+  - 新增退出协调器 [app-shutdown.ts](src/main/utils/app-shutdown.ts) 并接入 [index.ts](src/main/index.ts)：将优雅等待任务停机超时由 30 秒收敛至 3 秒，超时后主动强毁卡住的执行/登录/内置浏览子窗口，并对 `flushAsync()` 增加 3 秒超时与同步刷盘降级，彻底消除原逻辑在超时或异常时回滚退出状态导致程序关不掉的死锁；
+  - 退出阶段主动销毁系统托盘与主窗口（绕过卡死渲染页的 `beforeunload`），并新增托盘二次点击立即强制退出（`app.exit(0)`）及常规退出 1.5 秒硬退出兜底；
+  - [identity-manager.ts](src/main/session/identity-manager.ts) 新增 `abortAllChecks()`，退出时同步中止在途身份检测与后台保活探测；[embedded-browser.ts](src/main/engine/embedded-browser.ts) 销毁内置标签页时传入 `{ waitForBeforeUnload: false }` 避免第三方网页拦截退出。
+
 ## [1.8.3] - 2026-12-21
 
 ### Changed
