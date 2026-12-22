@@ -575,6 +575,12 @@ export type EmbeddedBrowserSessionActionType =
   | 'show_download_in_folder'
   | 'dismiss_download'
 
+export interface EmbeddedBrowserAutoLoginResult {
+  ok: boolean
+  status: 'success' | 'already_logged_in' | 'auth_required' | 'cancelled' | 'failed'
+  message: string
+}
+
 export interface EmbeddedBrowserState {
   open: boolean
   visible: boolean
@@ -587,6 +593,7 @@ export interface EmbeddedBrowserState {
   url: string
   title: string
   loading: boolean
+  autoLoginRunning?: boolean
   canGoBack: boolean
   canGoForward: boolean
   zoomFactor: number

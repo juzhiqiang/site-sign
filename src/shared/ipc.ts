@@ -5,6 +5,7 @@ import type {
   BackupConflictPolicy,
   BackupPreview,
   EmbeddedBrowserActionType,
+  EmbeddedBrowserAutoLoginResult,
   EmbeddedBrowserBounds,
   EmbeddedBrowserSessionActionType,
   EmbeddedBrowserSessionInfo,
@@ -65,6 +66,7 @@ export const IPC_CHANNELS = {
   EMBEDDED_BROWSER_FIND: 'sitesign:embedded-browser-find',
   EMBEDDED_BROWSER_SESSION_INFO: 'sitesign:embedded-browser-session-info',
   EMBEDDED_BROWSER_SESSION_ACTION: 'sitesign:embedded-browser-session-action',
+  EMBEDDED_BROWSER_AUTO_LOGIN: 'sitesign:embedded-browser-auto-login',
   EMBEDDED_BROWSER_CLOSE: 'sitesign:embedded-browser-close',
   MARK_MANUAL_SIGNED: 'sitesign:mark-manual-signed',
   CLEAR_BROWSER_CACHE: 'sitesign:clear-browser-cache',
@@ -127,6 +129,7 @@ export interface SiteSignApi {
   embeddedBrowserSessionAction(
     action: EmbeddedBrowserSessionActionType
   ): Promise<{ ok: boolean; message: string; sessionInfo?: EmbeddedBrowserSessionInfo | null }>
+  embeddedBrowserAutoLogin(cancel?: boolean): Promise<EmbeddedBrowserAutoLoginResult>
   closeEmbeddedBrowser(): Promise<void>
   markManualSigned(siteId: string, alreadySigned?: boolean): Promise<void>
   clearBrowserCache(scope: 'all' | 'cookies'): Promise<void>

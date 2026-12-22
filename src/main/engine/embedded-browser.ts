@@ -16,7 +16,9 @@ import {
 } from '../../shared/embedded-browser-utils'
 import { isHttpOrHttpsUrl } from '../../shared/site-utils'
 import type {
+  AppSettings,
   EmbeddedBrowserActionType,
+  EmbeddedBrowserAutoLoginResult,
   EmbeddedBrowserBounds,
   EmbeddedBrowserDownloadState,
   EmbeddedBrowserFindState,
@@ -25,12 +27,14 @@ import type {
   EmbeddedBrowserSessionInfo,
   EmbeddedBrowserState,
   EmbeddedBrowserTabInfo,
+  IdentityProvider,
   PickedElementResult,
   SelectorHighlightResult,
   SiteConfig
 } from '../../shared/types'
 import { attachCfHeaderTracker } from './cloudflare'
 import { EmbeddedBrowserInspector } from './embedded-browser-inspector'
+import { runEmbeddedBrowserAutoLogin } from './embedded-browser-login'
 import {
   attachEmbeddedContextMenu,
   attachEmbeddedKeyboardShortcuts,
@@ -103,6 +107,7 @@ export class EmbeddedBrowserManager {
   private visible = false
   private lastBounds: EmbeddedBrowserBounds = { x: 0, y: 0, width: 0, height: 0 }
   private lastDownload: EmbeddedBrowserDownloadState | undefined
+  private autoLoginAbort: AbortController | null = null
   private useCounter = 0
 
   constructor(params: {
@@ -170,6 +175,7 @@ export class EmbeddedBrowserManager {
       url: active.url,
       title: active.title,
       loading: active.loading,
+      autoLoginRunning: Boolean(this.autoLoginAbort) || undefined,
       canGoBack: active.canGoBack,
       canGoForward: active.canGoForward,
       zoomFactor: active.zoomFactor,
@@ -564,6 +570,7 @@ export class EmbeddedBrowserManager {
 
     const prevTab = this.getActiveTab()
     if (prevTab && prevTab.tabId !== tabId) {
+      this.cancelAutoLogin()
       void this.inspector.cleanupOnTabSwitch(prevTab.view.webContents)
     }
 
@@ -627,6 +634,7 @@ export class EmbeddedBrowserManager {
     }
     const prev = this.getActiveTab()
     if (prev && prev.tabId !== tabId) {
+      this.cancelAutoLogin()
       void this.inspector.cleanupOnTabSwitch(prev.view.webContents)
     }
     next.lastUsedAt = ++this.useCounter
@@ -646,6 +654,9 @@ export class EmbeddedBrowserManager {
       await checker().catch(() => false)
     }
     const wasActive = this.activeTabId === tabId
+    if (wasActive) {
+      this.cancelAutoLogin()
+    }
     this.destroyTabRuntime(target, true)
 
     if (this.tabs.size === 0) {
@@ -839,7 +850,53 @@ export class EmbeddedBrowserManager {
     })
   }
 
+  cancelAutoLogin(): void {
+    if (this.autoLoginAbort && !this.autoLoginAbort.signal.aborted) {
+      this.autoLoginAbort.abort()
+    }
+  }
+
+  async autoLoginActiveTab(params: {
+    site: SiteConfig
+    password?: string
+    settings: AppSettings
+    onProviderSessionInvalidated: (provider: IdentityProvider, reason: string) => void
+  }): Promise<EmbeddedBrowserAutoLoginResult> {
+    const tab = this.getActiveTab()
+    if (!tab || tab.view.webContents.isDestroyed()) {
+      return { ok: false, status: 'failed', message: '当前没有打开的内置浏览标签页' }
+    }
+    if (this.autoLoginAbort) {
+      return { ok: false, status: 'failed', message: '当前标签页正在执行自动登录，请稍候' }
+    }
+    const account = tab.accountId
+      ? params.site.accounts?.find((a) => a.id === tab.accountId)
+      : undefined
+    const controller = new AbortController()
+    this.autoLoginAbort = controller
+    this.emitState()
+    try {
+      return await runEmbeddedBrowserAutoLogin({
+        wc: tab.view.webContents,
+        site: params.site,
+        account,
+        password: params.password,
+        settings: params.settings,
+        popupWindows: tab.popupWindows,
+        signal: controller.signal,
+        onProviderSessionInvalidated: params.onProviderSessionInvalidated
+      })
+    } finally {
+      if (this.autoLoginAbort === controller) {
+        this.autoLoginAbort = null
+      }
+      this.syncTabNavState(tab)
+      this.emitState()
+    }
+  }
+
   async close(): Promise<void> {
+    this.cancelAutoLogin()
     this.inspector.reset(true)
     const allTabs = [...this.tabs.values()]
     for (const tab of allTabs) {
@@ -857,6 +914,7 @@ export class EmbeddedBrowserManager {
   }
 
   destroy(): void {
+    this.cancelAutoLogin()
     this.inspector.reset(true)
     for (const tab of [...this.tabs.values()]) {
       this.destroyTabRuntime(tab, false)

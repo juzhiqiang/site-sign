@@ -19,16 +19,19 @@ import {
   Download,
   ExternalLink,
   FolderOpen,
+  LogIn,
   RotateCcw,
   RotateCw,
   Search,
   Shield,
+  Square,
   X
 } from 'lucide-react'
 import { formatPartitionBadgeLabel } from '../../shared/embedded-browser-utils'
 import { formatBytes } from '../../shared/update-utils'
 import type {
   EmbeddedBrowserActionType,
+  EmbeddedBrowserAutoLoginResult,
   EmbeddedBrowserBounds,
   EmbeddedBrowserSessionActionType,
   EmbeddedBrowserSessionInfo,
@@ -82,6 +85,7 @@ interface EmbeddedBrowserViewProps {
   onSessionAction: (
     action: EmbeddedBrowserSessionActionType
   ) => Promise<{ ok: boolean; message: string; sessionInfo?: EmbeddedBrowserSessionInfo | null }>
+  onAutoLogin: (cancel?: boolean) => Promise<EmbeddedBrowserAutoLoginResult>
   onClose: () => void
   onMarkManualSigned: (siteId: string) => void
   onBoundsChange: (bounds: EmbeddedBrowserBounds) => void
@@ -106,6 +110,7 @@ export function EmbeddedBrowserView({
   onApplyPicked,
   onLoadSessionInfo,
   onSessionAction,
+  onAutoLogin,
   onClose,
   onMarkManualSigned,
   onBoundsChange
@@ -134,6 +139,11 @@ export function EmbeddedBrowserView({
   const [sessionFeedback, setSessionFeedback] = useState<string | null>(null)
   const [sessionBusy, setSessionBusy] = useState(false)
   const [recordFeedback, setRecordFeedback] = useState<string | null>(null)
+  const [autoLoginFeedback, setAutoLoginFeedback] = useState<{
+    tabId: string
+    ok: boolean
+    message: string
+  } | null>(null)
 
   const selectedSelector =
     selectorDraft && selectorDraft.key === pickedBaseKey
@@ -233,6 +243,16 @@ export function EmbeddedBrowserView({
 
   const currentSite = sites.find((s) => s.id === browser.siteId)
   const enabledAccounts = currentSite?.accounts?.filter((a) => a.enabled) ?? []
+  const activeAccount = browser.accountId
+    ? currentSite?.accounts?.find((a) => a.id === browser.accountId)
+    : undefined
+  const canAutoLogin = Boolean(
+    currentSite && (activeAccount?.authType ?? currentSite.authType) !== 'manual'
+  )
+  const activeAutoLoginNotice =
+    autoLoginFeedback && autoLoginFeedback.tabId === (browser.activeTabId ?? '')
+      ? autoLoginFeedback
+      : null
   const currentStatus = browser.siteId ? dailyStatus[browser.siteId]?.status : undefined
   const isManualPending =
     (currentSite?.authType === 'manual' ||
@@ -387,6 +407,26 @@ export function EmbeddedBrowserView({
     [browser.siteId, onEditRecording, onSaveRecordedSteps, onToggleRecording, recordedSteps]
   )
 
+  const handleAutoLoginClick = useCallback(async (): Promise<void> => {
+    const tabId = browser.activeTabId ?? ''
+    if (browser.autoLoginRunning) {
+      await onAutoLogin(true)
+      setAutoLoginFeedback({ tabId, ok: false, message: '已取消自动登录' })
+      return
+    }
+    setAutoLoginFeedback({ tabId, ok: true, message: '正在按站点认证规则自动登录...' })
+    try {
+      const res = await onAutoLogin(false)
+      setAutoLoginFeedback({ tabId, ok: res.ok, message: res.message })
+    } catch (err) {
+      setAutoLoginFeedback({
+        tabId,
+        ok: false,
+        message: err instanceof Error ? err.message : '自动登录失败'
+      })
+    }
+  }, [browser.activeTabId, browser.autoLoginRunning, onAutoLogin])
+
   const handleSelectAlternative = useCallback(
     (alt: string): void => {
       setSelectorDraft({ key: pickedBaseKey, value: alt })
@@ -482,6 +522,33 @@ export function EmbeddedBrowserView({
                 data-testid="btn-browser-zoom-pill"
               >
                 {zoomPct}%
+              </button>
+            )}
+
+            {canAutoLogin && (
+              <button
+                type="button"
+                className="browser-toggle-btn"
+                aria-pressed={Boolean(browser.autoLoginRunning)}
+                onClick={() => void handleAutoLoginClick()}
+                title={
+                  browser.autoLoginRunning
+                    ? '点击停止当前自动登录流程'
+                    : '按站点配置的 OAuth / 账密规则在当前页面自动登录'
+                }
+                data-testid="btn-browser-auto-login"
+              >
+                {browser.autoLoginRunning ? (
+                  <>
+                    <Square size={12} strokeWidth={2.2} aria-hidden="true" />
+                    <span>停止登录</span>
+                  </>
+                ) : (
+                  <>
+                    <LogIn size={14} strokeWidth={1.9} aria-hidden="true" />
+                    <span>自动登录</span>
+                  </>
+                )}
               </button>
             )}
 
@@ -587,6 +654,26 @@ export function EmbeddedBrowserView({
         {recordFeedback && (
           <div className="browser-info-bar" role="status" data-testid="recording-saved-feedback">
             <span>{recordFeedback}</span>
+          </div>
+        )}
+
+        {activeAutoLoginNotice && (
+          <div
+            className={activeAutoLoginNotice.ok ? 'browser-info-bar' : 'browser-error-bar'}
+            role="status"
+            data-testid="browser-auto-login-feedback"
+          >
+            <span>{activeAutoLoginNotice.message}</span>
+            {!browser.autoLoginRunning && (
+              <button
+                type="button"
+                className="btn-icon-ghost"
+                onClick={() => setAutoLoginFeedback(null)}
+                aria-label="关闭自动登录提示"
+              >
+                <X size={14} strokeWidth={2} aria-hidden="true" />
+              </button>
+            )}
           </div>
         )}
 

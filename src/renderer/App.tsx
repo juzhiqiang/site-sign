@@ -101,6 +101,7 @@ export function App() {
     findInEmbeddedBrowser,
     getEmbeddedBrowserSessionInfo,
     embeddedBrowserSessionAction,
+    embeddedBrowserAutoLogin,
     setEmbeddedBrowserBounds,
     downloadUpdate,
     cancelUpdateDownload,
@@ -628,6 +629,7 @@ export function App() {
               onApplyPicked={handleApplyPickedElement}
               onLoadSessionInfo={getEmbeddedBrowserSessionInfo}
               onSessionAction={handleSessionAction}
+              onAutoLogin={embeddedBrowserAutoLogin}
               onClose={handleCloseEmbeddedBrowser}
               onMarkManualSigned={handleMarkManualSigned}
               onBoundsChange={handleBoundsChange}

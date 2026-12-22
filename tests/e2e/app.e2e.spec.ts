@@ -1378,6 +1378,22 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     await expect(mainPage.getByTestId('btn-browser-zoom-pill')).toBeHidden()
     await assertDesignSpecOnPage(mainPage, 'embedded-browser-upgraded')
 
+    // One-click Auto Login inside embedded browser toolbar (clear cookies -> click 自动登录 -> lands logged in)
+    await mainPage.getByTestId('select-browser-site').selectOption(passwordSiteId)
+    await expect(mainPage.getByTestId('btn-browser-auto-login')).toBeVisible()
+    await mainPage.getByTestId('btn-clear-site-cookies').click()
+    await expect(mainPage.getByTestId('embedded-browser-url')).toHaveValue(/\/pwd-site\/login/, {
+      timeout: 10_000
+    })
+    await mainPage.getByTestId('btn-browser-auto-login').click()
+    await expect(mainPage.getByTestId('browser-auto-login-feedback')).toContainText(
+      '已自动填充账号密码完成登录',
+      { timeout: 15_000 }
+    )
+    await expect(mainPage.getByTestId('embedded-browser-url')).toHaveValue(/\/pwd-site\/checkin/, {
+      timeout: 10_000
+    })
+
     await mainPage.getByTestId('btn-browser-close').click()
 
     // 7e. Preset template selection + visible-window dry-run inside SiteDrawer BEFORE saving (zero persistence)

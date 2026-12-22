@@ -67,5 +67,12 @@ describe('IPC boundary', () => {
     ).toThrow()
     expect(() => validateIpcArguments(IPC_CHANNELS.DELETE_PROMPT, ['prompt-1'])).not.toThrow()
     expect(() => validateIpcArguments(IPC_CHANNELS.DELETE_PROMPT, [])).toThrow()
+    expect(() => validateIpcArguments(IPC_CHANNELS.EMBEDDED_BROWSER_AUTO_LOGIN, [])).not.toThrow()
+    expect(() =>
+      validateIpcArguments(IPC_CHANNELS.EMBEDDED_BROWSER_AUTO_LOGIN, [true])
+    ).not.toThrow()
+    expect(() =>
+      validateIpcArguments(IPC_CHANNELS.EMBEDDED_BROWSER_AUTO_LOGIN, ['yes'])
+    ).toThrow()
   })
 })

@@ -514,6 +514,10 @@ export function useAppStore() {
     []
   )
 
+  const embeddedBrowserAutoLogin = useCallback(async (cancel?: boolean) => {
+    return await window.siteSignApi.embeddedBrowserAutoLogin(cancel)
+  }, [])
+
   const closeEmbeddedBrowser = useCallback(async () => {
     await window.siteSignApi.closeEmbeddedBrowser()
   }, [])
@@ -611,6 +615,7 @@ export function useAppStore() {
     findInEmbeddedBrowser,
     getEmbeddedBrowserSessionInfo,
     embeddedBrowserSessionAction,
+    embeddedBrowserAutoLogin,
     closeEmbeddedBrowser,
     markManualSigned,
     clearBrowserCache,

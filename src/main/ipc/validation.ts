@@ -83,6 +83,9 @@ export function validateIpcArguments(channel: string, args: unknown[]): void {
     case IPC_CHANNELS.EMBEDDED_BROWSER_RECORDING_EDIT:
       if (first !== 'undo' && first !== 'clear') fail()
       break
+    case IPC_CHANNELS.EMBEDDED_BROWSER_AUTO_LOGIN:
+      if (args.length > 1 || (first !== undefined && !bool(first))) fail()
+      break
     case IPC_CHANNELS.EMBEDDED_BROWSER_SESSION_ACTION:
       if (
         ![

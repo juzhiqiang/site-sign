@@ -394,6 +394,33 @@ export function registerIpcHandlers(deps: {
     }
   )
 
+  handle(IPC_CHANNELS.EMBEDDED_BROWSER_AUTO_LOGIN, async (_e, cancel?: boolean) => {
+    if (cancel) {
+      embeddedBrowser.cancelAutoLogin()
+      return { ok: false, status: 'cancelled' as const, message: '已取消自动登录' }
+    }
+    const st = embeddedBrowser.getState()
+    const site = st.siteId ? repo.getSiteByIdRaw(st.siteId) : undefined
+    if (!site) {
+      return { ok: false, status: 'failed' as const, message: '当前标签页未关联有效站点配置' }
+    }
+    const account = st.accountId ? site.accounts?.find((a) => a.id === st.accountId) : undefined
+    const effectiveAuthType = account?.authType ?? site.authType
+    const password =
+      effectiveAuthType === 'password'
+        ? await repo.decryptSitePasswordAsync(site.id, account?.id)
+        : undefined
+    return await embeddedBrowser.autoLoginActiveTab({
+      site,
+      password,
+      settings: repo.getSettings(),
+      onProviderSessionInvalidated: (provider, reason) => {
+        identity.markUnauthenticated(provider, reason)
+        onTrayRefresh()
+      }
+    })
+  })
+
   handle(IPC_CHANNELS.EMBEDDED_BROWSER_CLOSE, async () => {
     await embeddedBrowser.close()
   })
