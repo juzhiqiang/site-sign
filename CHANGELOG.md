@@ -2,6 +2,15 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.10.0] - 2026-12-22
+
+### Added
+- **新一代 HTTP-First 高性能签到引擎、双通道调度器、WAL 日志持久化与低内存托盘常驻**：
+  - **自动协议学习与自愈降级（[fast-path-learner.ts](src/main/engine/fast-path-learner.ts)、[dom-inspect.ts](src/main/engine/dom-inspect.ts)、[site-executor.ts](src/main/engine/site-executor.ts)）**：点击签到成功后自动识别同源确定性非验证码签到接口并缓存为 HTTP 快路径，次日起免开 `BrowserWindow` 直接经 `ses.fetch` 执行；命中登录失效或 Cloudflare 质询时自动清理缓存并降级浏览器窗口自愈；
+  - **双通道并发池与懒预检门禁（[concurrency-utils.ts](src/shared/concurrency-utils.ts)、[checkin-orchestrator.ts](src/main/engine/checkin-orchestrator.ts)）**：批量签到拆分为 HTTP 通道（跨域名最高 16 路并发）与 Browser 通道（1..3 路并发），同域名保持严格串行；Stage-0 OAuth 预检改为按 Provider 维度的懒门禁 Promise，独立的账密与 HTTP 站点零等待立即起飞；
+  - **批内 Append-Only WAL 持久化与事件驱动唤醒（[run-wal.ts](src/main/storage/run-wal.ts)、[repository.ts](src/main/storage/repository.ts)、[cloudflare.ts](src/main/engine/cloudflare.ts)）**：批跑中以单行 NDJSON 追加替代每站 3 次全量 JSON 原子重写，批末统一原子压实并清理，重启自动重放并容忍断电截断尾行；`smartSettleWait`、点击结果等待与 Cloudflare 清除检测全面转为 0ms 预检 + 页内 `MutationObserver` / 导航事件即时唤醒，消除固定 `sleep` 空转；
+  - **托盘常驻内存按需回收（[index.ts](src/main/index.ts)）**：批跑后默认将闲置执行窗口池缩容至 0；开机 `--hidden` 静默启动免建主窗口，关闭最小化到托盘空闲 30 秒后自动回收主窗口渲染进程，点击托盘即时重建。
+
 ## [1.9.0] - 2026-12-22
 
 ### Added
