@@ -5,6 +5,7 @@ import { matchesSiteSearch } from '../../../shared/site-utils'
 import type {
   ActiveRunState,
   AuthType,
+  PromptItem,
   RunRecord,
   SiteConfig,
   SiteDailyStatus,
@@ -19,6 +20,7 @@ interface SitesWorkspaceProps {
   /** Keep mounted but invisible while another view is active so filters, search and selection survive. */
   hidden?: boolean
   sites: SiteConfig[]
+  prompts?: PromptItem[]
   runs: RunRecord[]
   today: string
   dailyStatus: Record<string, SiteDailyStatus>
@@ -49,6 +51,7 @@ const FILTERS: Array<{ key: FilterKey; label: string }> = [
 function SitesWorkspaceInner({
   hidden = false,
   sites,
+  prompts,
   runs,
   today,
   dailyStatus,
@@ -94,9 +97,26 @@ function SitesWorkspaceInner({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [hidden])
 
+  const promptSearchTextBySiteId = useMemo(() => {
+    const map = new Map<string, string>()
+    if (!prompts || prompts.length === 0) return map
+    for (const p of prompts) {
+      if (!p.siteId) continue
+      const chunk = [p.title, p.content, ...(p.tags ?? [])].join(' ')
+      const prev = map.get(p.siteId)
+      map.set(p.siteId, prev ? `${prev} ${chunk}` : chunk)
+    }
+    return map
+  }, [prompts])
+
   const searchMatchedSites = useMemo(
-    () => (searchQuery.trim() ? sites.filter((s) => matchesSiteSearch(s, searchQuery)) : sites),
-    [sites, searchQuery]
+    () =>
+      searchQuery.trim()
+        ? sites.filter((s) =>
+            matchesSiteSearch(s, searchQuery, promptSearchTextBySiteId.get(s.id))
+          )
+        : sites,
+    [sites, searchQuery, promptSearchTextBySiteId]
   )
   const filterCounts = useMemo(() => {
     const counts: Record<FilterKey, number> = {

@@ -59,5 +59,13 @@ describe('IPC boundary', () => {
     expect(() => validateIpcArguments(IPC_CHANNELS.GET_RUN_DETAIL, ['run-123'])).not.toThrow()
     expect(() => validateIpcArguments(IPC_CHANNELS.GET_RUN_DETAIL, [])).toThrow()
     expect(() => validateIpcArguments(IPC_CHANNELS.GET_RUN_DETAIL, ['run-123', 'extra'])).toThrow()
+    expect(() =>
+      validateIpcArguments(IPC_CHANNELS.UPSERT_PROMPT, [{ title: 'AI 助手', content: '请总结要点' }])
+    ).not.toThrow()
+    expect(() =>
+      validateIpcArguments(IPC_CHANNELS.UPSERT_PROMPT, [{ title: '', content: '内容' }])
+    ).toThrow()
+    expect(() => validateIpcArguments(IPC_CHANNELS.DELETE_PROMPT, ['prompt-1'])).not.toThrow()
+    expect(() => validateIpcArguments(IPC_CHANNELS.DELETE_PROMPT, [])).toThrow()
   })
 })

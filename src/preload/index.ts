@@ -6,6 +6,8 @@ const api: SiteSignApi = {
   getSnapshot: () => ipcRenderer.invoke(IPC_CHANNELS.GET_SNAPSHOT),
   upsertSite: (input) => ipcRenderer.invoke(IPC_CHANNELS.UPSERT_SITE, input),
   deleteSite: (siteId) => ipcRenderer.invoke(IPC_CHANNELS.DELETE_SITE, siteId),
+  upsertPrompt: (input) => ipcRenderer.invoke(IPC_CHANNELS.UPSERT_PROMPT, input),
+  deletePrompt: (promptId) => ipcRenderer.invoke(IPC_CHANNELS.DELETE_PROMPT, promptId),
   toggleSite: (siteId, enabled) => ipcRenderer.invoke(IPC_CHANNELS.TOGGLE_SITE, siteId, enabled),
   toggleSiteAutoCheckin: (siteId, autoCheckin) =>
     ipcRenderer.invoke(IPC_CHANNELS.TOGGLE_SITE_AUTO_CHECKIN, siteId, autoCheckin),

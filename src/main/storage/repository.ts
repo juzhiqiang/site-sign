@@ -2,6 +2,7 @@ import crypto from 'crypto'
 import path from 'path'
 import { redactSecrets } from '../../shared/backup-utils'
 import { formatLocalDate } from '../../shared/date'
+import { normalizePromptTags, sortPrompts } from '../../shared/prompt-utils'
 import {
   aggregateSiteDailyStatus,
   collectPartitionsFromSites,
@@ -15,13 +16,19 @@ import {
   type BackupPreview,
   type LearnedFastPath,
   type ManualQueueItem,
+  type PromptItem,
+  type PromptUpsertInput,
   type RunRecord,
   type RunRecoveryState,
   type SiteConfig,
   type SiteDailyStatus,
   type SiteUpsertInput
 } from '../../shared/types'
-import { validateSettingsPatch, validateSiteInput } from '../../shared/validation-utils'
+import {
+  validatePromptInput,
+  validateSettingsPatch,
+  validateSiteInput
+} from '../../shared/validation-utils'
 import {
   pruneOrphanedEvidenceAsync as pruneOrphanedEvidenceFilesAsync,
   pruneOrphanedEvidenceSync,
@@ -42,6 +49,7 @@ import {
   isDailyStore,
   isMigrationCheckpoint,
   isRecoveryState,
+  isStoredPrompts,
   isStoredRuns,
   isStoredSettings,
   isStoredSites,
@@ -66,6 +74,7 @@ export class AppRepository {
   private readonly dataDir: string
   private readonly evidenceDir: string
   private readonly sitesPath: string
+  private readonly promptsPath: string
   private readonly settingsPath: string
   private readonly dailyPath: string
   private readonly runsPath: string
@@ -73,6 +82,7 @@ export class AppRepository {
   private readonly cipher: SecretCipher
 
   private sites: SiteConfig[] = []
+  private prompts: PromptItem[] = []
   private settings: AppSettings = { ...DEFAULT_SETTINGS }
   private dailyStore: DailyStatusStore = { byDate: {}, lastScheduledKeys: [] }
   private runs: RunRecord[] = []
@@ -91,6 +101,7 @@ export class AppRepository {
     this.dataDir = dataDir
     this.evidenceDir = path.join(dataDir, 'evidence')
     this.sitesPath = path.join(dataDir, 'sites.json')
+    this.promptsPath = path.join(dataDir, 'prompts.json')
     this.settingsPath = path.join(dataDir, 'settings.json')
     this.dailyPath = path.join(dataDir, 'daily-status.json')
     this.runsPath = path.join(dataDir, 'runs.json')
@@ -102,6 +113,7 @@ export class AppRepository {
 
   private loadAll(): void {
     this.sites = readJsonFile<SiteConfig[]>(this.sitesPath, [], isStoredSites)
+    this.prompts = sortPrompts(readJsonFile<PromptItem[]>(this.promptsPath, [], isStoredPrompts))
     const savedSettings = readJsonFile<Partial<AppSettings>>(
       this.settingsPath,
       {},
@@ -143,6 +155,10 @@ export class AppRepository {
       this.sites = checkpoint.sites
       this.settings = { ...DEFAULT_SETTINGS, ...checkpoint.settings }
       writeJsonAtomic(this.sitesPath, this.sites, false, true)
+      if (checkpoint.prompts !== undefined) {
+        this.prompts = sortPrompts(checkpoint.prompts)
+        writeJsonAtomic(this.promptsPath, this.prompts, false, true)
+      }
       writeJsonAtomic(this.settingsPath, this.settings, false, true)
       writeJsonAtomic(
         path.join(this.dataDir, 'migration-checkpoint.json'),
@@ -408,6 +424,61 @@ export class AppRepository {
     const next = this.sites.filter((s) => s.id !== siteId)
     writeJsonAtomic(this.sitesPath, next, false, true)
     this.sites = next
+    // Preserve user prompts when a linked site is removed by turning them into standalone global prompts
+    if (this.prompts.some((p) => p.siteId === siteId)) {
+      const nextPrompts = this.prompts.map((p) =>
+        p.siteId === siteId ? { ...p, siteId: undefined } : p
+      )
+      writeJsonAtomic(this.promptsPath, nextPrompts, false, true)
+      this.prompts = nextPrompts
+    }
+  }
+
+  getPrompts(): PromptItem[] {
+    return this.prompts.map((p) => ({
+      ...p,
+      tags: p.tags ? [...p.tags] : undefined
+    }))
+  }
+
+  upsertPrompt(input: PromptUpsertInput): PromptItem {
+    validatePromptInput(input)
+    const now = new Date().toISOString()
+    const existingIndex = input.id ? this.prompts.findIndex((p) => p.id === input.id) : -1
+    const existing = existingIndex >= 0 ? this.prompts[existingIndex] : undefined
+    const cleanTags = normalizePromptTags(input.tags)
+    const trimmedSiteId = input.siteId?.trim() || undefined
+    const validSiteId =
+      trimmedSiteId && this.sites.some((s) => s.id === trimmedSiteId) ? trimmedSiteId : undefined
+
+    const record: PromptItem = {
+      id: existing?.id ?? crypto.randomUUID(),
+      title: input.title.trim(),
+      content: input.content.replace(/\r\n/g, '\n').trim(),
+      tags: cleanTags.length > 0 ? cleanTags : undefined,
+      pinned: input.pinned ? true : undefined,
+      siteId: validSiteId,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now
+    }
+
+    const next = [...this.prompts]
+    if (existingIndex >= 0) {
+      next[existingIndex] = record
+    } else {
+      next.push(record)
+    }
+    const sorted = sortPrompts(next)
+    writeJsonAtomic(this.promptsPath, sorted, false, true)
+    this.prompts = sorted
+    return { ...record, tags: record.tags ? [...record.tags] : undefined }
+  }
+
+  deletePrompt(promptId: string): void {
+    const next = this.prompts.filter((p) => p.id !== promptId)
+    if (next.length === this.prompts.length) return
+    writeJsonAtomic(this.promptsPath, next, false, true)
+    this.prompts = next
   }
 
   toggleSite(siteId: string, enabled: boolean): SiteConfig {
@@ -1026,10 +1097,78 @@ export class AppRepository {
     await clearRunWalFile(this.walPath)
   }
 
+  private importValidatedPrompts(
+    list: PromptUpsertInput[],
+    policy: BackupConflictPolicy
+  ): { imported: number; updated: number } {
+    let imported = 0
+    let updated = 0
+    const now = new Date().toISOString()
+    const nextPrompts = [...this.prompts]
+    const indexByTitle = new Map<string, number>()
+    for (let i = 0; i < nextPrompts.length; i += 1) {
+      indexByTitle.set(nextPrompts[i].title.trim().toLowerCase(), i)
+    }
+    const validSiteIds = new Set(this.sites.map((s) => s.id))
+
+    for (const item of list) {
+      const title = item.title.trim()
+      const content = item.content.replace(/\r\n/g, '\n').trim()
+      if (!title || !content) continue
+      const key = title.toLowerCase()
+      const existingIndex = indexByTitle.get(key)
+      const existing = existingIndex !== undefined ? nextPrompts[existingIndex] : undefined
+      if (existing && policy === 'skip') continue
+
+      const tags = normalizePromptTags(item.tags)
+      const trimmedSiteId = item.siteId?.trim() || undefined
+      const siteId = trimmedSiteId && validSiteIds.has(trimmedSiteId) ? trimmedSiteId : undefined
+
+      const record: PromptItem = {
+        id: existing?.id ?? crypto.randomUUID(),
+        title,
+        content,
+        tags: tags.length > 0 ? tags : undefined,
+        pinned: item.pinned ? true : undefined,
+        siteId,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now
+      }
+      if (existingIndex !== undefined) {
+        nextPrompts[existingIndex] = record
+        updated += 1
+      } else {
+        indexByTitle.set(key, nextPrompts.length)
+        nextPrompts.push(record)
+        imported += 1
+      }
+    }
+
+    if (imported > 0 || updated > 0) {
+      const sorted = sortPrompts(nextPrompts)
+      writeJsonAtomic(this.promptsPath, sorted, false, true)
+      this.prompts = sorted
+    }
+    return { imported, updated }
+  }
+
   exportBackupJson(): string {
     const { sites } = JSON.parse(this.exportSitesJson()) as { sites: SiteUpsertInput[] }
+    const prompts = this.getPrompts().map((p) => ({
+      title: p.title,
+      content: p.content,
+      tags: p.tags,
+      pinned: p.pinned,
+      siteId: p.siteId
+    }))
     return JSON.stringify(
-      { version: 2, exportedAt: new Date().toISOString(), sites, settings: this.getSettings() },
+      {
+        version: 2,
+        exportedAt: new Date().toISOString(),
+        sites,
+        prompts,
+        settings: this.getSettings()
+      },
       null,
       2
     )
@@ -1038,6 +1177,13 @@ export class AppRepository {
   previewBackup(jsonText: string): BackupPreview {
     try {
       const parsed = parseRepositoryBackup(jsonText)
+      const existingTitles = new Set(this.prompts.map((p) => p.title.trim().toLowerCase()))
+      const promptEntries = parsed.prompts?.map((prompt) => ({
+        title: prompt.title.trim(),
+        action: (existingTitles.has(prompt.title.trim().toLowerCase()) ? 'update' : 'add') as
+          | 'add'
+          | 'update'
+      }))
       return {
         version: parsed.version,
         entries: parsed.sites.map((site) => ({
@@ -1052,6 +1198,7 @@ export class AppRepository {
             ? 'update'
             : 'add'
         })),
+        promptEntries: promptEntries && promptEntries.length > 0 ? promptEntries : undefined,
         settingsChanged: Boolean(parsed.settings),
         errors: []
       }
@@ -1070,8 +1217,10 @@ export class AppRepository {
     policy: BackupConflictPolicy
   ): { imported: number; updated: number } {
     const parsed = parseRepositoryBackup(jsonText)
-    const previous = {
+    const trackPrompts = parsed.prompts !== undefined || this.prompts.length > 0
+    const previous: MigrationCheckpoint = {
       sites: structuredClone(this.sites),
+      prompts: trackPrompts ? structuredClone(this.prompts) : undefined,
       settings: this.getSettings(),
       pending: true
     }
@@ -1080,13 +1229,24 @@ export class AppRepository {
     let result: { imported: number; updated: number }
     try {
       result = this.importValidatedSites(parsed.sites, policy)
+      if (parsed.prompts && parsed.prompts.length > 0) {
+        const promptResult = this.importValidatedPrompts(parsed.prompts, policy)
+        result = {
+          imported: result.imported + promptResult.imported,
+          updated: result.updated + promptResult.updated
+        }
+      }
       if (parsed.settings) this.saveSettings(parsed.settings)
       writeJsonAtomic(checkpointPath, { ...previous, pending: false }, false, true)
     } catch (error) {
       this.sites = previous.sites
+      if (previous.prompts !== undefined) this.prompts = previous.prompts
       this.settings = previous.settings
       try {
         writeJsonAtomic(this.sitesPath, this.sites, false, true)
+        if (previous.prompts !== undefined) {
+          writeJsonAtomic(this.promptsPath, this.prompts, false, true)
+        }
         writeJsonAtomic(this.settingsPath, this.settings, false, true)
         writeJsonAtomic(checkpointPath, { ...previous, pending: false }, false, true)
       } catch {
@@ -1112,10 +1272,16 @@ export class AppRepository {
     if (!checkpoint) throw new Error('没有可恢复的迁移检查点')
     writeJsonAtomic(checkpointPath, { ...checkpoint, pending: true }, false, true)
     writeJsonAtomic(this.sitesPath, checkpoint.sites, false, true)
+    if (checkpoint.prompts !== undefined) {
+      writeJsonAtomic(this.promptsPath, checkpoint.prompts, false, true)
+    }
     const restoredSettings = { ...DEFAULT_SETTINGS, ...checkpoint.settings }
     writeJsonAtomic(this.settingsPath, restoredSettings, false, true)
     writeJsonAtomic(checkpointPath, { ...checkpoint, pending: false }, false, true)
     this.sites = structuredClone(checkpoint.sites)
+    if (checkpoint.prompts !== undefined) {
+      this.prompts = sortPrompts(structuredClone(checkpoint.prompts))
+    }
     this.settings = restoredSettings
   }
 

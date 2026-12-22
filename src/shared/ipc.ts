@@ -12,6 +12,8 @@ import type {
   IdentityProvider,
   IdentityState,
   LiveProgressEvent,
+  PromptItem,
+  PromptUpsertInput,
   RunRecord,
   SelectorHighlightResult,
   SiteConfig,
@@ -23,6 +25,8 @@ export const IPC_CHANNELS = {
   GET_SNAPSHOT: 'sitesign:get-snapshot',
   UPSERT_SITE: 'sitesign:upsert-site',
   DELETE_SITE: 'sitesign:delete-site',
+  UPSERT_PROMPT: 'sitesign:upsert-prompt',
+  DELETE_PROMPT: 'sitesign:delete-prompt',
   TOGGLE_SITE: 'sitesign:toggle-site',
   TOGGLE_SITE_AUTO_CHECKIN: 'sitesign:toggle-site-auto-checkin',
   TOGGLE_SITES_AUTO_CHECKIN: 'sitesign:toggle-sites-auto-checkin',
@@ -82,6 +86,8 @@ export interface SiteSignApi {
   getSnapshot(): Promise<AppSnapshot>
   upsertSite(input: SiteUpsertInput): Promise<SiteConfig>
   deleteSite(siteId: string): Promise<void>
+  upsertPrompt(input: PromptUpsertInput): Promise<PromptItem>
+  deletePrompt(promptId: string): Promise<void>
   toggleSite(siteId: string, enabled: boolean): Promise<SiteConfig>
   toggleSiteAutoCheckin(siteId: string, autoCheckin: boolean): Promise<SiteConfig>
   toggleSitesAutoCheckin(siteIds: string[], autoCheckin: boolean): Promise<SiteConfig[]>

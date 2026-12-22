@@ -4,6 +4,7 @@ import { sanitizeTemplateSource } from '../../shared/template-utils'
 import {
   DEFAULT_SETTINGS,
   type AppSettings,
+  type PromptItem,
   type SiteConfig,
   type SiteTemplateSource
 } from '../../shared/types'
@@ -11,6 +12,7 @@ import { isRecord } from '../../shared/validation-utils'
 
 export interface MigrationCheckpoint {
   sites: SiteConfig[]
+  prompts?: PromptItem[]
   settings: AppSettings
   pending?: boolean
 }
@@ -366,10 +368,24 @@ export function isRecoveryState(value: unknown): boolean {
   )
 }
 
+export function isStoredPrompt(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    textFields(value, ['id', 'title', 'content', 'createdAt', 'updatedAt']) &&
+    optional(value, 'tags', isTextList) &&
+    optional(value, 'pinned', isBoolean) &&
+    optionalTexts(value, ['siteId'])
+  )
+}
+
+export const isStoredPrompts = (value: unknown): boolean =>
+  Array.isArray(value) && value.every(isStoredPrompt)
+
 export function isMigrationCheckpoint(value: unknown): boolean {
   return (
     isRecord(value) &&
     isStoredSites(value.sites) &&
+    optional(value, 'prompts', isStoredPrompts) &&
     isStoredSettings(value.settings) &&
     optional(value, 'pending', isBoolean)
   )

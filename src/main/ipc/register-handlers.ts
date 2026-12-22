@@ -9,6 +9,7 @@ import type {
   EmbeddedBrowserSessionActionType,
   IdentityProvider,
   LiveProgressEvent,
+  PromptUpsertInput,
   SiteUpsertInput
 } from '../../shared/types'
 import { isTrustedSender, validateIpcArguments } from './validation'
@@ -65,6 +66,7 @@ export function registerIpcHandlers(deps: {
     return {
       today,
       sites: repo.getSitesForRenderer(),
+      prompts: repo.getPrompts(),
       settings,
       identities: identity.getStates(),
       dailyStatus: repo.getDailyStatus(today),
@@ -92,6 +94,14 @@ export function registerIpcHandlers(deps: {
     repo.deleteSite(siteId)
     orchestrator.removeSkippedSite(siteId)
     onTrayRefresh()
+  })
+
+  handle(IPC_CHANNELS.UPSERT_PROMPT, (_e, input: PromptUpsertInput) => {
+    return repo.upsertPrompt(input)
+  })
+
+  handle(IPC_CHANNELS.DELETE_PROMPT, (_e, promptId: string) => {
+    repo.deletePrompt(promptId)
   })
 
   handle(IPC_CHANNELS.TOGGLE_SITE, (_e, siteId: string, enabled: boolean) => {

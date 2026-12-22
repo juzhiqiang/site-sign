@@ -372,9 +372,31 @@ export interface RunRecoveryState {
   manualQueue: ManualQueueItem[]
 }
 
+export interface PromptItem {
+  id: string
+  title: string
+  content: string
+  tags?: string[]
+  pinned?: boolean
+  /** Optional linked site ID; omitted for standalone global AI prompts */
+  siteId?: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface PromptUpsertInput {
+  id?: string
+  title: string
+  content: string
+  tags?: string[]
+  pinned?: boolean
+  siteId?: string
+}
+
 export interface BackupPreview {
   version: number
   entries: Array<{ name: string; siteUrl: string; action: 'add' | 'update' }>
+  promptEntries?: Array<{ title: string; action: 'add' | 'update' }>
   settingsChanged: boolean
   errors: string[]
 }
@@ -612,6 +634,7 @@ export interface LiveProgressEvent {
 export interface AppSnapshot {
   today: string
   sites: SiteConfig[]
+  prompts: PromptItem[]
   settings: AppSettings
   identities: Record<IdentityProvider, IdentityState>
   dailyStatus: Record<string, SiteDailyStatus>

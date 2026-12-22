@@ -8,6 +8,7 @@ import './styles/workspace.css'
 import './styles/drawer.css'
 import './styles/browser.css'
 import './styles/logs.css'
+import './styles/prompts.css'
 import './styles/settings.css'
 import { App } from './App'
 

@@ -8,10 +8,12 @@ import type {
   EmbeddedBrowserSessionActionType,
   IdentityProvider,
   LiveProgressEvent,
+  PromptUpsertInput,
   SiteDailyStatus,
   SiteRunStatus,
   SiteUpsertInput
 } from '../../shared/types'
+import { sortPrompts } from '../../shared/prompt-utils'
 import { liveLogsStore, useLiveLogs, type LiveLogItem } from './live-logs-store'
 import {
   applyDoneDailyStatusPatch,
@@ -242,7 +244,50 @@ export function useAppStore() {
       await performAction(async () => {
         await window.siteSignApi.deleteSite(siteId)
         setSnapshot((prev) =>
-          prev ? { ...prev, sites: prev.sites.filter((s) => s.id !== siteId) } : prev
+          prev
+            ? {
+                ...prev,
+                sites: prev.sites.filter((s) => s.id !== siteId),
+                prompts: prev.prompts.map((p) =>
+                  p.siteId === siteId ? { ...p, siteId: undefined } : p
+                )
+              }
+            : prev
+        )
+      })
+    },
+    [performAction]
+  )
+
+  const upsertPrompt = useCallback(async (input: PromptUpsertInput) => {
+    setError(null)
+    try {
+      const saved = await window.siteSignApi.upsertPrompt(input)
+      setSnapshot((prev) =>
+        prev
+          ? {
+              ...prev,
+              prompts: sortPrompts(
+                prev.prompts.some((p) => p.id === saved.id)
+                  ? prev.prompts.map((p) => (p.id === saved.id ? saved : p))
+                  : [...prev.prompts, saved]
+              )
+            }
+          : prev
+      )
+      return saved
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      throw err
+    }
+  }, [])
+
+  const deletePrompt = useCallback(
+    async (promptId: string) => {
+      await performAction(async () => {
+        await window.siteSignApi.deletePrompt(promptId)
+        setSnapshot((prev) =>
+          prev ? { ...prev, prompts: prev.prompts.filter((p) => p.id !== promptId) } : prev
         )
       })
     },
@@ -531,6 +576,8 @@ export function useAppStore() {
     refreshSnapshot,
     upsertSite,
     deleteSite,
+    upsertPrompt,
+    deletePrompt,
     toggleSite,
     toggleSiteAutoCheckin,
     toggleSitesAutoCheckin,

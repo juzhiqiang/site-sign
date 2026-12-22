@@ -1,5 +1,10 @@
-import type { AppSettings, SiteUpsertInput } from './types'
-import { isRecord, validateSettingsPatch, validateSiteInput } from './validation-utils'
+import type { AppSettings, PromptUpsertInput, SiteUpsertInput } from './types'
+import {
+  isRecord,
+  validatePromptInput,
+  validateSettingsPatch,
+  validateSiteInput
+} from './validation-utils'
 
 const secretKey =
   /^(password|pwd|encryptedPassword|hasPassword|authorization|cookie|set-cookie|x-api-key|api[_-]?key|token|access[_-]?token|refresh[_-]?token|session(?:[_-]?(?:id|token))?|cf_clearance)$/i
@@ -67,6 +72,7 @@ export function redactSecrets(value: unknown): unknown {
 export function parseBackup(jsonText: string): {
   version: number
   sites: SiteUpsertInput[]
+  prompts?: PromptUpsertInput[]
   settings?: Partial<AppSettings>
 } {
   if (typeof jsonText !== 'string' || jsonText.length > 10_000_000)
@@ -94,5 +100,29 @@ export function parseBackup(jsonText: string): {
     validateSiteInput(candidate)
     return candidate
   })
-  return { version, sites, settings: source.settings as Partial<AppSettings> | undefined }
+  let prompts: PromptUpsertInput[] | undefined
+  if (source.prompts !== undefined) {
+    if (!Array.isArray(source.prompts) || source.prompts.length > 2000) {
+      throw new Error('备份中的 prompts 字段必须为数组')
+    }
+    prompts = source.prompts.map((entry, index) => {
+      if (!isRecord(entry)) throw new Error('第 ' + (index + 1) + ' 条提示词配置无效')
+      const candidate: Record<string, unknown> = {
+        id: typeof entry.id === 'string' ? entry.id : undefined,
+        title: entry.title,
+        content: entry.content,
+        tags: entry.tags,
+        pinned: entry.pinned,
+        siteId: typeof entry.siteId === 'string' ? entry.siteId : undefined
+      }
+      validatePromptInput(candidate)
+      return candidate
+    })
+  }
+  return {
+    version,
+    sites,
+    prompts,
+    settings: source.settings as Partial<AppSettings> | undefined
+  }
 }

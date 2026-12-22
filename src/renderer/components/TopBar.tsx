@@ -2,7 +2,7 @@ import { memo } from 'react'
 import { Moon, Play, Plus, Square, Sun } from 'lucide-react'
 import type { ActiveRunState } from '../../shared/types'
 
-export type AppView = 'sites' | 'logs' | 'settings' | 'browser'
+export type AppView = 'sites' | 'prompts' | 'logs' | 'settings' | 'browser'
 export type ThemePreference = 'system' | 'light' | 'dark'
 
 interface TopBarProps {
@@ -14,6 +14,7 @@ interface TopBarProps {
   effectiveTheme: 'light' | 'dark'
   onToggleTheme: () => void
   onAddSite?: () => void
+  onAddPrompt?: () => void
   onRunAll: () => void
   onCancelRun: () => void
 }
@@ -27,6 +28,7 @@ export const TopBar = memo(function TopBar({
   effectiveTheme,
   onToggleTheme,
   onAddSite,
+  onAddPrompt,
   onRunAll,
   onCancelRun
 }: TopBarProps) {
@@ -48,6 +50,17 @@ export const TopBar = memo(function TopBar({
             >
               <Plus size={15} strokeWidth={2} />
               <span>添加站点</span>
+            </button>
+          )}
+          {activeView === 'prompts' && onAddPrompt && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={onAddPrompt}
+              data-testid="btn-add-prompt"
+            >
+              <Plus size={15} strokeWidth={2} />
+              <span>新建提示词</span>
             </button>
           )}
 

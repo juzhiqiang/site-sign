@@ -1604,7 +1604,68 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
 
     await mainPage.getByTestId('btn-dismiss-app-update').click()
     await expect(mainPage.getByTestId('banner-app-update')).toBeHidden()
+
+    // 7h. Standalone AI Prompt Vault: create, tag filter, search, one-click copy, and SiteDrawer linked prompt
+    await mainPage.getByTestId('tab-prompts').click()
+    await expect(mainPage.getByTestId('prompts-view')).toBeVisible()
+    await expect(mainPage.locator('h1.page-title')).toHaveText('AI 提示词库')
+
+    await mainPage.getByTestId('btn-add-prompt').click()
+    await expect(mainPage.getByTestId('prompt-editor-dialog')).toBeVisible()
+    await mainPage.getByTestId('input-prompt-title').fill('资深架构师代码审查')
+    await mainPage
+      .getByTestId('textarea-prompt-content')
+      .fill('请从正确性、并发边界与性能开销三个维度审查以下改动，并给出可执行建议。')
+    await mainPage.getByTestId('input-prompt-tags').fill('开发, 架构')
+    await mainPage.getByTestId('checkbox-prompt-pinned').check()
+    await mainPage.getByTestId('btn-save-prompt').click()
+    await expect(mainPage.getByTestId('prompt-editor-dialog')).toBeHidden()
+
+    await expect(mainPage.getByTestId('prompt-cards-grid')).toContainText('资深架构师代码审查')
+    await mainPage.getByTestId('prompt-tag-filter-架构').click()
+    await expect(mainPage.getByTestId('prompt-cards-grid')).toContainText('资深架构师代码审查')
+    await mainPage.getByTestId('prompt-tag-filter-架构').click()
+
+    await mainPage.getByTestId('input-prompt-search').fill('并发边界')
+    await expect(mainPage.getByTestId('prompt-cards-grid')).toContainText('资深架构师代码审查')
+    await mainPage.getByTestId('btn-clear-prompt-search').click()
+
+    const savedPromptId = await mainPage.evaluate(async () => {
+      const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+      const snap = await api.getSnapshot()
+      return snap.prompts[0]?.id ?? ''
+    })
+    expect(savedPromptId).toBeTruthy()
+    await mainPage.getByTestId(`btn-copy-prompt-${savedPromptId}`).click()
+    await expect(mainPage.getByTestId(`btn-copy-prompt-${savedPromptId}`)).toContainText('已复制')
+
+    // Verify backup export includes prompts
+    const backupWithPrompts = await mainPage.evaluate(async () => {
+      const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+      return await api.exportBackup()
+    })
+    expect(backupWithPrompts).toContain('资深架构师代码审查')
+
+    // Create a site-linked prompt from SiteDrawer and confirm SitesWorkspace search finds the site by prompt keyword
     await mainPage.getByRole('tab', { name: '站点工作台' }).click()
+    await mainPage.getByTestId(`btn-edit-${passwordSiteId}`).click()
+    await expect(mainPage.getByTestId('site-drawer')).toBeVisible()
+    await mainPage.getByTestId('drawer-linked-prompts').locator('summary').click()
+    await mainPage.getByTestId('btn-drawer-add-linked-prompt').click()
+    await expect(mainPage.getByTestId('prompt-editor-dialog')).toBeVisible()
+    await mainPage.getByTestId('input-prompt-title').fill('账密站专属周报指令')
+    await mainPage
+      .getByTestId('textarea-prompt-content')
+      .fill('将今日完成事项整理为结构化周报，突出量化结果。')
+    await mainPage.getByTestId('btn-save-prompt').click()
+    await expect(mainPage.getByTestId('prompt-editor-dialog')).toBeHidden()
+    await expect(mainPage.getByTestId('drawer-linked-prompts')).toContainText('账密站专属周报指令')
+    await mainPage.getByRole('button', { name: '关闭抽屉' }).click()
+    await expect(mainPage.getByTestId('site-drawer')).toBeHidden()
+
+    await mainPage.getByTestId('input-site-search').fill('专属周报指令')
+    await expect(mainPage.getByTestId(`site-row-${passwordSiteId}`)).toBeVisible()
+    await mainPage.getByTestId('btn-clear-site-search').click()
   })
 
   test('8. Visual & design specification verification across 1200x780 and 960x640', async () => {
@@ -1645,7 +1706,13 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
       await expect(mainPage.getByTestId('site-drawer')).toBeHidden()
       await mainPage.waitForTimeout(320)
 
-      // 3. Logs view
+      // 3. Prompts view
+      await mainPage.getByTestId('tab-prompts').click()
+      await expect(mainPage.locator('h1.page-title')).toHaveText('AI 提示词库')
+      await assertDesignSpecOnPage(mainPage, `prompts-${tag}`)
+      await mainPage.screenshot({ path: path.join(SCREENSHOT_DIR, `prompts-${tag}.png`) })
+
+      // 4. Logs view
       await mainPage.getByRole('tab', { name: '执行日志' }).click()
       await expect(mainPage.locator('h1.page-title')).toHaveText('执行日志与历史批次')
       await assertDesignSpecOnPage(mainPage, `logs-${tag}`)

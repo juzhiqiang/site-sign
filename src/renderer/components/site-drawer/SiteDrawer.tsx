@@ -8,11 +8,17 @@ import {
   type FormEvent,
   type RefObject
 } from 'react'
-import { Play, Square, X } from 'lucide-react'
+import { Check, Copy, Pencil, Play, Plus, Square, X } from 'lucide-react'
 import { formatLocalTimeWithSeconds } from '../../../shared/date'
 import { SITE_PRESETS } from '../../../shared/presets'
 import { createTemplateSource, mergeTemplateUpdate } from '../../../shared/template-utils'
-import type { SiteConfig, SitePreset, SiteRunResult, SiteUpsertInput } from '../../../shared/types'
+import type {
+  PromptItem,
+  SiteConfig,
+  SitePreset,
+  SiteRunResult,
+  SiteUpsertInput
+} from '../../../shared/types'
 import { FailureEvidenceBox } from '../logs/RunRecordDetail'
 import { getSiteStatusMeta, getVerificationBadge } from '../status-meta'
 import { AdvancedRulesSection } from './AdvancedRulesSection'
@@ -32,36 +38,45 @@ interface SiteDrawerProps {
   sessionKey?: number
   editingSite: SiteConfig | null
   initialPreset?: SitePreset | null
+  linkedPrompts?: PromptItem[]
   isAnyRunActive?: boolean
   isCancelling?: boolean
   onClose: () => void
   onSave: (input: SiteUpsertInput) => Promise<void>
   onDryRun?: (input: SiteUpsertInput) => Promise<SiteRunResult>
   onCancelRun?: () => void
+  onCreateLinkedPrompt?: (siteId: string) => void
+  onEditPrompt?: (prompt: PromptItem) => void
 }
 
 interface SiteDrawerFormProps {
   closeRequestRef: RefObject<(() => void) | null>
   editingSite: SiteConfig | null
   initialPreset?: SitePreset | null
+  linkedPrompts?: PromptItem[]
   isAnyRunActive?: boolean
   isCancelling?: boolean
   onClose: () => void
   onSave: (input: SiteUpsertInput) => Promise<void>
   onDryRun?: (input: SiteUpsertInput) => Promise<SiteRunResult>
   onCancelRun?: () => void
+  onCreateLinkedPrompt?: (siteId: string) => void
+  onEditPrompt?: (prompt: PromptItem) => void
 }
 
 function SiteDrawerForm({
   closeRequestRef,
   editingSite,
   initialPreset,
+  linkedPrompts = [],
   isAnyRunActive = false,
   isCancelling = false,
   onClose,
   onSave,
   onDryRun,
-  onCancelRun
+  onCancelRun,
+  onCreateLinkedPrompt,
+  onEditPrompt
 }: SiteDrawerFormProps) {
   const [form, setForm] = useState<DrawerFormState>(() =>
     buildInitialFormState(editingSite, initialPreset)
@@ -69,6 +84,7 @@ function SiteDrawerForm({
   const [formError, setFormError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [dryRunning, setDryRunning] = useState(false)
+  const [copiedPromptId, setCopiedPromptId] = useState<string | null>(null)
   const [dryRunResult, setDryRunResult] = useState<SiteRunResult | null>(null)
   const dryRunPanelRef = useRef<HTMLElement>(null)
   const [originalForm, setOriginalForm] = useState(form)
@@ -349,6 +365,87 @@ function SiteDrawerForm({
 
         <AdvancedRulesSection form={form} onPatch={patchForm} />
 
+        {editingSite && (onCreateLinkedPrompt || linkedPrompts.length > 0) && (
+          <details className="advanced-disclosure" data-testid="drawer-linked-prompts">
+            <summary className="advanced-summary">
+              <span>关联提示词 ({linkedPrompts.length})</span>
+              <span className="field-hint">可一键复制给 AI 工具，或前往左侧「提示词库」统一管理</span>
+            </summary>
+            <div className="advanced-body">
+              {linkedPrompts.length === 0 ? (
+                <p className="field-hint">当前站点暂无关联提示词，可新增一条关联提示词。</p>
+              ) : (
+                <div className="drawer-prompts-list">
+                  {linkedPrompts.map((item) => {
+                    const isCopied = copiedPromptId === item.id
+                    return (
+                      <div key={item.id} className="drawer-prompt-row">
+                        <div className="drawer-prompt-copy">
+                          <span className="drawer-prompt-title">{item.title}</span>
+                          <span className="drawer-prompt-snippet">{item.content}</span>
+                        </div>
+                        <div className="drawer-prompt-actions">
+                          <button
+                            type="button"
+                            className="btn-ghost"
+                            onClick={() => {
+                              void navigator.clipboard
+                                .writeText(item.content)
+                                .then(() => {
+                                  setCopiedPromptId(item.id)
+                                  window.setTimeout(() => {
+                                    setCopiedPromptId((cur) => (cur === item.id ? null : cur))
+                                  }, 1600)
+                                })
+                                .catch(() => {})
+                            }}
+                            data-testid={`drawer-copy-prompt-${item.id}`}
+                          >
+                            {isCopied ? (
+                              <>
+                                <Check size={13} strokeWidth={2.2} />
+                                <span>已复制</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy size={13} strokeWidth={1.9} />
+                                <span>复制</span>
+                              </>
+                            )}
+                          </button>
+                          {onEditPrompt && (
+                            <button
+                              type="button"
+                              className="btn-ghost row-icon-btn"
+                              onClick={() => onEditPrompt(item)}
+                              aria-label={`编辑关联提示词 ${item.title}`}
+                            >
+                              <Pencil size={13} strokeWidth={1.85} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+              {onCreateLinkedPrompt && (
+                <div style={{ marginTop: '10px' }}>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => onCreateLinkedPrompt(editingSite.id)}
+                    data-testid="btn-drawer-add-linked-prompt"
+                  >
+                    <Plus size={14} strokeWidth={2} />
+                    <span>新增关联提示词</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </details>
+        )}
+
         {dryRunResult && dryRunMeta && (
           <section
             ref={dryRunPanelRef}
@@ -520,12 +617,15 @@ function SiteDrawerInner({
   sessionKey = 0,
   editingSite,
   initialPreset,
+  linkedPrompts,
   isAnyRunActive,
   isCancelling,
   onClose,
   onSave,
   onDryRun,
-  onCancelRun
+  onCancelRun,
+  onCreateLinkedPrompt,
+  onEditPrompt
 }: SiteDrawerProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const closeRequestRef = useRef<(() => void) | null>(null)
@@ -586,12 +686,15 @@ function SiteDrawerInner({
           closeRequestRef={closeRequestRef}
           editingSite={editingSite}
           initialPreset={initialPreset}
+          linkedPrompts={linkedPrompts}
           isAnyRunActive={isAnyRunActive}
           isCancelling={isCancelling}
           onClose={onClose}
           onSave={onSave}
           onDryRun={onDryRun}
           onCancelRun={onCancelRun}
+          onCreateLinkedPrompt={onCreateLinkedPrompt}
+          onEditPrompt={onEditPrompt}
         />
       )}
     </dialog>

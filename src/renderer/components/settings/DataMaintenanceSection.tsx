@@ -118,8 +118,8 @@ export function DataMaintenanceSection({
         <SettingsSectionCard title="备份与迁移">
           {showBackupAll && (
             <SettingActionRow
-              title="完整备份（站点与设置）"
-              description="导出全部站点规则与系统设置，不含密码与浏览器登录态。"
+              title="完整备份（站点、提示词与设置）"
+              description="导出全部站点规则、提示词库与系统设置，不含密码与浏览器登录态。"
               control={
                 <button
                   type="button"
@@ -200,7 +200,10 @@ export function DataMaintenanceSection({
                 <p>
                   新增 {preview.entries.filter((entry) => entry.action === 'add').length} 个，已有{' '}
                   {preview.entries.filter((entry) => entry.action === 'update').length} 个；
-                  {preview.settingsChanged ? '包含设置更新' : '仅更新站点'}。
+                  {preview.promptEntries && preview.promptEntries.length > 0
+                    ? `提示词新增 ${preview.promptEntries.filter((p) => p.action === 'add').length} 条，已有 ${preview.promptEntries.filter((p) => p.action === 'update').length} 条；`
+                    : ''}
+                  {preview.settingsChanged ? '包含设置更新' : '仅更新配置'}。
                 </p>
                 <p>密码与登录态不会导入，请在迁移后重新配置或登录。</p>
                 <p>请求体、固定填写值与非白名单请求头会清空；请补充必要配置。变量引用保留。</p>

@@ -465,4 +465,53 @@ describe('repository recovery and transactional backup', () => {
     expect(loaded.getRecoveryState()).toEqual(recovery)
     expect(fs.readdirSync(dir).some((name) => name.includes('.corrupt-'))).toBe(false)
   })
+
+  it('persists standalone & site-linked prompts, detaches siteId on site delete, and migrates prompts with backup & checkpoint rollback', () => {
+    const { dir, repo } = create()
+    const createdSite = repo.upsertSite(site)
+    const globalPrompt = repo.upsertPrompt({
+      title: '代码审查模板',
+      content: '请指出边界问题与潜在性能瓶颈',
+      tags: ['开发', 'CodeReview'],
+      pinned: true
+    })
+    const linkedPrompt = repo.upsertPrompt({
+      title: '站点专用润色',
+      content: '将以下技术文档改为简洁中文',
+      tags: ['写作'],
+      siteId: createdSite.id
+    })
+
+    expect(repo.getPrompts().map((p) => p.id)).toEqual([globalPrompt.id, linkedPrompt.id])
+
+    // Export backup includes prompts
+    const backupText = repo.exportBackupJson()
+    const parsedBackup = JSON.parse(backupText) as { prompts: Array<{ title: string }> }
+    expect(parsedBackup.prompts.map((p) => p.title)).toEqual(['代码审查模板', '站点专用润色'])
+
+    // Deleting a linked site keeps the prompt intact as a global prompt
+    repo.deleteSite(createdSite.id)
+    expect(repo.getPrompts().find((p) => p.id === linkedPrompt.id)?.siteId).toBeUndefined()
+    expect(repo.getPrompts()).toHaveLength(2)
+
+    // Preview & import backup into a fresh repository, then test checkpoint restore
+    const target = create().repo
+    target.upsertPrompt({ title: '代码审查模板', content: '旧内容' })
+    const preview = target.previewBackup(backupText)
+    expect(preview.promptEntries).toEqual([
+      { title: '代码审查模板', action: 'update' },
+      { title: '站点专用润色', action: 'add' }
+    ])
+    target.importBackup(backupText, 'update')
+    expect(target.getPrompts()).toHaveLength(2)
+    expect(target.getPrompts().find((p) => p.title === '代码审查模板')?.content).toContain('边界问题')
+
+    target.restoreBackupCheckpoint()
+    expect(target.getPrompts()).toHaveLength(1)
+    expect(target.getPrompts()[0].content).toBe('旧内容')
+
+    // Cold reload reads prompts.json cleanly
+    const reloaded = new AppRepository(dir, { encrypt: (p) => p, decrypt: (p) => p })
+    expect(reloaded.getPrompts()).toHaveLength(2)
+  })
 })

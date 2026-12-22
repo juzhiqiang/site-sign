@@ -1,6 +1,6 @@
 import { isHttpOrHttpsUrl } from './site-utils'
 import { isValidScheduleTime } from './date'
-import { DEFAULT_SETTINGS, type AppSettings, type SiteUpsertInput } from './types'
+import { DEFAULT_SETTINGS, type AppSettings, type PromptUpsertInput, type SiteUpsertInput } from './types'
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -247,5 +247,26 @@ export function validateSettingsPatch(value: unknown): asserts value is Partial<
       )
         throw new Error('设置范围无效：' + key)
     } else if (typeof entry !== 'boolean') throw new Error('设置类型无效：' + key)
+  }
+}
+
+export function validatePromptInput(value: unknown): asserts value is PromptUpsertInput {
+  if (!isRecord(value)) throw new Error('提示词配置必须为对象')
+  text(value.id, '提示词编号')
+  text(value.title, '提示词标题', true)
+  if ((value.title as string).trim().length > 120) {
+    throw new Error('提示词标题不能超过 120 个字符')
+  }
+  text(value.content, '提示词内容', true)
+  text(value.siteId, '关联站点编号')
+  booleanFields(value, ['pinned'])
+  if (value.tags !== undefined) {
+    if (
+      !Array.isArray(value.tags) ||
+      value.tags.length > 20 ||
+      value.tags.some((tag) => typeof tag !== 'string' || tag.length > 64)
+    ) {
+      throw new Error('提示词标签无效（最多 20 个文本标签）')
+    }
   }
 }

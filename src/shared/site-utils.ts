@@ -345,7 +345,11 @@ const AUTH_SEARCH_ALIASES: Record<SiteConfig['authType'], string> = {
  * Multi-token case-insensitive quick search across site name, URLs, notes,
  * credentials username, sub-accounts, and auth type aliases.
  */
-export function matchesSiteSearch(site: SiteConfig, rawQuery: string): boolean {
+export function matchesSiteSearch(
+  site: SiteConfig,
+  rawQuery: string,
+  extraSearchText?: string
+): boolean {
   const tokens = rawQuery
     .trim()
     .toLowerCase()
@@ -361,7 +365,8 @@ export function matchesSiteSearch(site: SiteConfig, rawQuery: string): boolean {
     site.notes ?? '',
     site.loginRule.username ?? '',
     AUTH_SEARCH_ALIASES[site.authType] ?? site.authType,
-    site.autoCheckin === false ? '不自动 不参与自动签到' : ''
+    site.autoCheckin === false ? '不自动 不参与自动签到' : '',
+    extraSearchText ?? ''
   ]
 
   if (site.accounts) {

@@ -1,6 +1,10 @@
 import { IPC_CHANNELS } from '../../shared/ipc'
 import { isHttpOrHttpsUrl } from '../../shared/site-utils'
-import { validateSettingsPatch, validateSiteInput } from '../../shared/validation-utils'
+import {
+  validatePromptInput,
+  validateSettingsPatch,
+  validateSiteInput
+} from '../../shared/validation-utils'
 export function isTrustedSender(
   senderId: number,
   mainId: number | undefined,
@@ -20,6 +24,12 @@ export function validateIpcArguments(channel: string, args: unknown[]): void {
     case IPC_CHANNELS.UPSERT_SITE:
     case IPC_CHANNELS.DRY_RUN_SITE:
       validateSiteInput(first)
+      break
+    case IPC_CHANNELS.UPSERT_PROMPT:
+      validatePromptInput(first)
+      break
+    case IPC_CHANNELS.DELETE_PROMPT:
+      if (args.length !== 1 || !id(first)) fail()
       break
     case IPC_CHANNELS.UPDATE_SETTINGS:
       validateSettingsPatch(first)

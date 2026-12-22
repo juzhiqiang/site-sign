@@ -1,5 +1,13 @@
 import { memo } from 'react'
-import { FileText, Globe, LayoutList, LogIn, RefreshCw, Settings } from 'lucide-react'
+import {
+  FileText,
+  Globe,
+  LayoutList,
+  LogIn,
+  MessageSquareText,
+  RefreshCw,
+  Settings
+} from 'lucide-react'
 import { isSiteCompletedToday, siteUsesProvider } from '../../shared/site-utils'
 import type { IdentityProvider, IdentityState, SiteConfig, SiteDailyStatus } from '../../shared/types'
 import { BrandIcon } from './BrandIcon'
@@ -10,6 +18,7 @@ interface AppSidebarProps {
   onSelectView: (view: AppView) => void
   today: string
   sites: SiteConfig[]
+  promptsCount: number
   identities: Record<IdentityProvider, IdentityState>
   dailyStatus: Record<string, SiteDailyStatus>
   nextScheduledTime?: string
@@ -53,6 +62,7 @@ export const AppSidebar = memo(function AppSidebar({
   onSelectView,
   today,
   sites,
+  promptsCount,
   identities,
   dailyStatus,
   nextScheduledTime,
@@ -107,6 +117,23 @@ export const AppSidebar = memo(function AppSidebar({
           <LayoutList size={16} strokeWidth={1.85} />
           <span className={`nav-tab-label${isRail ? ' sr-only' : ''}`}>站点工作台</span>
           {!isRail && <span className="sidebar-nav-count tabular">{sites.length}</span>}
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          className="nav-tab"
+          aria-selected={activeView === 'prompts'}
+          aria-label="提示词库"
+          title="提示词库"
+          data-testid="tab-prompts"
+          onClick={() => onSelectView('prompts')}
+        >
+          <MessageSquareText size={16} strokeWidth={1.85} />
+          <span className={`nav-tab-label${isRail ? ' sr-only' : ''}`}>提示词库</span>
+          {!isRail && promptsCount > 0 && (
+            <span className="sidebar-nav-count tabular">{promptsCount}</span>
+          )}
         </button>
 
         <button

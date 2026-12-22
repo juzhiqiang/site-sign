@@ -14,6 +14,8 @@ import type {
   EmbeddedBrowserActionType,
   EmbeddedBrowserSessionActionType,
   PickedElementResult,
+  PromptItem,
+  PromptUpsertInput,
   RecipeStep,
   SiteConfig,
   SitePreset
@@ -38,6 +40,14 @@ const EmbeddedBrowserView = lazy(() =>
 const LogsView = lazy(() =>
   import('./components/logs/LogsView').then((m) => ({ default: m.LogsView }))
 )
+const PromptsView = lazy(() =>
+  import('./components/prompts/PromptsView').then((m) => ({ default: m.PromptsView }))
+)
+const PromptEditorDialog = lazy(() =>
+  import('./components/prompts/PromptEditorDialog').then((m) => ({
+    default: m.PromptEditorDialog
+  }))
+)
 const SettingsView = lazy(() =>
   import('./components/settings/SettingsView').then((m) => ({ default: m.SettingsView }))
 )
@@ -52,6 +62,9 @@ export function App() {
   const [drawerSession, setDrawerSession] = useState(0)
   const [editingSite, setEditingSite] = useState<SiteConfig | null>(null)
   const [drawerPreset, setDrawerPreset] = useState<SitePreset | null>(null)
+  const [promptDialogOpen, setPromptDialogOpen] = useState(false)
+  const [editingPrompt, setEditingPrompt] = useState<PromptItem | null>(null)
+  const [promptDefaultSiteId, setPromptDefaultSiteId] = useState<string | undefined>(undefined)
   const [settingsSectionReq, setSettingsSectionReq] = useState<{
     id: SettingsCategoryId
     seq: number
@@ -105,6 +118,33 @@ export function App() {
   const handleTopBarAddSite = useCallback((): void => {
     handleOpenAddSite()
   }, [handleOpenAddSite])
+
+  const handleOpenCreatePrompt = useCallback((siteId?: string): void => {
+    setEditingPrompt(null)
+    setPromptDefaultSiteId(siteId)
+    setPromptDialogOpen(true)
+  }, [])
+
+  const handleTopBarAddPrompt = useCallback((): void => {
+    handleOpenCreatePrompt(undefined)
+  }, [handleOpenCreatePrompt])
+
+  const handleOpenEditPrompt = useCallback((prompt: PromptItem): void => {
+    setEditingPrompt(prompt)
+    setPromptDefaultSiteId(prompt.siteId)
+    setPromptDialogOpen(true)
+  }, [])
+
+  const handleClosePromptDialog = useCallback((): void => {
+    setPromptDialogOpen(false)
+  }, [])
+
+  const handleSavePrompt = useCallback(
+    async (input: PromptUpsertInput): Promise<void> => {
+      await store.upsertPrompt(input)
+    },
+    [store]
+  )
 
   const handleOpenEditSite = useCallback((site: SiteConfig): void => {
     setDrawerPreset(null)
@@ -451,18 +491,26 @@ export function App() {
   const viewTitle =
     activeView === 'sites'
       ? '站点签到列表'
-      : activeView === 'logs'
-        ? '执行日志与历史批次'
-        : activeView === 'settings'
-          ? '定时与系统设置'
-          : snapshot.embeddedBrowser.siteName || '内置浏览'
+      : activeView === 'prompts'
+        ? 'AI 提示词库'
+        : activeView === 'logs'
+          ? '执行日志与历史批次'
+          : activeView === 'settings'
+            ? '定时与系统设置'
+            : snapshot.embeddedBrowser.siteName || '内置浏览'
 
   const viewSubtitle =
     activeView === 'sites'
       ? `${snapshot.sites.length} 个站点`
-      : activeView === 'logs'
-        ? `${snapshot.runs.length} 条记录`
-        : undefined
+      : activeView === 'prompts'
+        ? `${snapshot.prompts.length} 条提示词`
+        : activeView === 'logs'
+          ? `${snapshot.runs.length} 条记录`
+          : undefined
+
+  const editingSitePrompts = editingSite
+    ? snapshot.prompts.filter((p) => p.siteId === editingSite.id)
+    : []
 
   return (
     <div className="app-shell">
@@ -471,6 +519,7 @@ export function App() {
         onSelectView={handleSelectView}
         today={snapshot.today}
         sites={snapshot.sites}
+        promptsCount={snapshot.prompts.length}
         identities={snapshot.identities}
         dailyStatus={store.doneDailyStatus}
         nextScheduledTime={snapshot.nextScheduledTime}
@@ -493,6 +542,7 @@ export function App() {
           effectiveTheme={effectiveTheme}
           onToggleTheme={handleCycleTheme}
           onAddSite={handleTopBarAddSite}
+          onAddPrompt={handleTopBarAddPrompt}
           onRunAll={handleRunAll}
           onCancelRun={handleCancelRun}
         />
@@ -537,6 +587,7 @@ export function App() {
         <SitesWorkspace
           hidden={activeView !== 'sites'}
           sites={snapshot.sites}
+          prompts={snapshot.prompts}
           runs={snapshot.runs}
           today={snapshot.today}
           dailyStatus={snapshot.dailyStatus}
@@ -583,6 +634,17 @@ export function App() {
             />
           )}
 
+          {activeView === 'prompts' && (
+            <PromptsView
+              prompts={snapshot.prompts}
+              sites={snapshot.sites}
+              onCreatePrompt={handleTopBarAddPrompt}
+              onEditPrompt={handleOpenEditPrompt}
+              onUpsertPrompt={store.upsertPrompt}
+              onDeletePrompt={store.deletePrompt}
+            />
+          )}
+
           {activeView === 'logs' && (
             <LogsView
               sites={snapshot.sites}
@@ -624,12 +686,26 @@ export function App() {
               sessionKey={drawerSession}
               editingSite={editingSite}
               initialPreset={drawerPreset}
+              linkedPrompts={editingSitePrompts}
               isAnyRunActive={interfaceRun.running}
               isCancelling={Boolean(interfaceRun.cancelling)}
               onClose={handleCloseDrawer}
               onSave={store.upsertSite}
               onDryRun={store.dryRunSite}
               onCancelRun={handleCancelRun}
+              onCreateLinkedPrompt={handleOpenCreatePrompt}
+              onEditPrompt={handleOpenEditPrompt}
+            />
+          )}
+
+          {promptDialogOpen && (
+            <PromptEditorDialog
+              open={promptDialogOpen}
+              editingPrompt={editingPrompt}
+              defaultSiteId={promptDefaultSiteId}
+              sites={snapshot.sites}
+              onClose={handleClosePromptDialog}
+              onSave={handleSavePrompt}
             />
           )}
         </Suspense>
