@@ -1036,8 +1036,8 @@ export async function startMockSitesServer(): Promise<MockSitesHarness> {
         tag_name: 'v9.9.9',
         name: 'SiteSign v9.9.9',
         html_url: `${sitesBaseUrl}/mock-github/releases/tag/v9.9.9`,
-        body: '### Added\n- 支持应用内检测 GitHub Releases 新版本与一键下载安装',
-        published_at: '2026-12-16T08:00:00Z',
+        body: '### Added\n- **应用内更新升级**：支持应用内检测 [GitHub Releases](https://github.com/juzhiqiang/site-sign/releases) 新版本与 `一键下载安装`',
+        published_at: '2026-12-22T08:00:00Z',
         assets: [
           makeAsset('SiteSign-9.9.9-win-x64-setup.exe'),
           makeAsset('SiteSign-9.9.9-win-x64-portable.exe'),
@@ -1046,6 +1046,30 @@ export async function startMockSitesServer(): Promise<MockSitesHarness> {
           makeAsset('SiteSign-9.9.9-linux-x64.AppImage')
         ]
       })
+      return
+    }
+
+    if (url.pathname === '/mock-github/releases') {
+      sendJson(res, 200, [
+        {
+          tag_name: 'v9.9.9',
+          name: 'SiteSign v9.9.9',
+          body: '### Added\n- **应用内更新升级**：支持应用内检测 [GitHub Releases](https://github.com/juzhiqiang/site-sign/releases) 新版本与 `一键下载安装`',
+          published_at: '2026-12-22T08:00:00Z'
+        },
+        {
+          tag_name: 'v9.9.8',
+          name: 'SiteSign v9.9.8',
+          body: '### Fixed\n- **中间版本修复**：修复多版本跨级升级历史展示与 `托盘退出` 阻塞',
+          published_at: '2026-12-20T08:00:00Z'
+        },
+        {
+          tag_name: 'v1.0.0',
+          name: 'SiteSign v1.0.0',
+          body: '### Added\n- 极早版本不应在本次跨级历史中出现',
+          published_at: '2026-01-01T08:00:00Z'
+        }
+      ])
       return
     }
 

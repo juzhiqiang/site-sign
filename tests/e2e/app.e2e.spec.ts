@@ -1574,7 +1574,14 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
       timeout: 10_000
     })
     await expect(mainPage.getByTestId('banner-app-update')).toBeVisible()
-    await expect(mainPage.getByTestId('update-release-notes')).toContainText('GitHub Releases')
+    const notesBox = mainPage.getByTestId('update-release-notes')
+    await expect(notesBox).toContainText('新增功能')
+    await expect(notesBox).toContainText('GitHub Releases')
+    await expect(notesBox).not.toContainText('###')
+    await expect(notesBox).not.toContainText('**')
+    await expect(mainPage.getByTestId('release-intermediate-header')).toContainText('中间 1 个版本')
+    await expect(mainPage.getByTestId('release-entry-9.9.8')).toContainText('中间版本修复')
+    await expect(notesBox).not.toContainText('极早版本不应在本次跨级历史中出现')
 
     await mainPage.getByTestId('btn-download-update').click()
     await expect(mainPage.getByTestId('update-status-badge')).toContainText('v9.9.9 已就绪', {

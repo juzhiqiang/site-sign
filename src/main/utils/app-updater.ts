@@ -2,12 +2,14 @@ import fs from 'fs'
 import fsPromises from 'fs/promises'
 import path from 'path'
 import { app, shell } from 'electron'
-import type { AppUpdateState } from '../../shared/types'
+import type { AppUpdateState, UpdateReleaseEntry } from '../../shared/types'
 import {
   compareSemver,
+  deriveReleasesListApiUrl,
   extractInstallerVersionFromFileName,
   GITHUB_LATEST_RELEASE_API_URL,
   GITHUB_RELEASES_PAGE_URL,
+  hasPotentialIntermediateReleases,
   isNewerVersion,
   isTrustedUpdateUrl,
   normalizeVersionString,
@@ -148,7 +150,8 @@ export class AppUpdater {
   getState(): AppUpdateState {
     return {
       ...this.state,
-      asset: this.state.asset ? { ...this.state.asset } : undefined
+      asset: this.state.asset ? { ...this.state.asset } : undefined,
+      releaseHistory: this.state.releaseHistory?.map((entry) => ({ ...entry }))
     }
   }
 
@@ -337,6 +340,60 @@ export class AppUpdater {
     })
   }
 
+  private async fetchReleaseHistoryBetween(
+    latestEntry: UpdateReleaseEntry
+  ): Promise<UpdateReleaseEntry[]> {
+    if (!hasPotentialIntermediateReleases(this.currentVersion, latestEntry.version)) {
+      return [latestEntry]
+    }
+    const listUrl = deriveReleasesListApiUrl(this.apiUrl)
+    if (!listUrl) {
+      return [latestEntry]
+    }
+
+    try {
+      const res = await this.fetchFn(listUrl, {
+        method: 'GET',
+        signal: AbortSignal.timeout(8_000),
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'User-Agent': `SiteSign-Updater/${this.currentVersion}`
+        }
+      })
+      if (!res.ok) return [latestEntry]
+      const list = (await res.json()) as unknown
+      if (!Array.isArray(list)) return [latestEntry]
+
+      const includePrerelease = Boolean(parseSemver(latestEntry.version)?.prerelease.length)
+      const byVersion = new Map<string, UpdateReleaseEntry>([[latestEntry.version, latestEntry]])
+
+      for (const item of list) {
+        if (!item || typeof item !== 'object') continue
+        const rel = item as GithubReleaseResponse
+        if (rel.draft) continue
+        if (rel.prerelease && !includePrerelease) continue
+        const ver = normalizeVersionString((rel.tag_name || '').trim())
+        if (!ver || !parseSemver(ver)) continue
+        if (compareSemver(ver, this.currentVersion) <= 0) continue
+        if (compareSemver(ver, latestEntry.version) > 0) continue
+        if (byVersion.has(ver)) continue
+
+        byVersion.set(ver, {
+          version: ver,
+          name: (rel.name || `SiteSign v${ver}`).trim(),
+          publishedAt: rel.published_at,
+          notes: sanitizeReleaseNotes(rel.body)
+        })
+      }
+
+      return [...byVersion.values()]
+        .sort((a, b) => compareSemver(b.version, a.version))
+        .slice(0, 20)
+    } catch {
+      return [latestEntry]
+    }
+  }
+
   async checkForUpdates(options?: { silent?: boolean }): Promise<AppUpdateState> {
     if (this.state.status === 'checking' || this.state.status === 'downloading') {
       return this.getState()
@@ -435,13 +492,24 @@ export class AppUpdater {
       await this.cleanupStaleInstallersAsync({
         keepFileName: existingDownloadedPath ? path.basename(existingDownloadedPath) : undefined
       })
+      const releaseName = (data.name || `SiteSign v${latestVersion}`).trim()
+      const releaseNotes = sanitizeReleaseNotes(data.body)
+      const latestEntry: UpdateReleaseEntry = {
+        version: latestVersion,
+        name: releaseName,
+        publishedAt: data.published_at,
+        notes: releaseNotes
+      }
+      const releaseHistory = await this.fetchReleaseHistoryBetween(latestEntry)
+
       return this.setState({
         status: existingDownloadedPath ? 'downloaded' : 'available',
         currentVersion: this.currentVersion,
         latestVersion,
         releaseUrl,
-        releaseName: (data.name || `SiteSign v${latestVersion}`).trim(),
-        releaseNotes: sanitizeReleaseNotes(data.body),
+        releaseName,
+        releaseNotes,
+        releaseHistory,
         publishedAt: data.published_at,
         asset,
         downloadedBytes: existingDownloadedPath ? asset?.size : undefined,

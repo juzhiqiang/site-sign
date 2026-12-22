@@ -19,8 +19,10 @@ vi.mock('electron', () => ({
 
 import {
   compareSemver,
+  deriveReleasesListApiUrl,
   extractInstallerVersionFromFileName,
   formatBytes,
+  hasPotentialIntermediateReleases,
   isNewerVersion,
   isTrustedUpdateUrl,
   selectReleaseAssetForPlatform
@@ -420,5 +422,142 @@ describe('AppUpdater check, download, cancel, and install workflow', () => {
     expect(fs.existsSync(olderCached)).toBe(false)
     expect(fs.existsSync(evenOlder)).toBe(false)
     expect(fs.existsSync(keepJson)).toBe(true)
+  })
+
+  it('collects all intermediate releases between currentVersion and latestVersion ordered newest-first', async () => {
+    expect(
+      deriveReleasesListApiUrl('https://api.github.com/repos/juzhiqiang/site-sign/releases/latest')
+    ).toBe('https://api.github.com/repos/juzhiqiang/site-sign/releases?per_page=30')
+    expect(hasPotentialIntermediateReleases('1.8.3', '1.8.4')).toBe(false)
+    expect(hasPotentialIntermediateReleases('1.8.2', '1.8.4')).toBe(true)
+    expect(hasPotentialIntermediateReleases('1.7.2', '1.8.0')).toBe(true)
+
+    const dir = makeTempDir()
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('/releases/latest')) {
+        return new Response(
+          JSON.stringify({
+            tag_name: 'v1.9.0',
+            name: 'SiteSign v1.9.0',
+            html_url: 'https://github.com/juzhiqiang/site-sign/releases/tag/v1.9.0',
+            body: '### Added\n- 最新功能 1.9.0',
+            published_at: '2026-12-22T08:00:00Z',
+            assets: []
+          }),
+          { status: 200 }
+        )
+      }
+      if (url.includes('/releases?per_page=')) {
+        return new Response(
+          JSON.stringify([
+            {
+              tag_name: 'v1.9.0',
+              name: 'SiteSign v1.9.0',
+              body: '### Added\n- 最新功能 1.9.0',
+              published_at: '2026-12-22T08:00:00Z'
+            },
+            {
+              tag_name: 'v1.9.0-beta.1',
+              name: 'Beta',
+              prerelease: true,
+              body: 'beta'
+            },
+            {
+              tag_name: 'v1.8.5',
+              name: 'Draft',
+              draft: true,
+              body: 'draft'
+            },
+            {
+              tag_name: 'v1.8.0',
+              name: 'SiteSign v1.8.0',
+              body: '### Changed\n- 中间大版本 1.8.0',
+              published_at: '2026-12-17T08:00:00Z'
+            },
+            {
+              tag_name: 'v1.7.2',
+              name: 'SiteSign v1.7.2',
+              body: '### Fixed\n- 中间修复 1.7.2',
+              published_at: '2026-12-16T08:00:00Z'
+            },
+            {
+              tag_name: 'v1.7.0',
+              name: 'SiteSign v1.7.0',
+              body: '### Added\n- 当前版本，不应出现',
+              published_at: '2026-12-15T08:00:00Z'
+            },
+            {
+              tag_name: 'v1.6.0',
+              name: 'SiteSign v1.6.0',
+              body: '### Added\n- 更早版本，不应出现'
+            }
+          ]),
+          { status: 200 }
+        )
+      }
+      return new Response('not found', { status: 404 })
+    })
+
+    const updater = new AppUpdater({
+      currentVersion: '1.7.0',
+      updatesDir: dir,
+      fetchFn: fetchMock as unknown as typeof fetch,
+      onChange: vi.fn()
+    })
+
+    const state = await updater.checkForUpdates()
+    expect(state.status).toBe('available')
+    expect(state.releaseHistory?.map((r) => r.version)).toEqual(['1.9.0', '1.8.0', '1.7.2'])
+    expect(state.releaseHistory?.[1].notes).toContain('中间大版本 1.8.0')
+    expect(state.releaseHistory?.[2].notes).toContain('中间修复 1.7.2')
+  })
+
+  it('skips extra releases list fetch for adjacent single-patch updates and falls back cleanly on list errors', async () => {
+    const dir = makeTempDir()
+    const singlePatchFetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          tag_name: 'v1.8.4',
+          name: 'SiteSign v1.8.4',
+          body: '### Fixed\n- 托盘退出修复',
+          published_at: '2026-12-22T08:00:00Z',
+          assets: []
+        }),
+        { status: 200 }
+      )
+    )
+    const updaterA = new AppUpdater({
+      currentVersion: '1.8.3',
+      updatesDir: dir,
+      fetchFn: singlePatchFetch as unknown as typeof fetch,
+      onChange: vi.fn()
+    })
+    const stateA = await updaterA.checkForUpdates()
+    expect(singlePatchFetch).toHaveBeenCalledTimes(1)
+    expect(stateA.releaseHistory?.map((r) => r.version)).toEqual(['1.8.4'])
+
+    const listFailingFetch = vi.fn(async (url: string) => {
+      if (url.includes('/releases/latest')) {
+        return new Response(
+          JSON.stringify({
+            tag_name: 'v2.0.0',
+            name: 'SiteSign v2.0.0',
+            body: '### Added\n- 2.0 升级',
+            assets: []
+          }),
+          { status: 200 }
+        )
+      }
+      return new Response('rate limited', { status: 403 })
+    })
+    const updaterB = new AppUpdater({
+      currentVersion: '1.8.0',
+      updatesDir: dir,
+      fetchFn: listFailingFetch as unknown as typeof fetch,
+      onChange: vi.fn()
+    })
+    const stateB = await updaterB.checkForUpdates()
+    expect(stateB.status).toBe('available')
+    expect(stateB.releaseHistory?.map((r) => r.version)).toEqual(['2.0.0'])
   })
 })

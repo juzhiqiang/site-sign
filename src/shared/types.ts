@@ -416,6 +416,13 @@ export interface UpdateAssetInfo {
   kind: 'nsis' | 'portable' | 'dmg' | 'appimage' | 'deb' | 'other'
 }
 
+export interface UpdateReleaseEntry {
+  version: string
+  name: string
+  publishedAt?: string
+  notes: string
+}
+
 export interface AppUpdateState {
   status: UpdateStatus
   currentVersion: string
@@ -423,6 +430,8 @@ export interface AppUpdateState {
   releaseUrl?: string
   releaseName?: string
   releaseNotes?: string
+  /** Ordered newest-first list of releases newer than currentVersion (latest + intermediate versions) */
+  releaseHistory?: UpdateReleaseEntry[]
   publishedAt?: string
   asset?: UpdateAssetInfo
   downloadedBytes?: number

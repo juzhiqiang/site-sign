@@ -95,7 +95,11 @@ export const ActionBanner = memo(function ActionBanner({
                 ? `正在下载新版本 v${update.latestVersion} (${update.progressPercent ?? 0}%)...`
                 : update.status === 'downloaded'
                   ? `新版本 v${update.latestVersion} 已下载完成，可直接启动安装（原有配置与登录态自动保留）。`
-                  : `发现新版本 v${update.latestVersion}（当前 v${update.currentVersion}），可应用内直接下载更新。`}
+                  : `发现新版本 v${update.latestVersion}（当前 v${update.currentVersion}${
+                      update.releaseHistory && update.releaseHistory.length > 1
+                        ? `，含 ${update.releaseHistory.length} 个版本更新`
+                        : ''
+                    }），可应用内直接下载更新。`}
             </span>
           </div>
           <div className="banner-actions">

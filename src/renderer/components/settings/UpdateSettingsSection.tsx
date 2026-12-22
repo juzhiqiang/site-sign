@@ -1,6 +1,7 @@
 import { Download, ExternalLink, FolderOpen, RefreshCw, Sparkles, X } from 'lucide-react'
 import { formatBytes } from '../../../shared/update-utils'
 import type { AppSettings, AppUpdateState } from '../../../shared/types'
+import { ReleaseNotesView } from './ReleaseNotesView'
 import { SettingsSectionCard, SettingToggleRow } from './SettingRow'
 import { matchesSettingsQuery } from './settings-search'
 
@@ -201,10 +202,12 @@ export function UpdateSettingsSection({
                     )}
                   </div>
 
-                  {update.releaseNotes && (
-                    <pre className="update-release-notes" data-testid="update-release-notes">
-                      {update.releaseNotes}
-                    </pre>
+                  {(update.releaseNotes || (update.releaseHistory && update.releaseHistory.length > 0)) && (
+                    <ReleaseNotesView
+                      releaseNotes={update.releaseNotes}
+                      releaseHistory={update.releaseHistory}
+                      currentVersion={update.currentVersion}
+                    />
                   )}
 
                   {isDownloading && (

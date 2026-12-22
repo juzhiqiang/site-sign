@@ -66,6 +66,44 @@ export function isNewerVersion(candidate: string, current: string): boolean {
   return compareSemver(candidate, current) > 0
 }
 
+/**
+ * Returns true if there could be intermediate stable releases strictly between
+ * `currentVersion` and `latestVersion` (returns false for adjacent single-patch bumps like 1.8.3 -> 1.8.4).
+ */
+export function hasPotentialIntermediateReleases(
+  currentVersion: string,
+  latestVersion: string
+): boolean {
+  const cur = parseSemver(currentVersion)
+  const lat = parseSemver(latestVersion)
+  if (!cur || !lat || compareSemver(latestVersion, currentVersion) <= 0) return false
+  if (
+    cur.major === lat.major &&
+    cur.minor === lat.minor &&
+    lat.patch === cur.patch + 1 &&
+    cur.prerelease.length === 0 &&
+    lat.prerelease.length === 0
+  ) {
+    return false
+  }
+  return true
+}
+
+/**
+ * Derives the GitHub Releases list endpoint (`/releases?per_page=30`) from a `/releases/latest` URL.
+ */
+export function deriveReleasesListApiUrl(latestApiUrl: string): string | null {
+  try {
+    const parsed = new URL((latestApiUrl || '').trim())
+    if (!/\/releases\/latest\/?$/i.test(parsed.pathname)) return null
+    parsed.pathname = parsed.pathname.replace(/\/releases\/latest\/?$/i, '/releases')
+    parsed.searchParams.set('per_page', '30')
+    return parsed.toString()
+  } catch {
+    return null
+  }
+}
+
 const SITESIGN_INSTALLER_RE =
   /^sitesign-v?(\d+\.\d+\.\d+(?:-(?:alpha|beta|rc|pre|preview|next|canary)(?:\.[0-9a-z]+)*)?)(?:[-._].*)?\.(?:exe|dmg|appimage|deb)$/i
 
