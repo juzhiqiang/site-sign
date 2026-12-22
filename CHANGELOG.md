@@ -2,6 +2,13 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.12.0] - 2026-12-23
+
+### Added
+- **内置浏览器工具栏新增一键「自动登录」与即时中止能力**：
+  - 新增 [embedded-browser-login.ts](src/main/engine/embedded-browser-login.ts) 并在 [embedded-browser.ts](src/main/engine/embedded-browser.ts) 集成 `autoLoginActiveTab()` / `cancelAutoLogin()`：将当前 `WebContentsView` 无缝适配至现有 `performOAuthLogin`、`performPasswordLogin` 与 Cloudflare 过盾逻辑，完整复用协议框勾选、折叠账密展开、OAuth 弹窗授权及主进程密码解密（严禁向渲染进程暴露密码）；
+  - 新增 `EMBEDDED_BROWSER_AUTO_LOGIN` IPC 通道（[ipc.ts](src/shared/ipc.ts)、[register-handlers.ts](src/main/ipc/register-handlers.ts)）及 [EmbeddedBrowserView.tsx](src/renderer/components/EmbeddedBrowserView.tsx) 工具栏「自动登录 / 停止登录」按钮与状态提示条，仅对非纯手动站点显示，并在切换标签或关闭浏览器时自动中止在途登录。
+
 ## [1.11.0] - 2026-12-22
 
 ### Added
