@@ -2,6 +2,14 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.11.0] - 2026-12-22
+
+### Added
+- **新增全局 AI 提示词库（Prompt Vault）与站点关联提示词管理**：
+  - **独立原子存储与安全契约（[types.ts](src/shared/types.ts)、[prompt-utils.ts](src/shared/prompt-utils.ts)、[repository.ts](src/main/storage/repository.ts)）**：提示词作为独立于站点的全局实体持久化在 `<dataDir>/prompts.json`（沿用临时文件原子替换与 `.bak` 损坏恢复机制），支持标题、正文、多标签、置顶与可选 `siteId` 关联；删除关联站点时自动保留提示词并解除关联，防止误删；
+  - **侧边栏独立「提示词库」视图（[PromptsView.tsx](src/renderer/components/prompts/PromptsView.tsx)、[PromptEditorDialog.tsx](src/renderer/components/prompts/PromptEditorDialog.tsx)、[prompts.css](src/renderer/styles/prompts.css)）**：左侧导航新增懒加载「提示词库」入口与顶栏「新建提示词」按钮，提供 `Ctrl+K` 全文搜索、范围（全部/全局通用/已置顶）与标签胶囊筛选、置顶切换及醒目的一键复制（带「已复制」状态反馈）；
+  - **站点编辑抽屉联动、搜索与完整备份迁移（[SiteDrawer.tsx](src/renderer/components/site-drawer/SiteDrawer.tsx)、[SitesWorkspace.tsx](src/renderer/components/sites/SitesWorkspace.tsx)、[backup-utils.ts](src/shared/backup-utils.ts)）**：编辑站点抽屉底部新增可折叠「关联提示词」分区，支持一键复制与快捷新增；站点工作台 `Ctrl+K` 可检索关联提示词内容；完整备份导出、导入预览、冲突策略与迁移前检查点回滚全面覆盖 `prompts.json`。
+
 ## [1.10.0] - 2026-12-22
 
 ### Added
