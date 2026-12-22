@@ -2,6 +2,13 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.9.0] - 2026-12-22
+
+### Added
+- **更新说明可读排版渲染与跨版本中间历史汇总**：
+  - 新增纯离线、零外链依赖的安全 Markdown 解析器 [release-notes-parser.ts](src/shared/release-notes-parser.ts) 与展示组件 [ReleaseNotesView.tsx](src/renderer/components/settings/ReleaseNotesView.tsx)，将 GitHub Releases 更新日志中的 `### Added / Fixed / Changed` 标题自动本地化为中文分区标题，并将嵌套列表、加粗、行内代码与相对/外链文本渲染为清晰可读的界面元素（不再直接暴露原始 Markdown 语法）；
+  - 在 [app-updater.ts](src/main/utils/app-updater.ts) 与 [update-utils.ts](src/shared/update-utils.ts) 中新增跨版本历史汇总：当用户跳过多个版本升级时，自动补充拉取 `/releases` 列表并筛选出 `当前版本 < v <= 最新版本` 的全部正式中间版本（过滤草稿与预发布、按新到旧排序），在 [UpdateSettingsSection.tsx](src/renderer/components/settings/UpdateSettingsSection.tsx) 与 [ActionBanner.tsx](src/renderer/components/ActionBanner.tsx) 中完整呈现最新版本及全部中间版本的历史更新记录；单补丁相邻升级自动跳过多余列表请求且在接口受限时优雅降级。
+
 ## [1.8.4] - 2026-12-22
 
 ### Fixed

@@ -1,6 +1,6 @@
 {
   "name": "site-sign",
-  "version": "1.8.4",
+  "version": "1.9.0",
   "description": "SiteSign Electron automated daily check-in desktop console",
   "homepage": "https://github.com/juzhiqiang/site-sign",
   "author": "SiteSign Contributors",
