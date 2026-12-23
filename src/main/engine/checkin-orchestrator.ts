@@ -785,7 +785,7 @@ export class CheckinOrchestrator {
         runnableTasks.push(task)
       }
 
-      // 1. Launch Stage-0 OAuth pre-flight checks in background without blocking independent password/HTTP tasks
+      // Start provider pre-flight before dispatch. Waiting tasks don't reserve an execution slot.
       const { providerValidity, providerPromises } = this.startPreflightChecks({
         runnableTasks,
         trigger,
@@ -833,7 +833,12 @@ export class CheckinOrchestrator {
           ? (task) => (this.isTaskHttpFastPathEligible(task) ? 'http' : 'browser')
           : undefined,
         laneLimits: isBatchTrigger ? { http: 16, browser: browserConcurrency } : undefined,
-        shouldPauseDispatch: () => Boolean(this.activeRun.cfManualSiteId),
+        getPrerequisite: (task) => {
+          const provider = task.effectiveAuthType
+          return provider === 'linuxdo' || provider === 'github'
+            ? providerPromises.get(provider)
+            : undefined
+        },
         signal,
         worker: async (task): Promise<SiteRunResult | undefined> => {
           const { site, account, effectiveAuthType, ledgerKey, displayName } = task
@@ -925,7 +930,8 @@ export class CheckinOrchestrator {
               : undefined
 
           const shouldDeferManual =
-            isBatchTrigger && (site.challenge?.deferToManualQueue ?? settings.deferCfToManualQueue)
+            isBatchTrigger &&
+            (settings.deferCfToManualQueue || site.challenge?.deferToManualQueue === true)
 
           let result: SiteRunResult
           const shouldReconcile =
@@ -1041,7 +1047,7 @@ export class CheckinOrchestrator {
 
           if (
             result.status === 'need_manual' ||
-            (shouldReconcile && result.status === 'interrupted')
+            (result.status === 'interrupted' && (shouldReconcile || result.deferredUrl))
           ) {
             const item: ManualQueueItem = {
               siteId: site.id,

@@ -62,6 +62,9 @@ import { detectNeedsLogin, performOAuthLogin, performPasswordLogin } from './sit
 
 export { matchPostClickKeyword }
 
+const BROWSER_STALL_TIMEOUT_MS = 90_000
+const BROWSER_CLEANUP_TIMEOUT_MS = 8_000
+
 class DeferredManualChallengeError extends Error {
   readonly reason: string
   readonly url: string
@@ -135,9 +138,11 @@ export class SiteExecutor {
 
     const displayName = ctx.account ? `${ctx.site.name} (${ctx.account.label})` : ctx.site.name
     let executionSettled = false
+    let onBrowserProgress: (() => void) | undefined
 
     const pushLog = (level: StepLogEntry['level'], phase: SiteRunStatus, message: string): void => {
       if (executionSettled) return
+      onBrowserProgress?.()
       const entry: StepLogEntry = {
         timestamp: new Date().toISOString(),
         level,
@@ -200,8 +205,8 @@ export class SiteExecutor {
       }
     }
 
-    const { settings, signal } = ctx
-    if (signal.aborted) {
+    const { settings, signal: runSignal } = ctx
+    if (runSignal.aborted) {
       updateStatus('cancelled', '已取消本次签到')
       return finish('cancelled', '已取消本次签到')
     }
@@ -224,10 +229,10 @@ export class SiteExecutor {
             targetUrl,
             verify,
             ctx.cachedNewApiUserId,
-            signal
+            runSignal
           )
         } catch (err) {
-          if (signal.aborted || (err instanceof Error && err.message === 'CANCELLED')) {
+          if (runSignal.aborted || (err instanceof Error && err.message === 'CANCELLED')) {
             updateStatus('cancelled', '已取消本次签到')
             return finish('cancelled', '已取消本次签到')
           }
@@ -284,7 +289,7 @@ export class SiteExecutor {
         cachedNewApiUserId: ctx.cachedNewApiUserId,
         updateStatus,
         pushLog,
-        signal,
+        signal: runSignal,
         onBalanceBaseline: ctx.onBalanceBaseline
       })
       if (directResult) {
@@ -325,7 +330,7 @@ export class SiteExecutor {
         allowFallbackOnAuthOrChallenge: true,
         updateStatus,
         pushLog,
-        signal,
+        signal: runSignal,
         onBalanceBaseline: ctx.onBalanceBaseline
       })
       if (learnedResult) {
@@ -338,11 +343,19 @@ export class SiteExecutor {
       ctx.onLearnedFastPathInvalidated?.()
     }
 
-    if (signal.aborted) return finish('cancelled', '已取消本次签到')
+    if (runSignal.aborted) return finish('cancelled', '已取消本次签到')
 
     const showVisible = Boolean(settings.showRunnerWindowAlways || ctx.forceVisible)
     const lease = this.runner.acquireWindow(partition, showVisible)
     const { win } = lease
+    const stalled = new AbortController()
+    const signal = AbortSignal.any([runSignal, stalled.signal])
+    let stallBudgetMs = BROWSER_STALL_TIMEOUT_MS
+    let stallTimer: ReturnType<typeof setTimeout> | undefined
+    const refreshStallTimer = (): void => {
+      clearTimeout(stallTimer)
+      if (!signal.aborted) stallTimer = setTimeout(() => stalled.abort(), stallBudgetMs)
+    }
 
     const waitCf = async (targetWin: BrowserWindow, stageLabel: string): Promise<void> => {
       if (signal.aborted) throw new Error('CANCELLED')
@@ -356,10 +369,12 @@ export class SiteExecutor {
         alwaysShowWindow: showVisible,
         signal,
         onWaiting: (reason) => {
+          stallBudgetMs = Math.max(BROWSER_STALL_TIMEOUT_MS, (softTimeoutSeconds + 5) * 1000)
           updateStatus('cf_waiting', `${stageLabel}: ${reason}，静默等待通过`)
         },
         onManualRequired: (reason) => {
           if (executionSettled || signal.aborted) return
+          stallBudgetMs = Math.max(BROWSER_STALL_TIMEOUT_MS, (hardTimeoutSeconds + 5) * 1000)
           updateStatus('cf_manual_required', `${stageLabel}: ${reason}，已弹出窗口等待确认`)
           ctx.onCfManualRequired(effectiveSite, reason)
         },
@@ -372,6 +387,8 @@ export class SiteExecutor {
         }
       })
 
+      stallBudgetMs = BROWSER_STALL_TIMEOUT_MS
+      refreshStallTimer()
       if (signal.aborted) throw new Error('CANCELLED')
       if (res.deferredToManualQueue) {
         throw new DeferredManualChallengeError(
@@ -672,8 +689,11 @@ export class SiteExecutor {
             click: async (sel, text) => {
               if (signal.aborted) throw new Error('CANCELLED')
               await startTransientTextObserver(win, { preserveExisting: true })
+              if (signal.aborted) throw new Error('CANCELLED')
+              const priorSubmission = submissionStarted
+              submissionStarted = true
               const result = await clickBySelectorOrText(win, sel, text)
-              submissionStarted ||= result.clicked
+              submissionStarted = priorSubmission || result.clicked
               return result
             },
             extractText: (sel, regex) => extractTextFromSelector(win, sel, regex),
@@ -901,12 +921,15 @@ export class SiteExecutor {
 
           if (signal.aborted) throw new Error('CANCELLED')
 
+          const priorSubmission = submissionStarted
+          submissionStarted = true
           clickResult = await clickBySelectorOrText(
             win,
             effectiveSite.checkinRule.buttonSelector,
             effectiveSite.checkinRule.buttonText || '签到',
             { excludeTexts: effectiveSite.checkinRule.alreadySignedKeywords }
           )
+          submissionStarted = priorSubmission || clickResult.clicked
           if (clickResult.clicked) break
 
           if (
@@ -1015,7 +1038,6 @@ export class SiteExecutor {
         }
 
         const deliveryNote = clickResult.delivery === 'dom-fallback' ? '（DOM 触发）' : ''
-        submissionStarted = true
         pushLog(
           'info',
           'checking_in',
@@ -1175,25 +1197,47 @@ export class SiteExecutor {
     }
 
     let outcome: SiteRunResult
+    onBrowserProgress = refreshStallTimer
+    refreshStallTimer()
     try {
       outcome = await raceWithAbort(executeInWindow(), signal, stopWindow)
     } catch (err) {
+      const pendingBalance =
+        submissionStarted && effectiveSite.verify?.enabled && balanceBefore !== undefined
+          ? computeBalanceDelta(balanceBefore, undefined, effectiveSite.verify).snapshot
+          : undefined
       if (err instanceof DeferredManualChallengeError) {
         const msg = `已转入手工待办队列: ${err.reason}`
-        updateStatus('need_manual', msg)
-        outcome = finish('need_manual', msg, {
+        const status = submissionStarted ? 'interrupted' : 'need_manual'
+        updateStatus(status, msg)
+        outcome = finish(status, msg, {
+          balance: pendingBalance,
+          verification: submissionStarted ? 'passive_unverified' : undefined,
           deferredUrl: err.url,
           deferredPartition: partition
         })
       } else {
         const msg = err instanceof Error ? err.message : String(err)
-        if (msg === 'CANCELLED' || signal.aborted) {
+        if (stalled.signal.aborted) {
+          const status = submissionStarted ? 'interrupted' : 'failed'
+          const message = submissionStarted
+            ? '站点页面长时间无响应，签到结果待确认'
+            : '站点页面长时间无响应，已停止本次签到'
+          updateStatus(status, message)
+          outcome = finish(status, message, {
+            balance: pendingBalance,
+            verification: submissionStarted ? 'passive_unverified' : undefined,
+            deferredUrl: submissionStarted ? targetUrl : undefined,
+            deferredPartition: submissionStarted ? partition : undefined
+          })
+        } else if (msg === 'CANCELLED' || signal.aborted) {
           const status = submissionStarted ? 'interrupted' : 'cancelled'
           const message = submissionStarted
             ? '操作已发起后取消，结果未知，请先确认站点状态'
             : '已取消本次签到'
           updateStatus(status, message)
           outcome = finish(status, message, {
+            balance: pendingBalance,
             verification: submissionStarted ? 'passive_unverified' : undefined
           })
         } else {
@@ -1205,7 +1249,7 @@ export class SiteExecutor {
       executionSettled = true
     }
 
-    try {
+    const collectDiagnostics = async (): Promise<void> => {
       if (
         outcome.status === 'success' &&
         effectiveSite.checkinRule.mode === 'click' &&
@@ -1214,10 +1258,12 @@ export class SiteExecutor {
         !effectiveSite.rules?.rewardOnLogin
       ) {
         const recorded = await readRecordedCheckinRequests(win)
+        if (signal.aborted) return
         const learned = selectLearnedFastPathFromRequests(effectiveSite, recorded)
         if (learned) {
           if (learned.extractNewApiUserHeader && ctx.onNewApiUserIdDiscovered) {
             const uid = await extractNewApiUserIdFromWindow(win)
+            if (signal.aborted) return
             if (uid) ctx.onNewApiUserIdDiscovered(uid)
           }
           ctx.onLearnedFastPathDiscovered(learned)
@@ -1235,6 +1281,7 @@ export class SiteExecutor {
           effectiveSite.verify?.extractNewApiUserHeader)
       ) {
         const discoveredUid = await extractNewApiUserIdFromWindow(win)
+        if (signal.aborted) return
         if (discoveredUid) {
           ctx.onNewApiUserIdDiscovered(discoveredUid)
         }
@@ -1242,12 +1289,27 @@ export class SiteExecutor {
       if (outcome.status === 'failed' && !outcome.evidence) {
         const targetWin = this.runner.getActivePopupFor(win) ?? win
         const evidence = await captureFailureEvidence(targetWin, ctx.evidenceDir, ctx.site.id)
+        if (signal.aborted) return
         if (evidence) {
           outcome = { ...outcome, evidence }
         }
       }
+    }
+    try {
+      if (!signal.aborted) {
+        stallBudgetMs = BROWSER_CLEANUP_TIMEOUT_MS
+        refreshStallTimer()
+        await raceWithAbort(collectDiagnostics(), signal)
+      }
+    } catch (error) {
+      if (!signal.aborted) throw error
     } finally {
-      this.runner.releaseWindow(lease, settings.showRunnerWindowAlways)
+      clearTimeout(stallTimer)
+      try {
+        if (stalled.signal.aborted && !win.isDestroyed()) win.destroy()
+      } finally {
+        this.runner.releaseWindow(lease, settings.showRunnerWindowAlways)
+      }
     }
 
     return outcome

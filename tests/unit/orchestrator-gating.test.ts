@@ -31,6 +31,83 @@ afterEach(() => {
 })
 
 describe('CheckinOrchestrator pre-flight auth gating', () => {
+  it.each([true, false])(
+    'keeps other sites moving with a manual verification task (global defer: %s)',
+    async (deferCfToManualQueue) => {
+      const repo = makeRepo()
+      repo.updateSettings({ batchConcurrency: deferCfToManualQueue ? 1 : 2, deferCfToManualQueue })
+      const sites = ['manual', 'first', 'second'].map((name) =>
+        repo.upsertSite({
+          name,
+          siteUrl: `https://${name}.example.com`,
+          authType: 'password',
+          enabled: true,
+          loginRule: {},
+          checkinRule: { mode: 'click', successKeywords: [], alreadySignedKeywords: [] },
+          challenge: { softTimeoutSeconds: 4, deferToManualQueue: false }
+        })
+      )
+      const states = {
+        linuxdo: { provider: 'linuxdo', status: 'unknown' },
+        github: { provider: 'github', status: 'unknown' }
+      } as const
+      let dismissManual!: () => void
+      const manualDismissed = new Promise<void>((resolve) => {
+        dismissManual = resolve
+      })
+      const executed: string[] = []
+      const orchestrator = new CheckinOrchestrator({
+        repo,
+        identity: {
+          checkProvider: async (provider) => states[provider],
+          getStates: () => states,
+          markUnauthenticated: (provider) => states[provider]
+        },
+        runner: {
+          executeAutoSite: async (ctx) => {
+            const manual = ctx.site.id === sites[0].id
+            executed.push(ctx.site.id)
+            if (manual && !ctx.deferToManualQueue) {
+              ctx.onCfManualRequired(ctx.site, '需要人工验证')
+              await manualDismissed
+            }
+            const now = new Date().toISOString()
+            return {
+              siteId: ctx.site.id,
+              siteName: ctx.site.name,
+              authType: ctx.site.authType,
+              status: manual ? 'need_manual' : 'success',
+              message: '',
+              startedAt: now,
+              finishedAt: now,
+              durationMs: 1,
+              logs: []
+            }
+          }
+        },
+        emit: () => {}
+      })
+
+      const pending = orchestrator.runAll('manual_all')
+      let run
+      try {
+        await vi.waitFor(() => expect(executed).toContain(sites[2].id), { timeout: 500 })
+        expect(orchestrator.getActiveRun().cfManualSiteId).toBe(
+          deferCfToManualQueue ? undefined : sites[0].id
+        )
+      } finally {
+        dismissManual()
+        run = await pending
+      }
+      expect(run?.results.map((result) => result.status)).toEqual([
+        'need_manual',
+        'success',
+        'success'
+      ])
+      expect(repo.getRecoveryState()?.manualQueue.map((item) => item.siteId)).toEqual([sites[0].id])
+    }
+  )
+
   it('skips linuxdo-dependent sites without running them when Linux.do is logged out, while still running password & github sites', async () => {
     const repo = makeRepo()
 
@@ -130,7 +207,8 @@ describe('CheckinOrchestrator pre-flight auth gating', () => {
     // linuxdo site MUST NOT have been executed by runner
     expect(executedSiteIds).not.toContain(linuxdoSite.id)
     // github and password sites MUST have executed independently
-    expect(executedSiteIds).toEqual([githubSite.id, pwdSite.id])
+    expect(executedSiteIds).toHaveLength(2)
+    expect(executedSiteIds).toEqual(expect.arrayContaining([githubSite.id, pwdSite.id]))
 
     const linuxdoRes = run!.results.find((r) => r.siteId === linuxdoSite.id)
     expect(linuxdoRes?.status).toBe('auth_required')
@@ -417,12 +495,12 @@ describe('CheckinOrchestrator pre-flight auth gating', () => {
 
     const active = new Set<string>()
     let maxParallel = 0
-    const overlapped: string[] = []
+    const overlapped: string[][] = []
 
     const runner: SiteRunnerPort = {
       executeAutoSite: vi.fn(async (ctx: SiteExecutionContext): Promise<SiteRunResult> => {
         for (const other of active) {
-          overlapped.push(`${other}+${ctx.site.id}`)
+          overlapped.push([other, ctx.site.id])
         }
         active.add(ctx.site.id)
         maxParallel = Math.max(maxParallel, active.size)
@@ -454,9 +532,7 @@ describe('CheckinOrchestrator pre-flight auth gating', () => {
     expect(run?.results.map((r) => r.siteId)).toEqual([ldSite.id, sameHostPwd.id, ghSite.id])
     expect(maxParallel).toBe(2)
     expect(
-      overlapped.some(
-        (pair) => pair === `${ldSite.id}+${ghSite.id}` || pair === `${ghSite.id}+${ldSite.id}`
-      )
+      overlapped.some((pair) => pair.includes(ghSite.id))
     ).toBe(true)
     expect(
       overlapped.some((pair) => pair.includes(ldSite.id) && pair.includes(sameHostPwd.id))

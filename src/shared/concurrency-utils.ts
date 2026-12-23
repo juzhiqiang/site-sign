@@ -94,11 +94,11 @@ export async function runConflictAwarePool<T, R>(params: {
   getConflictKeys: (item: T) => string[]
   getLane?: (item: T) => string
   laneLimits?: Record<string, number>
-  shouldPauseDispatch?: () => boolean
+  getPrerequisite?: (item: T) => Promise<unknown> | undefined
   signal?: AbortSignal
   worker: (item: T, index: number) => Promise<R>
 }): Promise<Array<R | undefined>> {
-  const { items, getConflictKeys, getLane, laneLimits, shouldPauseDispatch, signal, worker } =
+  const { items, getConflictKeys, getLane, laneLimits, getPrerequisite, signal, worker } =
     params
   const hasLaneLimits = Boolean(getLane && laneLimits)
   const fallbackLimit = Math.max(1, Math.min(4, Math.floor(params.maxConcurrency) || 1))
@@ -116,7 +116,7 @@ export async function runConflictAwarePool<T, R>(params: {
   if (items.length === 0) return results
 
   // Fast path: single-lane concurrency = 1 preserves exact sequential execution without overhead
-  if (!hasLaneLimits && totalLimit === 1) {
+  if (!hasLaneLimits && totalLimit === 1 && !getPrerequisite) {
     for (let i = 0; i < items.length; i += 1) {
       if (signal?.aborted) break
       results[i] = await worker(items[i], i)
@@ -124,14 +124,23 @@ export async function runConflictAwarePool<T, R>(params: {
     return results
   }
 
-  const pending: Array<{ item: T; index: number; keys: string[]; lane: string }> = items.map(
-    (item, index) => ({
+  const pendingPrerequisites = new Map<Promise<unknown>, Promise<void>>()
+  const pending = items.map((item, index) => {
+    const prerequisite = getPrerequisite?.(item)
+    if (prerequisite && !pendingPrerequisites.has(prerequisite)) {
+      const ready = (): void => {
+        pendingPrerequisites.delete(prerequisite)
+      }
+      pendingPrerequisites.set(prerequisite, prerequisite.then(ready, ready))
+    }
+    return {
       item,
       index,
       keys: getConflictKeys(item),
-      lane: getLane ? getLane(item) : 'default'
-    })
-  )
+      lane: getLane ? getLane(item) : 'default',
+      prerequisite
+    }
+  })
   const activeKeys = new Set<string>()
   const activeByLane = new Map<string, number>()
   const running = new Set<Promise<void>>()
@@ -145,6 +154,7 @@ export async function runConflictAwarePool<T, R>(params: {
   const pickNextEligibleIndex = (): number => {
     for (let i = 0; i < pending.length; i += 1) {
       const candidate = pending[i]
+      if (candidate.prerequisite && pendingPrerequisites.has(candidate.prerequisite)) continue
       const laneRunning = activeByLane.get(candidate.lane) ?? 0
       if (laneRunning >= getLimitForLane(candidate.lane)) continue
       if (candidate.keys.every((k) => !activeKeys.has(k))) {
@@ -157,7 +167,6 @@ export async function runConflictAwarePool<T, R>(params: {
   while (pending.length > 0 || running.size > 0) {
     while (running.size < totalLimit && pending.length > 0) {
       if (signal?.aborted) break
-      if (shouldPauseDispatch?.() && running.size > 0) break
       const nextIdx = pickNextEligibleIndex()
       if (nextIdx < 0) break
 
@@ -181,17 +190,26 @@ export async function runConflictAwarePool<T, R>(params: {
       })()
 
       running.add(taskPromise)
-      void taskPromise.finally(() => {
+      const removeTask = (): void => {
         running.delete(taskPromise)
-      })
+      }
+      void taskPromise.then(removeTask, removeTask)
     }
 
-    if (running.size === 0) {
-      // Aborted with remaining pending items
-      break
+    const waitForPrerequisites = !signal?.aborted && pendingPrerequisites.size > 0
+    if (running.size === 0 && !waitForPrerequisites) break
+    const next = Promise.race(
+      waitForPrerequisites ? [...running, ...pendingPrerequisites.values()] : running
+    )
+    if (running.size > 0) {
+      await next
+    } else {
+      try {
+        await raceWithAbort(next, signal)
+      } catch (error) {
+        if (!signal?.aborted) throw error
+      }
     }
-
-    await Promise.race(running)
   }
 
   return results

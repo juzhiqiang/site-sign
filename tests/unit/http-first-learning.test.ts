@@ -211,10 +211,11 @@ describe('HTTP-First Shadow Protocol Learner & Self-Healing Fallback', () => {
     expect(res.status).toBe('success')
   })
 
-  it('runs independent password sites immediately without blocking on slow Linux.do pre-flight check', async () => {
+  it('runs an independent browser task while OAuth pre-flight is still pending with one browser slot', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sitesign-lazy-gate-'))
     tempDirs.push(dir)
     const repo = new AppRepository(dir, { encrypt: (p) => p, decrypt: (p) => p })
+    repo.updateSettings({ batchConcurrency: 1 })
 
     const ldSite = repo.upsertSite({
       name: 'LD站',
@@ -230,10 +231,8 @@ describe('HTTP-First Shadow Protocol Learner & Self-Healing Fallback', () => {
       authType: 'password',
       enabled: true,
       loginRule: { username: 'u', password: 'p' },
-      rules: { directHttpEnabled: true },
       checkinRule: {
-        mode: 'fetch',
-        fetchUrl: '/api/checkin',
+        mode: 'click',
         successKeywords: ['成功'],
         alreadySignedKeywords: []
       }
@@ -287,7 +286,14 @@ describe('HTTP-First Shadow Protocol Learner & Self-Healing Fallback', () => {
       emit: () => {}
     })
 
-    const run = await orchestrator.runAll()
+    const pending = orchestrator.runAll()
+    let run
+    try {
+      await vi.waitFor(() => expect(pwdCompletedWhilePreflightBlocked).toBe(true), { timeout: 500 })
+    } finally {
+      releasePreflight()
+      run = await pending
+    }
     expect(pwdCompletedWhilePreflightBlocked).toBe(true)
     expect(run?.results.map((r) => r.siteId).sort()).toEqual([ldSite.id, pwdSite.id].sort())
   })

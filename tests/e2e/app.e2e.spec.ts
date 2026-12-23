@@ -726,7 +726,13 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
       }
     )
 
-    // 6d. Deferred need_manual queue during batch run (Turnstile defers to manual queue without blocking others)
+    // 6d. A saved site-level false must not override global batch handoff.
+    const previousDefer = await mainPage.evaluate(async () => {
+      const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+      const { settings } = await api.getSnapshot()
+      await api.updateSettings({ deferCfToManualQueue: true })
+      return settings.deferCfToManualQueue
+    })
     const deferCfSite = await mainPage.evaluate(
       async (input: SiteUpsertInput) => {
         const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
@@ -749,7 +755,7 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
         },
         challenge: {
           softTimeoutSeconds: 4,
-          deferToManualQueue: true
+          deferToManualQueue: false
         }
       }
     )
@@ -776,6 +782,13 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     await mainPage.getByTestId('btn-browser-close').click()
     await mainPage.getByTestId('btn-clear-manual-queue').click()
     await expect(mainPage.getByTestId('banner-manual-queue')).toBeHidden()
+    await mainPage.evaluate(
+      (deferCfToManualQueue) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        return api.updateSettings({ deferCfToManualQueue })
+      },
+      previousDefer
+    )
   })
 
   test('7. Real-world heuristics: modal login + terms checkbox + static rule diff, collapsible password accordion, site-side OAuth fault & failure screenshot evidence', async () => {
