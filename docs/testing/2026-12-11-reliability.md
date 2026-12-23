@@ -7,6 +7,7 @@
 | 方向 | 覆盖 | 证据 |
 | --- | --- | --- |
 | 结果可信度 | HTTP 200 业务失败、失败优先、JSON 断言、缺确认、Recipe 无断言、缺余额基线 | result-utils / site-result / recipe-runner / balance-verifier 单测及 maintenance E2E |
+| 签到动作链回放 | 登录前步骤为空时从同页弹窗恢复会话，单次提交并验证余额变化 | site-result 单测及 app 端到端录制回放用例 |
 | 多账号 | A 失败 B 成功不覆盖、按账号每日最新结果/独立连败、只补跑 A | health-utils / orchestrator-recovery 单测及批量 E2E |
 | 存储 | 重试失败、原子顺序、错误形状/损坏文件、有效备份、dirty 状态、新快照排空 | json-store / repository-recovery / repository-flush 单测 |
 | 恢复与取消 | 忙碌后补跑、请求期限/取消、未知 POST 不重复、重启只读核对、人工队列持久化 | scheduler / identity / page-fetch-result / site-result / orchestrator-recovery 单测 |

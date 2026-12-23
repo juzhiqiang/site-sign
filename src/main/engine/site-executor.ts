@@ -594,6 +594,18 @@ export class SiteExecutor {
       }
     }
 
+    const captureBalanceBefore = async (): Promise<void> => {
+      if (!effectiveSite.verify?.enabled) return
+      balanceBefore = await readBalanceFromWindow(win, effectiveSite.verify, signal)
+      if (balanceBefore === undefined) return
+      ctx.onBalanceBaseline?.(balanceBefore)
+      pushLog(
+        'info',
+        'checking_in',
+        `签到前余额快照: ${balanceBefore}${effectiveSite.verify.unitLabel ? ` ${effectiveSite.verify.unitLabel}` : ''}`
+      )
+    }
+
     const executeInWindow = async (): Promise<SiteRunResult> => {
       updateStatus('navigating', `正在访问 ${targetUrl}`)
       await this.runner.navigate(win, targetUrl, undefined, signal)
@@ -608,33 +620,53 @@ export class SiteExecutor {
         failureKeywords: effectiveSite.checkinRule.failureKeywords
       })
 
-      if (effectiveSite.verify?.enabled && !detectNeedsLogin(effectiveSite, page)) {
-        balanceBefore = await readBalanceFromWindow(win, effectiveSite.verify, signal)
-        if (balanceBefore !== undefined) {
-          ctx.onBalanceBaseline?.(balanceBefore)
-          pushLog(
-            'info',
-            'checking_in',
-            `签到前余额快照: ${balanceBefore}${effectiveSite.verify.unitLabel ? ` ${effectiveSite.verify.unitLabel}` : ''}`
-          )
-        }
-      }
+      let needsLogin = detectNeedsLogin(effectiveSite, page)
 
       if (
         effectiveSite.checkinRule.mode === 'steps' ||
         (effectiveSite.steps && effectiveSite.steps.length > 0)
       ) {
         if (!effectiveSite.steps?.length) {
+          if (!needsLogin) await captureBalanceBefore()
           const message = '未配置 Recipe 步骤及最终断言，结果未验证'
           updateStatus('unverified', message)
           return finish('unverified', message, { verification: 'passive_unverified' })
         }
         const recipeManagesAuth = recipeStepsManageAuth(effectiveSite.steps)
+        const requiresFreshLogin = effectiveSite.rules?.requireFreshLogin
+        let needsModalLogin = false
         if (
           !recipeManagesAuth &&
-          (detectNeedsLogin(effectiveSite, page) || effectiveSite.rules?.requireFreshLogin)
+          !needsLogin &&
+          !requiresFreshLogin &&
+          effectiveSite.authType !== 'manual' &&
+          !(effectiveSite.loginRule.loggedInSelector && page.hasLoggedInSelector)
         ) {
-          if (effectiveSite.rules?.requireFreshLogin) {
+          const firstStep = effectiveSite.steps.find((step) => step.type !== 'wait')
+          if (firstStep?.type === 'fill' || (firstStep?.type === 'click' && !firstStep.optional)) {
+            const loginTrigger = await hasVisibleLoginTrigger(win, effectiveSite.authType)
+            needsModalLogin =
+              loginTrigger.found &&
+              !(await isActionTargetMounted(win, {
+                buttonSelector: firstStep.selector,
+                buttonText: firstStep.type === 'click' ? firstStep.text : undefined
+              }))
+            if (needsModalLogin) {
+              pushLog(
+                'info',
+                'logging_in',
+                `签到动作目标未出现，检测到登录入口「${loginTrigger.label ?? '登录'}」，先登录再执行动作链`
+              )
+            }
+          }
+        }
+
+        if (!needsLogin && (!needsModalLogin || effectiveSite.rules?.rewardOnLogin)) {
+          await captureBalanceBefore()
+        }
+
+        if (!recipeManagesAuth && (needsLogin || requiresFreshLogin || needsModalLogin)) {
+          if (requiresFreshLogin) {
             await performLogout()
           }
           const authOutcome = await performActiveLogin()
@@ -672,6 +704,9 @@ export class SiteExecutor {
             await waitCf(win, '加载签到页')
           }
           await smartSettleWait(effectiveSite.checkinRule.settleDelayMs)
+          if (balanceBefore === undefined && !effectiveSite.rules?.rewardOnLogin) {
+            await captureBalanceBefore()
+          }
         }
 
         await startTransientTextObserver(win)
@@ -732,11 +767,21 @@ export class SiteExecutor {
           updateStatus('auth_required', recipeRes.message)
           return finish('auth_required', recipeRes.message)
         }
+        if (
+          needsModalLogin &&
+          recipeRes.status === 'unverified' &&
+          submissionStarted &&
+          balanceBefore !== undefined &&
+          (effectiveSite.verify?.method ?? 'GET') === 'GET'
+        ) {
+          // Give an asynchronous click response time to update the balance once.
+          await waitForDomMutationOrTimeout(win, 250, signal)
+        }
         return await finalizeWithBalance(recipeRes.status, recipeRes.message)
       }
 
       let hasLoggedInThisRun = false
-      let needsLogin = detectNeedsLogin(effectiveSite, page)
+      if (!needsLogin) await captureBalanceBefore()
       if (effectiveSite.rules?.requireFreshLogin) {
         await performLogout()
         needsLogin = true
@@ -810,17 +855,7 @@ export class SiteExecutor {
           return await finalizeWithBalance('success', '已完成重登并触发登录奖励发放')
         }
 
-        if (effectiveSite.verify?.enabled && balanceBefore === undefined) {
-          balanceBefore = await readBalanceFromWindow(win, effectiveSite.verify, signal)
-          if (balanceBefore !== undefined) {
-            ctx.onBalanceBaseline?.(balanceBefore)
-            pushLog(
-              'info',
-              'checking_in',
-              `签到前余额快照: ${balanceBefore}${effectiveSite.verify.unitLabel ? ` ${effectiveSite.verify.unitLabel}` : ''}`
-            )
-          }
-        }
+        if (balanceBefore === undefined) await captureBalanceBefore()
       }
 
       updateStatus('checking_in', `正在执行签到 (${effectiveSite.checkinRule.mode})`)

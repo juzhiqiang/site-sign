@@ -778,10 +778,13 @@ export async function startMockSitesServer(): Promise<MockSitesHarness> {
   <p>签到规则：每天可签到一次，不可重复签到，每次签到获得 10 积分。</p>
   <button type="button" id="modal-checkin-btn">立即签到</button>
   <button type="button" id="base-ui-_r_picker_" data-testid="picker-demo-btn">拾取目标按钮</button>
+  <span id="modal-balance">${100 + stats.modalTermsCheckins}</span>
   <div id="modal-checkin-toast"></div>
   <script>
     document.getElementById('modal-checkin-btn').addEventListener('click', async () => {
-      await fetch('/modal-terms-site/api/checkin', { method: 'POST' });
+      const response = await fetch('/modal-terms-site/api/checkin', { method: 'POST' });
+      const { balance } = await response.json();
+      document.getElementById('modal-balance').textContent = String(balance);
       const toast = document.createElement('div');
       toast.textContent = '签到成功，已发放每日奖励';
       document.getElementById('modal-checkin-toast').appendChild(toast);
@@ -815,8 +818,12 @@ export async function startMockSitesServer(): Promise<MockSitesHarness> {
     }
 
     if (url.pathname === '/modal-terms-site/api/checkin' && req.method === 'POST') {
+      if (!cookies['modal_terms_authed']) {
+        sendJson(res, 401, { ok: false })
+        return
+      }
       stats.modalTermsCheckins += 1
-      sendJson(res, 200, { ok: true })
+      sendJson(res, 200, { ok: true, balance: 100 + stats.modalTermsCheckins })
       return
     }
 

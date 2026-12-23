@@ -8,7 +8,10 @@ const mocks = vi.hoisted(() => ({
   pageFetch: vi.fn(),
   inspect: vi.fn(),
   inspectWithCf: vi.fn(),
-  click: vi.fn()
+  click: vi.fn(),
+  loginTrigger: vi.fn(),
+  actionMounted: vi.fn(),
+  passwordLogin: vi.fn()
 }))
 vi.mock('electron', () => ({ clipboard: { writeText: vi.fn() } }))
 vi.mock('../../src/main/session/browser-session', () => ({
@@ -26,8 +29,13 @@ vi.mock('../../src/main/engine/dom-helpers', async (importOriginal) => ({
   inspectPage: mocks.inspect,
   inspectPageWithCf: mocks.inspectWithCf,
   clickBySelectorOrText: mocks.click,
+  hasVisibleLoginTrigger: mocks.loginTrigger,
   startTransientTextObserver: async () => {},
-  isActionTargetMounted: async () => true
+  isActionTargetMounted: mocks.actionMounted
+}))
+vi.mock('../../src/main/engine/site-login', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/main/engine/site-login')>()),
+  performPasswordLogin: mocks.passwordLogin
 }))
 
 function setup(overrides: Partial<SiteConfig> = {}, signal = new AbortController().signal) {
@@ -79,6 +87,8 @@ beforeEach(() => {
   })
   mocks.pageFetch.mockResolvedValue({ ok: true, status: 200, bodyText: '{}' })
   mocks.click.mockResolvedValue({ clicked: true })
+  mocks.loginTrigger.mockResolvedValue({ found: false })
+  mocks.actionMounted.mockResolvedValue(true)
   mocks.inspectWithCf.mockResolvedValue({
     page: { url: 'https://example.test', bodyText: '', observedTexts: [] },
     cf: { kind: 'none' }
@@ -87,6 +97,66 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe('site response confidence and no duplicate submission', () => {
+  it.each([
+    {
+      name: 'logs in before replay when the page only shows a login entry',
+      targetMounted: false,
+      loggedInSelector: undefined,
+      explicitLogin: false,
+      expectedLogins: 1
+    },
+    {
+      name: 'uses the current session when the recorded target is visible',
+      targetMounted: true,
+      loggedInSelector: undefined,
+      explicitLogin: false,
+      expectedLogins: 0
+    },
+    {
+      name: 'honors the configured signed-in marker',
+      targetMounted: false,
+      loggedInSelector: '#user-menu',
+      explicitLogin: false,
+      expectedLogins: 0
+    },
+    {
+      name: 'leaves login to the explicit Recipe step',
+      targetMounted: false,
+      loggedInSelector: undefined,
+      explicitLogin: true,
+      expectedLogins: 1
+    }
+  ])('$name', async ({ targetMounted, loggedInSelector, explicitLogin, expectedLogins }) => {
+    let loggedIn = targetMounted || Boolean(loggedInSelector)
+    mocks.loginTrigger.mockResolvedValue({ found: true, label: '登录' })
+    mocks.actionMounted.mockResolvedValue(targetMounted)
+    mocks.passwordLogin.mockImplementation(async () => {
+      loggedIn = true
+      return 'ok'
+    })
+    mocks.click.mockImplementation(async () => ({ clicked: loggedIn }))
+    mocks.inspect.mockImplementation(async () => ({
+      url: 'https://example.test',
+      hasPasswordInput: false,
+      hasLoggedInSelector: Boolean(loggedInSelector),
+      bodyText: loggedIn ? '签到成功' : ''
+    }))
+    const { ctx, executor } = setup({
+      authType: 'password',
+      loginRule: { loggedInSelector },
+      checkinRule: { mode: 'steps', successKeywords: ['签到成功'], alreadySignedKeywords: [] },
+      steps: [
+        ...(explicitLogin ? [{ type: 'login' as const }] : []),
+        { type: 'click', selector: '#checkin' }
+      ]
+    })
+
+    expect(await executor.executeAutoSite(ctx)).toMatchObject({ status: 'success' })
+    expect(mocks.passwordLogin).toHaveBeenCalledTimes(expectedLogins)
+    expect(mocks.click).toHaveBeenCalledExactlyOnceWith(expect.anything(), '#checkin', undefined)
+    if (explicitLogin || loggedInSelector) expect(mocks.loginTrigger).not.toHaveBeenCalled()
+  })
+
   it('only queries read-only balance when reconciling a restarted submission', async () => {
     const { ctx, executor, runner } = setup({
       verify: {

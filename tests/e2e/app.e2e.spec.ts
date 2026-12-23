@@ -9,6 +9,7 @@ import {
   type Page
 } from '@playwright/test'
 import type { SiteSignApi } from '../../src/shared/ipc'
+import { getPartitionForSite } from '../../src/shared/session-utils'
 import type { SiteConfig, SiteUpsertInput } from '../../src/shared/types'
 import { startMockSitesServer, type MockSitesHarness } from './mock-sites-server'
 
@@ -1695,6 +1696,92 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     await mainPage.getByTestId('input-site-search').fill('专属周报指令')
     await expect(mainPage.getByTestId(`site-row-${passwordSiteId}`)).toBeVisible()
     await mainPage.getByTestId('btn-clear-site-search').click()
+  })
+
+  test('replays a recorded check-in after site logout with no pre-login steps', async () => {
+    const url = `${mock.sitesBaseUrl}/modal-terms-site`
+    const site = await mainPage.evaluate(async (siteUrl) => {
+      const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+      return await api.upsertSite({
+        name: '只录签到动作的测试站',
+        siteUrl,
+        authType: 'linuxdo',
+        enabled: true,
+        loginRule: { oauthButtonText: 'Linux', autoApproveOAuth: true },
+        checkinRule: { mode: 'click', successKeywords: ['签到成功'], alreadySignedKeywords: [] },
+        verify: {
+          enabled: true,
+          mode: 'dom_selector',
+          selector: '#modal-balance',
+          requirePositiveDelta: true
+        }
+      })
+    }, url)
+    const partition = getPartitionForSite(site)
+    await electronApp.evaluate(
+      async ({ session }, params) => {
+        const { cookies } = session.fromPartition(params.partition)
+        await cookies.set({ url: params.providerUrl, name: 'mock_ld_user', value: 'linuxtester' })
+        await cookies.set({
+          url: params.siteUrl,
+          name: 'modal_terms_authed',
+          value: '1',
+          path: '/modal-terms-site'
+        })
+      },
+      { siteUrl: url, providerUrl: mock.linuxdoBaseUrl, partition }
+    )
+    await mainPage.reload()
+    await mainPage.getByTestId(`btn-open-site-${site.id}`).click()
+    const runInEmbeddedPage = (script: string) =>
+      electronApp.evaluate(async ({ BrowserWindow }, js) => {
+        const main = BrowserWindow.getAllWindows().find((win) => win.getTitle().includes('SiteSign'))
+        const view = main?.contentView.children[0] as Electron.WebContentsView | undefined
+        return (await view?.webContents.executeJavaScript(js, true)) as boolean | undefined
+      }, script)
+    await expect
+      .poll(() => runInEmbeddedPage("Boolean(document.querySelector('#modal-checkin-btn'))"))
+      .toBe(true)
+
+    const checkinsBeforeRecording = mock.stats.modalTermsCheckins
+    await mainPage.getByTestId('btn-browser-record').click()
+    await expect(mainPage.getByTestId('browser-recording-bar')).toBeVisible()
+    await runInEmbeddedPage("document.querySelector('#modal-checkin-btn').click(); true")
+    await expect(mainPage.getByTestId('recorded-steps-list')).toContainText('立即签到')
+    await mainPage.getByTestId('btn-record-save-steps').click()
+    await expect(mainPage.getByTestId('recording-saved-feedback')).toContainText('已将 1 步保存')
+    await expect.poll(() => mock.stats.modalTermsCheckins).toBe(checkinsBeforeRecording + 1)
+    await mainPage.getByTestId('btn-browser-close').click()
+
+    const readReplaySite = () =>
+      mainPage.evaluate(async (id) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        const snap = await api.getSnapshot()
+        return {
+          site: snap.sites.find((candidate) => candidate.id === id),
+          result: snap.runs.flatMap((run) => run.results).find((result) => result.siteId === id)
+        }
+      }, site.id)
+    const recorded = (await readReplaySite()).site
+    expect(recorded?.checkinRule.mode).toBe('steps')
+    expect(recorded?.steps).toMatchObject([{ type: 'click', selector: '#modal-checkin-btn' }])
+    expect(recorded?.loginRule.preLoginSteps ?? []).toEqual([])
+
+    await electronApp.evaluate(
+      async ({ session }, { siteUrl, sitePartition }) => {
+        await session.fromPartition(sitePartition).cookies.remove(siteUrl, 'modal_terms_authed')
+      },
+      { siteUrl: url, sitePartition: partition }
+    )
+    await mainPage.getByTestId(`btn-run-single-${site.id}`).click()
+    const before = 101 + checkinsBeforeRecording
+    await expect.poll(async () => Boolean((await readReplaySite()).result)).toBe(true)
+    expect((await readReplaySite()).result).toMatchObject({
+      status: 'success',
+      verification: 'balance_verified',
+      balance: { before, after: before + 1, delta: 1 }
+    })
+    expect(mock.stats.modalTermsCheckins).toBe(checkinsBeforeRecording + 2)
   })
 
   test('8. Visual & design specification verification across 1200x780 and 960x640', async () => {
