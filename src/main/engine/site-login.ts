@@ -47,7 +47,7 @@ export function detectNeedsLogin(
   return false
 }
 
-export async function executePreLoginSteps(params: {
+async function executePreLoginSteps(params: {
   runner: RunnerWindowManager
   win: BrowserWindow
   site: SiteConfig

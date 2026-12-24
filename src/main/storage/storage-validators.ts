@@ -437,7 +437,7 @@ export function isRecoveryState(value: unknown): boolean {
   )
 }
 
-export function isStoredPrompt(value: unknown): boolean {
+function isStoredPrompt(value: unknown): boolean {
   return (
     isRecord(value) &&
     textFields(value, ['id', 'title', 'content', 'createdAt', 'updatedAt']) &&

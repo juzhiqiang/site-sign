@@ -26,7 +26,7 @@ afterEach(() => {
 })
 
 describe('AppRepository', () => {
-  it('encrypts password on disk, strips ciphertext for renderer, and preserves password when omitted on update', () => {
+  it('encrypts password on disk, strips ciphertext for renderer, and preserves password when omitted on update', async () => {
     const dir = makeTempDir()
     const repo = new AppRepository(dir, mockCipher)
 
@@ -49,7 +49,7 @@ describe('AppRepository', () => {
 
     expect(created.loginRule.hasPassword).toBe(true)
     expect(created.loginRule.encryptedPassword).toBeUndefined()
-    expect(repo.decryptSitePassword(created.id)).toBe('super-secret-password')
+    expect(await repo.decryptSitePasswordAsync(created.id)).toBe('super-secret-password')
 
     // Ensure disk file never contains plaintext password
     const diskText = fs.readFileSync(path.join(dir, 'sites.json'), 'utf-8')
@@ -75,7 +75,7 @@ describe('AppRepository', () => {
 
     expect(updated.name).toBe('账密测试站改名')
     expect(updated.loginRule.hasPassword).toBe(true)
-    expect(repo.decryptSitePassword(created.id)).toBe('super-secret-password')
+    expect(await repo.decryptSitePasswordAsync(created.id)).toBe('super-secret-password')
   })
 
   it('exports safe site JSON without secrets and imports cleanly', () => {
@@ -100,8 +100,8 @@ describe('AppRepository', () => {
 
     const dirB = makeTempDir()
     const repoB = new AppRepository(dirB, mockCipher)
-    const count = repoB.importSitesJson(exported)
-    expect(count).toBe(1)
+    const firstSummary = repoB.importSitesWithSummary(exported)
+    expect(firstSummary).toEqual({ imported: 1, updated: 0 })
     expect(repoB.getSitesForRenderer()[0].name).toBe('Linux.do 中转站')
 
     // Re-importing same JSON deduplicates by updating existing site instead of duplicating
@@ -208,7 +208,7 @@ describe('AppRepository', () => {
     expect(cipherReloaded.decrypt(legacyEnc)).toBe('legacy-pass')
   })
 
-  it('reads evidence screenshots safely (blocking path traversal) and prunes orphaned files on clearLogs', () => {
+  it('reads evidence screenshots safely (blocking path traversal) and prunes orphaned files on clearLogs', async () => {
     const dir = makeTempDir()
     const repo = new AppRepository(dir, mockCipher)
     const evidenceDir = repo.getEvidenceDir()
@@ -216,13 +216,13 @@ describe('AppRepository', () => {
     const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
     fs.writeFileSync(path.join(evidenceDir, 'fail-123.png'), pngBytes)
 
-    const dataUrl = repo.readEvidenceImageDataUrl('fail-123.png')
+    const dataUrl = await repo.readEvidenceImageDataUrlAsync('fail-123.png')
     expect(dataUrl).toBe(`data:image/png;base64,${pngBytes.toString('base64')}`)
 
     // Reject traversal or non-png filenames
-    expect(repo.readEvidenceImageDataUrl('../sites.json')).toBeNull()
-    expect(repo.readEvidenceImageDataUrl('..\\sites.json')).toBeNull()
-    expect(repo.readEvidenceImageDataUrl('evil.txt')).toBeNull()
+    expect(await repo.readEvidenceImageDataUrlAsync('../sites.json')).toBeNull()
+    expect(await repo.readEvidenceImageDataUrlAsync('..\\sites.json')).toBeNull()
+    expect(await repo.readEvidenceImageDataUrlAsync('evil.txt')).toBeNull()
 
     repo.clearLogs()
     expect(fs.existsSync(path.join(evidenceDir, 'fail-123.png'))).toBe(false)

@@ -9,18 +9,6 @@ function isValidEvidenceFileName(fileName: string): boolean {
   )
 }
 
-export function readEvidenceImageDataUrl(evidenceDir: string, fileName: string): string | null {
-  if (!isValidEvidenceFileName(fileName)) return null
-  const fullPath = path.join(evidenceDir, fileName)
-  try {
-    if (!fs.existsSync(fullPath)) return null
-    const buf = fs.readFileSync(fullPath)
-    return `data:image/png;base64,${buf.toString('base64')}`
-  } catch {
-    return null
-  }
-}
-
 export async function readEvidenceImageDataUrlAsync(
   evidenceDir: string,
   fileName: string

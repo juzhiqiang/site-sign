@@ -296,21 +296,6 @@ async function probeWindowForCf(win: BrowserWindow): Promise<CfDomProbe | null> 
   }
 }
 
-export async function detectCfInWindow(win: BrowserWindow): Promise<CfDecision> {
-  if (win.isDestroyed()) return { kind: 'none', reason: '' }
-  const nativeTitle = win.webContents.getTitle() || ''
-  if (isFullPageCfTitle(nativeTitle)) {
-    return {
-      kind: 'js_challenge',
-      reason: `检测到 Cloudflare 安全检查页 (${nativeTitle})`
-    }
-  }
-  const probe = await probeWindowForCf(win)
-  if (!probe) return { kind: 'none', reason: '' }
-  const headerSignal = headerSignalsByWebContents.get(win.webContents.id)
-  return classifyCloudflareSignals(probe, headerSignal)
-}
-
 function bringWindowToFront(win: BrowserWindow): void {
   if (win.isDestroyed()) return
   if (win.isMinimized()) win.restore()

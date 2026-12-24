@@ -36,7 +36,6 @@ import {
 import {
   pruneOrphanedEvidenceAsync as pruneOrphanedEvidenceFilesAsync,
   pruneOrphanedEvidenceSync,
-  readEvidenceImageDataUrl as readEvidenceDataUrlSync,
   readEvidenceImageDataUrlAsync as readEvidenceDataUrlAsync
 } from './evidence-store'
 import {
@@ -242,26 +241,6 @@ export class AppRepository {
       verify: found.verify ? { ...found.verify } : undefined,
       challenge: found.challenge ? { ...found.challenge } : undefined,
       steps: found.steps ? found.steps.map((st) => ({ ...st })) : undefined
-    }
-  }
-
-  decryptSitePassword(siteId: string, accountId?: string): string {
-    const site = this.sites.find((s) => s.id === siteId)
-    if (!site) return ''
-    if (accountId && site.accounts) {
-      const acct = site.accounts.find((a) => a.id === accountId)
-      if (!acct?.encryptedPassword) return ''
-      try {
-        return this.cipher.decrypt(acct.encryptedPassword)
-      } catch {
-        return ''
-      }
-    }
-    if (!site.loginRule.encryptedPassword) return ''
-    try {
-      return this.cipher.decrypt(site.loginRule.encryptedPassword)
-    } catch {
-      return ''
     }
   }
 
@@ -1067,10 +1046,6 @@ export class AppRepository {
     return this.evidenceDir
   }
 
-  readEvidenceImageDataUrl(fileName: string): string | null {
-    return readEvidenceDataUrlSync(this.evidenceDir, fileName)
-  }
-
   async readEvidenceImageDataUrlAsync(fileName: string): Promise<string | null> {
     return await readEvidenceDataUrlAsync(this.evidenceDir, fileName)
   }
@@ -1488,11 +1463,6 @@ export class AppRepository {
       this.prompts = sortPrompts(structuredClone(checkpoint.prompts))
     }
     this.settings = restoredSettings
-  }
-
-  importSitesJson(jsonText: string): number {
-    const res = this.importSitesWithSummary(jsonText)
-    return res.imported + res.updated
   }
 
   private pruneOldRecords(forceEvidenceScan: boolean = false): void {

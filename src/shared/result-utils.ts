@@ -37,7 +37,7 @@ export function readJsonPath(payload: unknown, path: string): unknown {
   return current
 }
 
-export function matchResultKeyword(text: string, keywords?: string[]): string | undefined {
+function matchResultKeyword(text: string, keywords?: string[]): string | undefined {
   const lower = text.toLowerCase()
   return keywords?.find((keyword) => keyword.trim() && lower.includes(keyword.trim().toLowerCase()))
 }

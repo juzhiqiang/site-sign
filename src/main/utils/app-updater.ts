@@ -218,51 +218,6 @@ export class AppUpdater {
     return null
   }
 
-  cleanupStaleInstallers(options?: {
-    keepFileName?: string
-    maxVersionToRemove?: string
-  }): { removed: string[] } {
-    const removed: string[] = []
-    const resolvedDir = path.resolve(this.updatesDir)
-    if (!fs.existsSync(resolvedDir)) return { removed }
-
-    const thresholdVersion = normalizeVersionString(
-      options?.maxVersionToRemove ?? this.currentVersion
-    )
-    const hasValidThreshold = Boolean(parseSemver(thresholdVersion))
-    const keepLower = options?.keepFileName?.trim().toLowerCase()
-    const activePartResolved = this.activeDownloadPartPath
-      ? path.resolve(this.activeDownloadPartPath)
-      : null
-
-    let entries: fs.Dirent[]
-    try {
-      entries = fs.readdirSync(resolvedDir, { withFileTypes: true })
-    } catch {
-      return { removed }
-    }
-
-    for (const entry of entries) {
-      const fullPath = this.isStaleInstallerCandidate(
-        entry,
-        resolvedDir,
-        keepLower,
-        activePartResolved,
-        hasValidThreshold,
-        thresholdVersion
-      )
-      if (!fullPath) continue
-      try {
-        fs.rmSync(fullPath, { force: true })
-        removed.push(entry.name)
-      } catch {
-        // Ignore transient OS locks (e.g. NSIS installer still exiting); retried on next check/boot
-      }
-    }
-
-    return { removed }
-  }
-
   async cleanupStaleInstallersAsync(options?: {
     keepFileName?: string
     maxVersionToRemove?: string

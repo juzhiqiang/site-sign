@@ -471,7 +471,6 @@ export function buildRecorderScript(clickOnly: boolean) {
   window.__sitesignCleanupRecorder = cleanup;
 })();`
 }
-export const RECORDER_INJECT_SCRIPT = buildRecorderScript(false)
 export const CLEANUP_RECORDER_SCRIPT = `if (typeof window.__sitesignCleanupRecorder === 'function') window.__sitesignCleanupRecorder();`
 
 export const DRAIN_RECORDED_QUEUE_SCRIPT = `(() => {

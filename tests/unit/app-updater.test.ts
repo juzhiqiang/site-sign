@@ -318,7 +318,7 @@ describe('AppUpdater check, download, cancel, and install workflow', () => {
     expect(extractInstallerVersionFromFileName('notes.txt')).toBeNull()
   })
 
-  it('cleans up historical installers (<= currentVersion) and stale SiteSign .part files without touching user data or newer caches', () => {
+  it('cleans up historical installers (<= currentVersion) and stale SiteSign .part files without touching user data or newer caches', async () => {
     const dir = makeTempDir()
     const oldWin = path.join(dir, 'SiteSign-1.6.0-win-x64-setup.exe')
     const currentWin = path.join(dir, 'SiteSign-1.7.1-win-x64-setup.exe')
@@ -352,7 +352,7 @@ describe('AppUpdater check, download, cancel, and install workflow', () => {
       onChange: vi.fn()
     })
 
-    const result = updater.cleanupStaleInstallers()
+    const result = await updater.cleanupStaleInstallersAsync()
     expect(result.removed.sort()).toEqual([
       'SiteSign-1.6.0-win-x64-setup.exe',
       'SiteSign-1.7.1-mac-arm64.dmg',

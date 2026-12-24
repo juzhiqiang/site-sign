@@ -43,7 +43,7 @@ describe('repository recovery and transactional backup', () => {
     ).toThrow()
     expect(repo.getSitesForRenderer()).toEqual([])
   })
-  it('restores a checkpoint including secrets without exposing them in backup output', () => {
+  it('restores a checkpoint including secrets without exposing them in backup output', async () => {
     const { repo } = create()
     const created = repo.upsertSite({ ...site, loginRule: { password: 'keep-secret' } })
     repo.importBackup(
@@ -58,7 +58,7 @@ describe('repository recovery and transactional backup', () => {
     expect(repo.exportBackupJson()).not.toContain('keep-secret')
     repo.restoreBackupCheckpoint()
     expect(repo.getSitesForRenderer()).toHaveLength(1)
-    expect(repo.decryptSitePassword(created.id)).toBe('keep-secret')
+    expect(await repo.decryptSitePasswordAsync(created.id)).toBe('keep-secret')
     expect(repo.getSettings().batchConcurrency).toBe(2)
   })
   it('persists unfinished targets and the manual queue across restart', () => {
@@ -245,7 +245,7 @@ describe('repository recovery and transactional backup', () => {
 
   it.each(['sites.json', 'settings.json', 'migration-checkpoint.json'])(
     'recovers a partial checkpoint restore after failure writing %s',
-    (fileName) => {
+    async (fileName) => {
       const { dir, repo } = create()
       repo.upsertSite({ ...site, loginRule: { password: 'retained-password' } })
       repo.importBackup(
@@ -278,7 +278,7 @@ describe('repository recovery and transactional backup', () => {
       })
       expect(reloaded.getSitesForRenderer()).toHaveLength(1)
       expect(reloaded.getSettings().batchConcurrency).toBe(2)
-      expect(reloaded.decryptSitePassword(reloaded.getSitesForRenderer()[0].id)).toBe(
+      expect(await reloaded.decryptSitePasswordAsync(reloaded.getSitesForRenderer()[0].id)).toBe(
         'retained-password'
       )
       expect(JSON.parse(fs.readFileSync(checkpointPath, 'utf-8')).pending).toBe(false)

@@ -30,7 +30,7 @@ afterEach(() => {
   for (const dir of dirList.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
 })
 describe('account resources', () => {
-  it('stores account-only edits without affecting scheduling, credentials, siblings or retry evidence', () => {
+  it('stores account-only edits without affecting scheduling, credentials, siblings or retry evidence', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sitesign-resource-'))
     dirList.push(dir)
     const create = () =>
@@ -58,7 +58,7 @@ describe('account resources', () => {
     expect(reload.getSitesForRenderer()[0].accounts![0].resource).toEqual(
       changed.accounts![0].resource
     )
-    expect(reload.decryptSitePassword(site.id, 'a')).toBe('private')
+    expect(await reload.decryptSitePasswordAsync(site.id, 'a')).toBe('private')
     const saved = reload.upsertSite({ ...input, id: site.id, name: 'Renamed' })
     expect(saved.accounts![0].resource?.label).toBe('绘图')
     expect(

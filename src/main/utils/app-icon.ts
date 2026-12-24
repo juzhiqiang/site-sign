@@ -47,7 +47,7 @@ export function resolveNotificationIconPath(): string | undefined {
   return resolveResourceFile('icon.png') ?? resolveResourceFile('icon.ico')
 }
 
-export function resolveTrayIconPath(): string | undefined {
+function resolveTrayIconPath(): string | undefined {
   return resolveResourceFile('tray-icon.png') ?? resolveResourceFile('icon.png')
 }
 

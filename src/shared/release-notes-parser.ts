@@ -48,7 +48,7 @@ function pushTextNode(nodes: ReleaseNoteInlineNode[], text: string): void {
   nodes.push({ type: 'text', text })
 }
 
-export function parseReleaseNoteInlines(raw: string): ReleaseNoteInlineNode[] {
+function parseReleaseNoteInlines(raw: string): ReleaseNoteInlineNode[] {
   const normalized = normalizeTypography(raw)
   const nodes: ReleaseNoteInlineNode[] = []
   let lastIndex = 0
