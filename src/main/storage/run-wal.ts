@@ -1,5 +1,6 @@
 import fs from 'fs'
 import fsPromises from 'fs/promises'
+import { formatLedgerKey } from '../../shared/site-utils'
 import type { ManualQueueItem, RunRecoveryState, SiteDailyStatus } from '../../shared/types'
 
 export type RunWalEntry =
@@ -58,7 +59,7 @@ export function clearRunWalFileSync(walPath: string): void {
 }
 
 function targetLedgerKey(target: { siteId: string; accountId?: string }): string {
-  return target.accountId ? `${target.siteId}::${target.accountId}` : target.siteId
+  return formatLedgerKey(target.siteId, target.accountId)
 }
 
 /**

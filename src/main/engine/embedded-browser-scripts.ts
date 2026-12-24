@@ -1,65 +1,9 @@
+import { SHADOW_DOM_QUERY_HELPER_JS } from './dom-scripts'
+
 export const EMBEDDED_ISOLATED_WORLD_ID = 99
 export const PICKER_CAPTURED_SENTINEL = '__SITESIGN_PICKER_CAPTURED__'
 export const PICKER_CANCELLED_SENTINEL = '__SITESIGN_PICKER_CANCELLED__'
 export const RECORDER_STEP_SENTINEL = '__SITESIGN_RECORDER_STEP__'
-
-export const DOM_QUERY_UTILS = `
-  const collectShadowRoots = (root) => {
-    const roots = [root];
-    const stack = [root];
-    while (stack.length > 0) {
-      const cur = stack.pop();
-      let all = [];
-      try { all = cur.querySelectorAll('*'); } catch {}
-      for (const node of all) {
-        if (node && node.shadowRoot) {
-          roots.push(node.shadowRoot);
-          stack.push(node.shadowRoot);
-        }
-      }
-    }
-    return roots;
-  };
-  const querySelectorAllDeep = (sel, startRoot = document, precollectedRoots = null) => {
-    if (!sel || !sel.trim()) return [];
-    if (sel.includes('>>>')) {
-      const segs = sel.split('>>>').map((s) => s.trim()).filter(Boolean);
-      if (segs.length === 0) return [];
-      let currentRoots = [startRoot];
-      for (let i = 0; i < segs.length; i += 1) {
-        const seg = segs[i];
-        const matched = [];
-        for (const r of currentRoots) {
-          try {
-            for (const item of r.querySelectorAll(seg)) matched.push(item);
-          } catch {}
-        }
-        if (i === segs.length - 1) return matched;
-        const nextRoots = [];
-        for (const host of matched) {
-          if (host && host.shadowRoot) nextRoots.push(host.shadowRoot);
-        }
-        currentRoots = nextRoots;
-        if (currentRoots.length === 0) return [];
-      }
-      return [];
-    }
-    const results = [];
-    const seen = new Set();
-    const roots = precollectedRoots || collectShadowRoots(startRoot);
-    for (const r of roots) {
-      try {
-        for (const item of r.querySelectorAll(sel)) {
-          if (!seen.has(item)) {
-            seen.add(item);
-            results.push(item);
-          }
-        }
-      } catch {}
-    }
-    return results;
-  };
-`
 
 const SHARED_DOM_SELECTOR_UTILS = `
   const isDynamicId = (id) => {
@@ -78,26 +22,9 @@ const SHARED_DOM_SELECTOR_UTILS = `
     ? CSS.escape(v)
     : String(v).replace(/([ !"#$%&'()*+,./:;<=>?@[\\\\\\]^\`{|}~])/g, '\\\\$1');
   const attrEsc = (v) => String(v).replace(/\\\\/g, '\\\\\\\\').replace(/"/g, '\\\\"');
-${DOM_QUERY_UTILS}
+${SHADOW_DOM_QUERY_HELPER_JS}
   const isUnique = (sel, precollectedRoots) => {
     try { return querySelectorAllDeep(sel, document, precollectedRoots).length === 1; } catch { return false; }
-  };
-  const deepElementFromPoint = (x, y) => {
-    let curRoot = document;
-    let hit = null;
-    for (let depth = 0; depth < 8; depth += 1) {
-      const next = curRoot && typeof curRoot.elementFromPoint === 'function'
-        ? curRoot.elementFromPoint(x, y)
-        : null;
-      if (!next || next === hit) break;
-      hit = next;
-      if (hit.shadowRoot) {
-        curRoot = hit.shadowRoot;
-      } else {
-        break;
-      }
-    }
-    return hit;
   };
   const getDeepEventTarget = (e) => {
     const path = typeof e.composedPath === 'function' ? e.composedPath() : [];

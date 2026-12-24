@@ -1,11 +1,12 @@
 import type { BrowserWindow, Session, WebContents } from 'electron'
-import { DOM_QUERY_UTILS } from './embedded-browser-scripts'
 import { raceWithAbort } from '../../shared/concurrency-utils'
-import type { BalanceSnapshot, BalanceVerifyRule } from '../../shared/types'
-import { orderFramesForSelector, parseIframeSelector } from '../../shared/selector-utils'
-import { executePageContextFetch, withRequestDeadline } from './dom-helpers'
-import { getInteractableFrames, safeExecuteInFrame } from './frame-utils'
 import { evaluateCheckinResponse, readJsonPath } from '../../shared/result-utils'
+import { orderFramesForSelector, parseIframeSelector } from '../../shared/selector-utils'
+import { resolveSameOriginHttpUrl } from '../../shared/site-utils'
+import type { BalanceSnapshot, BalanceVerifyRule } from '../../shared/types'
+import { executePageContextFetch, withRequestDeadline } from './dom-helpers'
+import { SHADOW_DOM_QUERY_HELPER_JS } from './dom-scripts'
+import { getInteractableFrames, safeExecuteInFrame } from './frame-utils'
 
 export function parseNumericText(raw: unknown): number | undefined {
   if (typeof raw === 'number' && Number.isFinite(raw)) return raw
@@ -118,7 +119,7 @@ export async function readDomBalance(
   const parsed = parseIframeSelector(selector)
   const frames = orderFramesForSelector(getInteractableFrames(wc), parsed)
   const script = `(() => {
-    ${DOM_QUERY_UTILS}
+    ${SHADOW_DOM_QUERY_HELPER_JS}
     const nodes=querySelectorAllDeep(${JSON.stringify(parsed.innerSelector)},document);
     if(nodes.length!==1)return {count:nodes.length};
     const node=nodes[0];
@@ -161,20 +162,9 @@ export async function readBalanceDirectHttp(
   if (!rule.enabled || rule.mode !== 'fetch_json' || !rule.url) return undefined
   if (rule.extractNewApiUserHeader && !cachedNewApiUserId) return undefined
 
-  let resolvedUrl: string
-  try {
-    const url = new URL(rule.url, baseUrl)
-    if (
-      url.origin !== new URL(baseUrl).origin ||
-      !['http:', 'https:'].includes(url.protocol) ||
-      url.username ||
-      url.password
-    )
-      return undefined
-    resolvedUrl = url.href
-  } catch {
-    return undefined
-  }
+  const parsedUrl = resolveSameOriginHttpUrl(rule.url, baseUrl)
+  if (!parsedUrl) return undefined
+  const resolvedUrl = parsedUrl.href
 
   try {
     const headers: Record<string, string> = {

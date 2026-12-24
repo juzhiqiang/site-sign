@@ -1,8 +1,8 @@
 import crypto from 'crypto'
 import { BrowserWindow, type Session } from 'electron'
-import { raceWithAbort } from '../../shared/concurrency-utils'
 import { shouldBlockHiddenRunnerResource } from '../../shared/site-utils'
 import { attachCfHeaderTracker, clearHeaderSignal } from './cloudflare'
+import { navigateWebContents } from './site-executor-utils'
 import { getConfiguredBrowserSession, SHARED_BROWSER_PARTITION } from '../session/browser-session'
 import { applyWindowIcon, createAppWindowIcon } from '../utils/app-icon'
 import {
@@ -386,46 +386,12 @@ export class RunnerWindowManager {
     timeoutMs: number = 30_000,
     signal?: AbortSignal
   ): Promise<void> {
-    if (signal?.aborted) throw new Error('CANCELLED')
-    if (win.isDestroyed()) throw new Error('执行窗口已关闭')
-    clearHeaderSignal(win.webContents.id)
-    let timer: NodeJS.Timeout | undefined
-    const stopNavigation = (): void => {
-      if (!win.isDestroyed() && typeof win.webContents?.stop === 'function') {
-        try {
-          win.webContents.stop()
-        } catch {
-          // ignore stop errors on closing/destroyed webContents
-        }
-      }
-    }
-    try {
-      await raceWithAbort(
-        Promise.race([
-          win.loadURL(url),
-          new Promise<void>((_, reject) => {
-            timer = setTimeout(() => {
-              stopNavigation()
-              reject(new Error(`页面加载超时: ${url}`))
-            }, timeoutMs)
-          })
-        ]),
-        signal,
-        stopNavigation
-      )
-    } catch (err) {
-      if (signal?.aborted) {
-        throw new Error('CANCELLED', { cause: err })
-      }
-      const msg = err instanceof Error ? err.message : String(err)
-      // ERR_ABORTED happens on normal OAuth / CF redirects; HTTP 403/503 CF interstitials also finish DOM load
-      if (msg.includes('ERR_ABORTED') || msg.includes('ERR_HTTP_RESPONSE_CODE_FAILURE')) {
-        return
-      }
-      throw err
-    } finally {
-      if (timer) clearTimeout(timer)
-    }
+    await navigateWebContents(win, url, {
+      timeoutMs,
+      signal,
+      onBeforeNavigate: clearHeaderSignal,
+      closedMessage: '执行窗口已关闭'
+    })
   }
 
   closePopupsFor(owner: BrowserWindow): void {

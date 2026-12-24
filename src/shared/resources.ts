@@ -7,9 +7,10 @@ import type {
   SiteDailyStatus,
   SiteRunStatus
 } from './types'
-import { readOnlyUrl } from './readonly-query'
-import { buildRecentDateList } from './health-utils'
 import { formatLocalDate } from './date'
+import { buildRecentDateList } from './health-utils'
+import { readOnlyUrl } from './readonly-query'
+import { formatLedgerKey } from './site-utils'
 import { isRecord } from './validation-utils'
 
 export function validateResourceEdit(value: unknown): asserts value is ResourceEdit {
@@ -91,7 +92,7 @@ export function resourceRows(
   for (const run of runs) {
     for (const r of run.results) {
       if (r.message.includes('幂等跳过')) continue
-      const id = r.accountId ? r.siteId + '::' + r.accountId : r.siteId
+      const id = formatLedgerKey(r.siteId, r.accountId)
       const entry: Activity = activity.get(id) ?? { gains: new Map() }
       activity.set(id, entry)
       if (!entry.last || entry.last.at < r.finishedAt)
@@ -121,7 +122,7 @@ export function resourceRows(
   }
   return sites.flatMap((site) =>
     (site.accounts?.length ? site.accounts : [undefined]).map((account) => {
-      const key = account ? site.id + '::' + account.id : site.id
+      const key = formatLedgerKey(site.id, account?.id)
       const profile: ResourceProfile = (account ? account.resource : site.resource) ?? {}
       const activityEntry = activity.get(key)
       const ledger = daily[key]

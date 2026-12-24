@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import { formatLocalDate } from '../../shared/date'
+import { formatLedgerKey } from '../../shared/site-utils'
 import type {
   ActiveRunState,
   AuthType,
@@ -59,7 +60,7 @@ export function recordManualCompletion({
   const site = repo.getSiteByIdRaw(siteId)
 
   if (!site) {
-    const ledgerKey = accountId ? `${siteId}::${accountId}` : siteId
+    const ledgerKey = formatLedgerKey(siteId, accountId)
     const dailyStatus = repo.setSiteDailyStatus(
       {
         siteId,
@@ -94,7 +95,7 @@ export function recordManualCompletion({
         accountId,
         accountLabel: accountLabel ?? matched?.label,
         authType: matched?.authType ?? site.authType,
-        ledgerKey: `${site.id}::${accountId}`
+        ledgerKey: formatLedgerKey(site.id, accountId)
       }
     ]
   } else if (site.accounts && site.accounts.length > 0) {
@@ -140,7 +141,7 @@ export function recordManualCompletion({
     site.accounts?.every(
       (a) =>
         !a.enabled ||
-        ['success', 'already_signed'].includes(dailyStatus[site.id + '::' + a.id]?.status)
+        ['success', 'already_signed'].includes(dailyStatus[formatLedgerKey(site.id, a.id)]?.status)
     )
   )
     orchestrator.removeSkippedSite?.(site.id)

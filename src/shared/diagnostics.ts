@@ -1,4 +1,5 @@
 import { issueFor } from './autonomy'
+import { formatLedgerKey } from './site-utils'
 import type { RunRecord, SiteRunResult } from './types'
 export interface Diagnosis {
   failedId: string
@@ -16,7 +17,7 @@ export function diagnoseRuns(runs: RunRecord[]) {
     if (run.trigger === 'manual_mark') continue
     for (const r of run.results) {
       if (r.message.includes('幂等跳过') || r.status === 'cancelled') continue
-      const key = r.siteId + '::' + (r.accountId ?? '')
+      const key = formatLedgerKey(r.siteId, r.accountId)
       const current = accounts.get(key)
       if (current === null || current?.priorId) continue
       if (r.status === 'success' || r.status === 'already_signed') {

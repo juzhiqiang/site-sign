@@ -8,6 +8,7 @@ import { normalizePromptTags, sortPrompts } from '../../shared/prompt-utils'
 import {
   aggregateSiteDailyStatus,
   collectPartitionsFromSites,
+  formatLedgerKey,
   isHttpOrHttpsUrl,
   normalizeUrlForDedup
 } from '../../shared/site-utils'
@@ -873,8 +874,7 @@ export class AppRepository {
       this.dailyStore.byDate[status.date] = {}
     }
     const dayBucket = this.dailyStore.byDate[status.date]
-    const key =
-      ledgerKey || (status.accountId ? `${status.siteId}::${status.accountId}` : status.siteId)
+    const key = ledgerKey || formatLedgerKey(status.siteId, status.accountId)
     dayBucket[key] = status
     const patch: Record<string, SiteDailyStatus> = { [key]: status }
     // Compute an honest aggregate status onto siteId when using multi-account keys so failures are never masked
@@ -1219,7 +1219,7 @@ export class AppRepository {
     if (!this.recovery || this.recovery.runId !== runId) return
     let changed = false
     const targets = this.recovery.targets.map((target) => {
-      const targetKey = target.accountId ? `${target.siteId}::${target.accountId}` : target.siteId
+      const targetKey = formatLedgerKey(target.siteId, target.accountId)
       if (targetKey === ledgerKey && target.phase !== 'started') {
         changed = true
         return { ...target, phase: 'started' as const }
@@ -1239,7 +1239,7 @@ export class AppRepository {
     if (!this.recovery || this.recovery.runId !== runId) return
     let changed = false
     const targets = this.recovery.targets.map((target) => {
-      const targetKey = target.accountId ? `${target.siteId}::${target.accountId}` : target.siteId
+      const targetKey = formatLedgerKey(target.siteId, target.accountId)
       if (targetKey === ledgerKey && target.balanceBefore !== balanceBefore) {
         changed = true
         return { ...target, balanceBefore }

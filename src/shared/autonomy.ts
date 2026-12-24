@@ -1,4 +1,5 @@
 import { buildRecentDateList } from './health-utils'
+import { formatLedgerKey } from './site-utils'
 import type { RunRecord, SiteConfig, SiteRunResult } from './types'
 
 export function issueFor(r: Pick<SiteRunResult, 'message' | 'status'>): string {
@@ -18,7 +19,7 @@ export function weeklyReport(sites: SiteConfig[], runs: RunRecord[], today: stri
     if (!s.enabled || s.autoCheckin === false || s.checkinRule.mode === 'manual') continue
     if (s.accounts?.length) {
       for (const a of s.accounts)
-        if (a.enabled && a.authType !== 'manual') legacy.add(s.id + '::' + a.id)
+        if (a.enabled && a.authType !== 'manual') legacy.add(formatLedgerKey(s.id, a.id))
     } else if (s.authType !== 'manual') legacy.add(s.id)
   }
   const otherDates = buildRecentDateList(today, 14).slice(
@@ -54,7 +55,7 @@ export function weeklyReport(sites: SiteConfig[], runs: RunRecord[], today: stri
         if (!other || other.has(k)) pending.add(run.date + '|' + k)
     }
     for (const r of run.results) {
-      const k = r.accountId ? r.siteId + '::' + r.accountId : r.siteId
+      const k = formatLedgerKey(r.siteId, r.accountId)
       const id = run.date + '|' + k
       if (run.trigger === 'manual_mark') manual++
       if (scheduled && eligible.has(k)) dispatched.add(id)

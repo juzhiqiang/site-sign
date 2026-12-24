@@ -7,7 +7,12 @@ import type {
   SiteUpsertInput,
   RecipeStep
 } from '../../../shared/types'
-import { buildSiteUpsertPayload, restorePreviousRule } from '../../utils/site-payload-utils'
+import {
+  buildSiteUpsertPayload,
+  buildStageTrialPayload,
+  restorePreviousRule
+} from '../../utils/site-payload-utils'
+import { splitKeywords } from '../site-drawer/form-model'
 
 type Click = Extract<RecipeStep, { type: 'click' }>
 interface Props {
@@ -26,11 +31,6 @@ interface Props {
 function label(s: RecipeStep) {
   return s.type === 'click' ? s.selector || s.text : s.type
 }
-const words = (raw: string) =>
-  raw
-    .split(/[,，]/)
-    .map((k) => k.trim())
-    .filter(Boolean)
 
 export function RuleWorkbench({
   repair,
@@ -88,20 +88,14 @@ export function RuleWorkbench({
     }
   }
   async function stage() {
-    const input = payload()
-    input.steps = selected
-    input.trialRequest = { action: 'stage', accountId: browser.accountId }
-    input.checkinRule.successKeywords = words(success)
-    input.checkinRule.alreadySignedKeywords = words(already)
-    if (balance.trim())
-      input.verify = {
-        enabled: true,
-        mode: 'dom_selector',
-        selector: balance.trim(),
-        unitLabel: site.verify?.unitLabel,
-        requirePositiveDelta: true
-      }
-    else if (input.verify?.mode === 'dom_selector') input.verify = undefined
+    const input = buildStageTrialPayload({
+      site,
+      steps: selected,
+      successKeywords: splitKeywords(success),
+      alreadySignedKeywords: splitKeywords(already),
+      balanceSelector: balance,
+      accountId: browser.accountId
+    })
     await save(input)
     record(false)
     clear()

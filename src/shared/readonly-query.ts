@@ -1,3 +1,4 @@
+import { resolveSameOriginHttpUrl } from './site-utils'
 import type { LearnedFastPath, SiteConfig } from './types'
 
 type QuerySite = Pick<SiteConfig, 'siteUrl' | 'checkinUrl' | 'checkinRule' | 'steps'>
@@ -10,15 +11,8 @@ export function readOnlyUrl(
   base = site.siteUrl
 ): string | undefined {
   try {
-    const url = new URL(value, base)
-    if (
-      !value.trim() ||
-      !['http:', 'https:'].includes(url.protocol) ||
-      url.username ||
-      url.password ||
-      url.origin !== new URL(site.siteUrl).origin
-    )
-      return
+    const url = resolveSameOriginHttpUrl(value, base, site.siteUrl)
+    if (!url) return
     const rule = site.checkinRule
     const page = site.checkinUrl || site.siteUrl
     const actions: string[] = []

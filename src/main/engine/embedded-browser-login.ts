@@ -10,6 +10,7 @@ import type {
 import { clearHeaderSignal, waitForPageReadyAndClearCF } from './cloudflare'
 import { inspectPage } from './dom-helpers'
 import type { RunnerWindowManager } from './runner-window'
+import { navigateWebContents } from './site-executor-utils'
 import { performOAuthLogin, performPasswordLogin } from './site-login'
 
 /**
@@ -63,43 +64,12 @@ function createEmbeddedRunnerAdapter(popupWindows: Set<BrowserWindow>): RunnerWi
       timeoutMs: number = 30_000,
       signal?: AbortSignal
     ): Promise<void> {
-      if (signal?.aborted) throw new Error('CANCELLED')
-      if (win.isDestroyed()) throw new Error('浏览标签页已关闭')
-      clearHeaderSignal(win.webContents.id)
-      let timer: NodeJS.Timeout | undefined
-      const stopNav = (): void => {
-        if (!win.isDestroyed() && typeof win.webContents?.stop === 'function') {
-          try {
-            win.webContents.stop()
-          } catch {
-            // ignore
-          }
-        }
-      }
-      try {
-        await raceWithAbort(
-          Promise.race([
-            win.loadURL(url),
-            new Promise<void>((_, reject) => {
-              timer = setTimeout(() => {
-                stopNav()
-                reject(new Error(`页面加载超时: ${url}`))
-              }, timeoutMs)
-            })
-          ]),
-          signal,
-          stopNav
-        )
-      } catch (err) {
-        if (signal?.aborted) throw new Error('CANCELLED', { cause: err })
-        const msg = err instanceof Error ? err.message : String(err)
-        if (msg.includes('ERR_ABORTED') || msg.includes('ERR_HTTP_RESPONSE_CODE_FAILURE')) {
-          return
-        }
-        throw err
-      } finally {
-        if (timer) clearTimeout(timer)
-      }
+      await navigateWebContents(win, url, {
+        timeoutMs,
+        signal,
+        onBeforeNavigate: clearHeaderSignal,
+        closedMessage: '浏览标签页已关闭'
+      })
     },
     getActivePopupFor(): BrowserWindow | undefined {
       for (const popup of popupWindows) {

@@ -67,28 +67,20 @@ describe('Code hygiene & architectural pitfall guards', () => {
     expect(unexpected, 'Use a structured boolean field instead of branching on Chinese display copy').toEqual([])
   })
 
-  it('prevents duplicating the in-page collectShadowRoots helper into a 3rd file', () => {
-    // Known cleanup item (A1): shrink this baseline to ['src/main/engine/dom-scripts.ts'] once embedded-browser-scripts reuses dom-scripts.
-    const KNOWN_DEBT_FILES = new Set([
-      'src/main/engine/dom-scripts.ts',
-      'src/main/engine/embedded-browser-scripts.ts'
-    ])
+  it('keeps the in-page collectShadowRoots helper single-sourced in dom-scripts.ts', () => {
     const hits = findMatchingFiles(allSrcFiles, /const\s+collectShadowRoots\s*=/)
-    const unexpected = hits.filter((file) => !KNOWN_DEBT_FILES.has(file))
-    expect(unexpected, 'Reuse SHADOW_DOM_QUERY_HELPER_JS from src/main/engine/dom-scripts.ts').toEqual([])
+    expect(hits, 'Reuse SHADOW_DOM_QUERY_HELPER_JS from src/main/engine/dom-scripts.ts').toEqual([
+      'src/main/engine/dom-scripts.ts'
+    ])
   })
 
-  it('prevents duplicating Chromium navigation ERR_ABORTED handling into a 3rd file', () => {
-    // Known cleanup item (A2): extract a shared navigateWebContents() helper and shrink this baseline to 1 file.
-    const KNOWN_DEBT_FILES = new Set([
-      'src/main/engine/runner-window.ts',
-      'src/main/engine/embedded-browser-login.ts'
-    ])
+  it('keeps Chromium navigation ERR_ABORTED handling single-sourced in site-executor-utils.ts', () => {
     const hits = findMatchingFiles(
       allSrcFiles,
       /ERR_ABORTED[\s\S]{0,80}ERR_HTTP_RESPONSE_CODE_FAILURE/
     )
-    const unexpected = hits.filter((file) => !KNOWN_DEBT_FILES.has(file))
-    expect(unexpected, 'Share a single navigation helper instead of copying ERR_ABORTED handling').toEqual([])
+    expect(hits, 'Share navigateWebContents() from site-executor-utils.ts').toEqual([
+      'src/main/engine/site-executor-utils.ts'
+    ])
   })
 })

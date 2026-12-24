@@ -24,7 +24,11 @@ import type {
   StepLogEntry
 } from '../../shared/types'
 import { getPartitionForSite } from '../../shared/session-utils'
-import { countConsecutiveSiteFaultDays, hasAutoCheckinTarget } from '../../shared/site-utils'
+import {
+  countConsecutiveSiteFaultDays,
+  formatLedgerKey,
+  hasAutoCheckinTarget
+} from '../../shared/site-utils'
 import type { AppRepository } from '../storage/repository'
 import {
   makeImmediateDryRunResult,
@@ -298,7 +302,7 @@ export class CheckinOrchestrator {
     return await this.runSites([site], 'manual_single', {
       resetSkipped: false,
       resetManualQueue: false,
-      ledgerKeys: new Set([siteId + '::' + accountId])
+      ledgerKeys: new Set([formatLedgerKey(siteId, accountId)])
     })
   }
 
@@ -314,7 +318,7 @@ export class CheckinOrchestrator {
     const reconcileKeys = new Set(
       recovery.targets
         .filter((target) => {
-          const key = target.accountId ? target.siteId + '::' + target.accountId : target.siteId
+          const key = formatLedgerKey(target.siteId, target.accountId)
           return (
             target.phase === 'started' ||
             (!target.phase &&
@@ -323,21 +327,17 @@ export class CheckinOrchestrator {
               ))
           )
         })
-        .map((target) =>
-          target.accountId ? target.siteId + '::' + target.accountId : target.siteId
-        )
+        .map((target) => formatLedgerKey(target.siteId, target.accountId))
     )
     const recoveryBaselines = new Map(
       recovery.targets.map((target) => [
-        target.accountId ? target.siteId + '::' + target.accountId : target.siteId,
+        formatLedgerKey(target.siteId, target.accountId),
         target.balanceBefore
       ])
     )
     const ledgerKeys = new Set(
       recovery.targets
-        .map((target) =>
-          target.accountId ? target.siteId + '::' + target.accountId : target.siteId
-        )
+        .map((target) => formatLedgerKey(target.siteId, target.accountId))
         .filter((key) => !completed.has(key))
     )
     const siteIds = new Set(recovery.targets.map((target) => target.siteId))
@@ -713,7 +713,7 @@ export class CheckinOrchestrator {
             site,
             account,
             effectiveAuthType: account.authType,
-            ledgerKey: `${site.id}::${account.id}`,
+            ledgerKey: formatLedgerKey(site.id, account.id),
             displayName: `${site.name} (${account.label})`,
             otherAccountPartitions: allPartitions.filter((p) => p !== ownPartition)
           })

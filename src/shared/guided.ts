@@ -1,22 +1,13 @@
+import { resolveSameOriginHttpUrl } from './site-utils'
 import type { SiteUpsertInput } from './types'
 
 /** Keep a stable same-origin page or hash route, never OAuth codes and query credentials. */
 export function lessonUrl(value: string, siteUrl: string) {
-  try {
-    const url = new URL(value)
-    if (
-      !['https:', 'http:'].includes(url.protocol) ||
-      url.origin !== new URL(siteUrl).origin ||
-      url.username ||
-      url.password
-    )
-      return
-    url.search = ''
-    url.hash = /^#\/[^/]/.test(url.hash) ? url.hash.split(/[?&]/)[0] : ''
-    return url.href
-  } catch {
-    return
-  }
+  const url = resolveSameOriginHttpUrl(value, siteUrl)
+  if (!url) return
+  url.search = ''
+  url.hash = /^#\/[^/]/.test(url.hash) ? url.hash.split(/[?&]/)[0] : ''
+  return url.href
 }
 export function guidedSite(input: string, name: string): SiteUpsertInput {
   const address = input.trim()

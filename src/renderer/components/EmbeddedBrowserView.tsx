@@ -31,6 +31,7 @@ import {
   X
 } from 'lucide-react'
 import { formatPartitionBadgeLabel } from '../../shared/embedded-browser-utils'
+import { formatLedgerKey } from '../../shared/site-utils'
 import { formatBytes } from '../../shared/update-utils'
 import type {
   EmbeddedBrowserActionType,
@@ -268,8 +269,7 @@ export function EmbeddedBrowserView({
       ? autoLoginFeedback
       : null
   const currentStatus = browser.siteId
-    ? dailyStatus[browser.accountId ? browser.siteId + '::' + browser.accountId : browser.siteId]
-        ?.status
+    ? dailyStatus[formatLedgerKey(browser.siteId, browser.accountId)]?.status
     : undefined
   const isManualPending =
     (currentSite?.authType === 'manual' ||

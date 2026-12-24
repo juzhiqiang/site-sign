@@ -3,6 +3,7 @@ import {
   LINUXDO_BROWSER_PARTITION,
   SHARED_BROWSER_PARTITION
 } from './session-utils'
+import { formatLedgerKey } from './site-utils'
 import type { EmbeddedBrowserTabInfo, RecipeStep } from './types'
 
 export const MAX_EMBEDDED_TABS = 5
@@ -30,7 +31,7 @@ export function stepZoomFactor(current: number, action: 'in' | 'out' | 'reset'):
 }
 
 export function buildEmbeddedTabId(siteId: string, accountId?: string): string {
-  return accountId ? `${siteId}::${accountId}` : siteId
+  return formatLedgerKey(siteId, accountId)
 }
 
 export function formatPartitionBadgeLabel(partition: string, accountLabel?: string): string {

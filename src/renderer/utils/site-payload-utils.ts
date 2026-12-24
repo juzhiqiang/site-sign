@@ -123,6 +123,41 @@ export function appendRecordedStepsToSite(
   return basePayload
 }
 
+export function buildStageTrialPayload(params: {
+  site: SiteConfig
+  steps: RecipeStep[]
+  successKeywords: string[]
+  alreadySignedKeywords: string[]
+  balanceSelector?: string
+  balanceUnitLabel?: string
+  checkinUrl?: string
+  accountId?: string
+}): SiteUpsertInput {
+  const input = buildSiteUpsertPayload(params.site)
+  input.steps = params.steps
+  input.trialRequest = params.accountId
+    ? { action: 'stage', accountId: params.accountId }
+    : { action: 'stage' }
+  if (params.checkinUrl !== undefined) {
+    input.checkinUrl = params.checkinUrl
+  }
+  input.checkinRule.successKeywords = params.successKeywords
+  input.checkinRule.alreadySignedKeywords = params.alreadySignedKeywords
+  const cleanSelector = params.balanceSelector?.trim()
+  if (cleanSelector) {
+    input.verify = {
+      enabled: true,
+      mode: 'dom_selector',
+      selector: cleanSelector,
+      unitLabel: params.balanceUnitLabel?.trim() || params.site.verify?.unitLabel,
+      requirePositiveDelta: true
+    }
+  } else if (input.verify?.mode === 'dom_selector') {
+    input.verify = undefined
+  }
+  return input
+}
+
 export function restorePreviousRule(site: SiteConfig): SiteUpsertInput {
   const previous = site.previousRule
   if (!previous) throw new Error('未找到已确认的旧规则')

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { SiteConfig, SiteUpsertInput, EmbeddedBrowserState } from '../../../shared/types'
 import { lessonUrl } from '../../../shared/guided'
-import { buildSiteUpsertPayload } from '../../utils/site-payload-utils'
+import { buildSiteUpsertPayload, buildStageTrialPayload } from '../../utils/site-payload-utils'
 
 interface Props {
   site: SiteConfig
@@ -46,26 +46,26 @@ export function GuidedLesson({ site, browser, busy, save, clear, record, pick }:
     setSaving(true)
     setError('')
     try {
-      const input = buildSiteUpsertPayload(site)
-      if (action === 'restart') {
-        input.checkinRule.mode = 'manual'
-        input.autoCheckin = false
-        input.steps = undefined
-      } else input.trialRequest = { action }
+      let input: SiteUpsertInput
       if (action === 'stage') {
-        input.checkinUrl = browser.recordingStartUrl
-        input.steps = selected
-        input.checkinRule.successKeywords = success.trim() ? [success.trim()] : []
-        input.checkinRule.alreadySignedKeywords = already.trim() ? [already.trim()] : []
-        if (balance)
-          input.verify = {
-            enabled: true,
-            mode: 'dom_selector',
-            selector: balance,
-            unitLabel: unit.trim() || undefined,
-            requirePositiveDelta: true
-          }
-        else if (input.verify?.mode === 'dom_selector') input.verify = undefined
+        input = buildStageTrialPayload({
+          site,
+          steps: selected,
+          successKeywords: success.trim() ? [success.trim()] : [],
+          alreadySignedKeywords: already.trim() ? [already.trim()] : [],
+          balanceSelector: balance,
+          balanceUnitLabel: unit,
+          checkinUrl: browser.recordingStartUrl
+        })
+      } else {
+        input = buildSiteUpsertPayload(site)
+        if (action === 'restart') {
+          input.checkinRule.mode = 'manual'
+          input.autoCheckin = false
+          input.steps = undefined
+        } else {
+          input.trialRequest = { action }
+        }
       }
       await save(input)
       clear()

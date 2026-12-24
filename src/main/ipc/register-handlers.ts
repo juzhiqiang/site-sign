@@ -6,6 +6,7 @@ import { readBalanceDirectHttp } from '../engine/balance-verifier'
 import { app, ipcMain } from 'electron'
 import { formatLocalDate, getNextScheduledTime } from '../../shared/date'
 import { IPC_CHANNELS } from '../../shared/ipc'
+import { formatLedgerKey } from '../../shared/site-utils'
 import type {
   AppSettings,
   AppSnapshot,
@@ -102,7 +103,7 @@ export function registerIpcHandlers(deps: {
     const account = site?.accounts?.find((a) => a.id === accountId)
     if (!site?.enabled || (site.accounts?.length ? !account?.enabled : accountId !== undefined))
       throw new Error('站点或账号不可用')
-    const key = accountId ? siteId + '::' + accountId : siteId
+    const key = formatLedgerKey(siteId, accountId)
     const rule = balanceQuery(site, repo.getLearnedFastPath(key))
     if (!rule) throw new Error('请先配置同源只读余额 GET 接口')
     refreshingResource = true
@@ -339,11 +340,11 @@ export function registerIpcHandlers(deps: {
         (a) =>
           a.enabled &&
           !['success', 'already_signed'].includes(
-            repo.getDailyStatus(today)[site.id + '::' + a.id]?.status
+            repo.getDailyStatus(today)[formatLedgerKey(site.id, a.id)]?.status
           )
       ) ?? site.accounts?.find((a) => a.enabled)
     if (site.accounts?.length && !selected) return
-    const ledgerKey = selected ? site.id + '::' + selected.id : site.id
+    const ledgerKey = formatLedgerKey(site.id, selected?.id)
     const current = repo.getDailyStatus(today)[ledgerKey]
     if (
       !current?.submitted &&
@@ -523,7 +524,7 @@ export function registerIpcHandlers(deps: {
       const { siteId, accountId } = embeddedBrowser.getState()
       const site = siteId && repo.getSiteByIdRaw(siteId)
       if (!site || (site.accounts?.length && !accountId)) throw new Error('请指定当前账号')
-      const key = accountId ? site.id + '::' + accountId : site.id
+      const key = formatLedgerKey(site.id, accountId)
       const date = formatLocalDate()
       const scope = JSON.stringify([date, key, tabId, site.updatedAt])
       debugging = true

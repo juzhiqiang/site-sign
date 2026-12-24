@@ -1,6 +1,74 @@
-import type { BrowserWindow } from 'electron'
+import type { BrowserWindow, WebContents } from 'electron'
+import { raceWithAbort } from '../../shared/concurrency-utils'
 import type { IdentityProvider } from '../../shared/types'
 import { resolveIdentityEndpoints } from '../session/identity-manager'
+
+export interface NavigateWebContentsOptions {
+  timeoutMs?: number
+  signal?: AbortSignal
+  onBeforeNavigate?: (webContentsId: number) => void
+  closedMessage?: string
+}
+
+/**
+ * Shared abortable navigation helper for both hidden RunnerWindow and visible EmbeddedBrowser tabs.
+ */
+export async function navigateWebContents(
+  target: {
+    isDestroyed(): boolean
+    loadURL(url: string): Promise<void>
+    webContents: Pick<WebContents, 'id' | 'stop'>
+  },
+  url: string,
+  options: NavigateWebContentsOptions = {}
+): Promise<void> {
+  const {
+    timeoutMs = 30_000,
+    signal,
+    onBeforeNavigate,
+    closedMessage = '执行窗口已关闭'
+  } = options
+  if (signal?.aborted) throw new Error('CANCELLED')
+  if (target.isDestroyed()) throw new Error(closedMessage)
+  onBeforeNavigate?.(target.webContents.id)
+  let timer: NodeJS.Timeout | undefined
+  const stopNavigation = (): void => {
+    if (!target.isDestroyed() && typeof target.webContents?.stop === 'function') {
+      try {
+        target.webContents.stop()
+      } catch {
+        // ignore stop errors on closing/destroyed webContents
+      }
+    }
+  }
+  try {
+    await raceWithAbort(
+      Promise.race([
+        target.loadURL(url),
+        new Promise<void>((_, reject) => {
+          timer = setTimeout(() => {
+            stopNavigation()
+            reject(new Error(`页面加载超时: ${url}`))
+          }, timeoutMs)
+        })
+      ]),
+      signal,
+      stopNavigation
+    )
+  } catch (err) {
+    if (signal?.aborted) {
+      throw new Error('CANCELLED', { cause: err })
+    }
+    const msg = err instanceof Error ? err.message : String(err)
+    // ERR_ABORTED happens on normal OAuth / CF redirects; HTTP 403/503 CF interstitials also finish DOM load
+    if (msg.includes('ERR_ABORTED') || msg.includes('ERR_HTTP_RESPONSE_CODE_FAILURE')) {
+      return
+    }
+    throw err
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
 
 export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {

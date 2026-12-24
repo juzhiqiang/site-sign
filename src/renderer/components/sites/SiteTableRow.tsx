@@ -2,7 +2,11 @@ import { memo } from 'react'
 import { AlertTriangle, Check, ExternalLink, Pencil, Play, Trash2 } from 'lucide-react'
 import { formatLocalTimeWithSeconds } from '../../../shared/date'
 import type { SiteHealthSummary } from '../../../shared/health-utils'
-import { aggregateSiteDailyStatus, hasAutoCapableAccount } from '../../../shared/site-utils'
+import {
+  aggregateSiteDailyStatus,
+  formatLedgerKey,
+  hasAutoCapableAccount
+} from '../../../shared/site-utils'
 import type { ActiveRunState, SiteConfig, SiteDailyStatus } from '../../../shared/types'
 import { getAuthTypeLabel, getSiteStatusMeta, getVerificationBadge } from '../status-meta'
 
@@ -90,7 +94,7 @@ function areSiteRowPropsEqual(prev: SiteTableRowProps, next: SiteTableRowProps):
   if (accounts && accounts.length > 0) {
     for (const acct of accounts) {
       if (!acct.enabled) continue
-      const key = `${next.site.id}::${acct.id}`
+      const key = formatLedgerKey(next.site.id, acct.id)
       if (prev.dailyStatus[key] !== next.dailyStatus[key]) return false
     }
   }
@@ -129,7 +133,7 @@ function SiteTableRowInner({
   const enabledAccounts = (site.accounts ?? []).filter((a) => a.enabled)
   const aggregate = aggregateSiteDailyStatus(site, dailyStatus)
   const unresolved = enabledAccounts
-    .map((a) => dailyStatus[`${site.id}::${a.id}`])
+    .map((a) => dailyStatus[formatLedgerKey(site.id, a.id)])
     .find((r) => r?.status === 'unverified' || r?.status === 'interrupted')
   const record =
     unresolved && (aggregate?.status === 'success' || aggregate?.status === 'already_signed')
@@ -287,7 +291,7 @@ function SiteTableRowInner({
         {enabledAccounts.length > 0 && (
           <div className="account-status-chips">
             {enabledAccounts.map((acct) => {
-              const acctRec = dailyStatus[`${site.id}::${acct.id}`]
+              const acctRec = dailyStatus[formatLedgerKey(site.id, acct.id)]
               const acctMeta = getSiteStatusMeta(acctRec?.status)
               return (
                 <span

@@ -18,6 +18,32 @@ export function isHttpOrHttpsUrl(raw: string): boolean {
   }
 }
 
+/**
+ * Resolve `raw` against `baseUrl` and require http/https, identical origin, and no embedded credentials.
+ */
+export function resolveSameOriginHttpUrl(
+  raw: string,
+  baseUrl: string,
+  originBaseUrl: string = baseUrl
+): URL | undefined {
+  if (!raw || !raw.trim()) return undefined
+  try {
+    const parsed = new URL(raw, baseUrl)
+    const allowedOrigin = new URL(originBaseUrl).origin
+    if (
+      (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+      parsed.username ||
+      parsed.password ||
+      parsed.origin !== allowedOrigin
+    ) {
+      return undefined
+    }
+    return parsed
+  } catch {
+    return undefined
+  }
+}
+
 export function normalizeUrlForDedup(raw: string): string {
   try {
     const parsed = new URL(raw.trim())
@@ -58,12 +84,8 @@ export function siteUsesProvider(site: SiteConfig, provider: IdentityProvider): 
   return site.authType === provider
 }
 
-export function getSiteLedgerKeys(site: SiteConfig): string[] {
-  const enabledAccounts = getEnabledAccounts(site)
-  if (enabledAccounts.length > 0) {
-    return enabledAccounts.map((a) => `${site.id}::${a.id}`)
-  }
-  return [site.id]
+export function formatLedgerKey(siteId: string, accountId?: string): string {
+  return accountId ? `${siteId}::${accountId}` : siteId
 }
 
 export function isDoneStatus(status?: SiteRunStatus): boolean {
@@ -77,7 +99,7 @@ export function isSiteCompletedToday(
   const enabledAccounts = getEnabledAccounts(site)
   if (enabledAccounts.length > 0) {
     return enabledAccounts.every((acct) =>
-      isDoneStatus(dailyStatus[`${site.id}::${acct.id}`]?.status)
+      isDoneStatus(dailyStatus[formatLedgerKey(site.id, acct.id)]?.status)
     )
   }
   return isDoneStatus(dailyStatus[site.id]?.status)
@@ -91,7 +113,7 @@ export function isSiteAutoCompletedToday(
   if (site.accounts && site.accounts.length > 0) {
     if (enabledAutoAccounts.length === 0) return true
     return enabledAutoAccounts.every((acct) =>
-      isDoneStatus(dailyStatus[`${site.id}::${acct.id}`]?.status)
+      isDoneStatus(dailyStatus[formatLedgerKey(site.id, acct.id)]?.status)
     )
   }
   if (site.authType === 'manual') return true
@@ -122,7 +144,7 @@ export function aggregateSiteDailyStatus(
   const records: Array<{ account: SiteAccount; record?: SiteDailyStatus }> = enabledAccounts.map(
     (account) => ({
       account,
-      record: dailyStatus[`${site.id}::${account.id}`]
+      record: dailyStatus[formatLedgerKey(site.id, account.id)]
     })
   )
 

@@ -172,6 +172,63 @@ export async function startTransientTextObserver(
   await Promise.all(frames.map((frame) => safeExecuteInFrame(frame, script)))
 }
 
+const PAGE_INSPECTION_CORE_JS = `
+  const collectVisibleShadowText = () => {
+    const chunks = [];
+    for (const root of collectShadowRoots(document)) {
+      if (root === document) continue;
+      const host = root.host;
+      if (host) {
+        const hostStyle = window.getComputedStyle(host);
+        if (hostStyle.display === 'none' || hostStyle.visibility === 'hidden') continue;
+      }
+      for (const child of root.children || []) {
+        if (!child || child.tagName === 'STYLE' || child.tagName === 'SCRIPT') continue;
+        const st = window.getComputedStyle(child);
+        const rect = child.getBoundingClientRect();
+        if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) continue;
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        const t = (child.innerText || child.textContent || '').replace(/\\s+/g, ' ').trim();
+        if (t) chunks.push(t);
+      }
+    }
+    return chunks.join('\\n');
+  };
+  const lightBodyText = (document.body?.innerText || '').trim();
+  const shadowText = collectVisibleShadowText();
+  const bodyText = shadowText ? (lightBodyText ? lightBodyText + '\\n' + shadowText : shadowText) : lightBodyText;
+  const observedList = Array.isArray(window.__sitesignObservedTexts)
+    ? window.__sitesignObservedTexts.slice(-20)
+    : [];
+  const observed = observedList.join(' | ');
+  const combined = observed ? bodyText + '\\n' + observed : bodyText;
+  const lower = combined.toLowerCase();
+  const findMatch = (list) => {
+    for (const kw of list || []) {
+      if (kw && lower.includes(kw.toLowerCase())) return kw;
+    }
+    return undefined;
+  };
+  const hasLoggedInSelector = cfg.loggedInSelector
+    ? querySelectorAllDeep(cfg.loggedInSelector, document, false).length > 0
+    : false;
+  const pwdEl = document.querySelector('input[type="password"]');
+  const hasPasswordInput = Boolean(
+    pwdEl && pwdEl.getBoundingClientRect().height > 0 && window.getComputedStyle(pwdEl).display !== 'none'
+  );
+  const inspectedPage = {
+    url: window.location.href || '',
+    title: document.title || '',
+    bodyText: combined.slice(0, 6000),
+    observedTexts: observedList,
+    hasLoggedInSelector,
+    hasPasswordInput,
+    matchedAlready: findMatch(cfg.alreadySignedKeywords),
+    matchedSuccess: findMatch(cfg.successKeywords),
+    matchedFailure: findMatch(cfg.failureKeywords)
+  };
+`
+
 function buildFrameInspectionScript(params: {
   loggedInSelector?: string
   successKeywords: string[]
@@ -182,60 +239,8 @@ function buildFrameInspectionScript(params: {
   return `(() => {
     ${SHADOW_DOM_QUERY_HELPER_JS}
     const cfg = ${payload};
-    const collectVisibleShadowText = () => {
-      const chunks = [];
-      for (const root of collectShadowRoots(document)) {
-        if (root === document) continue;
-        const host = root.host;
-        if (host) {
-          const hostStyle = window.getComputedStyle(host);
-          if (hostStyle.display === 'none' || hostStyle.visibility === 'hidden') continue;
-        }
-        for (const child of root.children || []) {
-          if (!child || child.tagName === 'STYLE' || child.tagName === 'SCRIPT') continue;
-          const st = window.getComputedStyle(child);
-          const rect = child.getBoundingClientRect();
-          if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) continue;
-          if (rect.width <= 0 || rect.height <= 0) continue;
-          const t = (child.innerText || child.textContent || '').replace(/\\s+/g, ' ').trim();
-          if (t) chunks.push(t);
-        }
-      }
-      return chunks.join('\\n');
-    };
-    const lightBodyText = (document.body?.innerText || '').trim();
-    const shadowText = collectVisibleShadowText();
-    const bodyText = shadowText ? (lightBodyText ? lightBodyText + '\\n' + shadowText : shadowText) : lightBodyText;
-    const observedList = Array.isArray(window.__sitesignObservedTexts)
-      ? window.__sitesignObservedTexts.slice(-20)
-      : [];
-    const observed = observedList.join(' | ');
-    const combined = observed ? bodyText + '\\n' + observed : bodyText;
-    const lower = combined.toLowerCase();
-    const findMatch = (list) => {
-      for (const kw of list || []) {
-        if (kw && lower.includes(kw.toLowerCase())) return kw;
-      }
-      return undefined;
-    };
-    const hasLoggedInSelector = cfg.loggedInSelector
-      ? querySelectorAllDeep(cfg.loggedInSelector).length > 0
-      : false;
-    const pwdEl = document.querySelector('input[type="password"]');
-    const hasPasswordInput = Boolean(
-      pwdEl && pwdEl.getBoundingClientRect().height > 0 && window.getComputedStyle(pwdEl).display !== 'none'
-    );
-    return {
-      url: window.location.href || '',
-      title: document.title || '',
-      bodyText: combined.slice(0, 6000),
-      observedTexts: observedList,
-      hasLoggedInSelector,
-      hasPasswordInput,
-      matchedAlready: findMatch(cfg.alreadySignedKeywords),
-      matchedSuccess: findMatch(cfg.successKeywords),
-      matchedFailure: findMatch(cfg.failureKeywords)
-    };
+    ${PAGE_INSPECTION_CORE_JS}
+    return inspectedPage;
   })()`
 }
 
@@ -386,49 +391,7 @@ export async function inspectPageWithCf(
     `(() => {
       ${SHADOW_DOM_QUERY_HELPER_JS}
       const cfg = ${payload};
-      const collectVisibleShadowText = () => {
-        const chunks = [];
-        for (const root of collectShadowRoots(document)) {
-          if (root === document) continue;
-          const host = root.host;
-          if (host) {
-            const hostStyle = window.getComputedStyle(host);
-            if (hostStyle.display === 'none' || hostStyle.visibility === 'hidden') continue;
-          }
-          for (const child of root.children || []) {
-            if (!child || child.tagName === 'STYLE' || child.tagName === 'SCRIPT') continue;
-            const st = window.getComputedStyle(child);
-            const rect = child.getBoundingClientRect();
-            if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) continue;
-            if (rect.width <= 0 || rect.height <= 0) continue;
-            const t = (child.innerText || child.textContent || '').replace(/\\s+/g, ' ').trim();
-            if (t) chunks.push(t);
-          }
-        }
-        return chunks.join('\\n');
-      };
-      const lightBodyText = (document.body?.innerText || '').trim();
-      const shadowText = collectVisibleShadowText();
-      const bodyText = shadowText ? (lightBodyText ? lightBodyText + '\\n' + shadowText : shadowText) : lightBodyText;
-      const observedList = Array.isArray(window.__sitesignObservedTexts)
-        ? window.__sitesignObservedTexts.slice(-20)
-        : [];
-      const observed = observedList.join(' | ');
-      const combined = observed ? bodyText + '\\n' + observed : bodyText;
-      const lower = combined.toLowerCase();
-      const findMatch = (list) => {
-        for (const kw of list || []) {
-          if (kw && lower.includes(kw.toLowerCase())) return kw;
-        }
-        return undefined;
-      };
-      const hasLoggedInSelector = cfg.loggedInSelector
-        ? querySelectorAllDeep(cfg.loggedInSelector, document, false).length > 0
-        : false;
-      const pwdEl = document.querySelector('input[type="password"]');
-      const hasPasswordInput = Boolean(
-        pwdEl && pwdEl.getBoundingClientRect().height > 0 && window.getComputedStyle(pwdEl).display !== 'none'
-      );
+      ${PAGE_INSPECTION_CORE_JS}
 
       // Inline CF DOM probe (same logic as probeWindowForCf)
       const challengeSelectors = [
@@ -473,17 +436,7 @@ export async function inspectPageWithCf(
       }
 
       return {
-        page: {
-          url: window.location.href || '',
-          title: document.title || '',
-          bodyText: combined.slice(0, 6000),
-          observedTexts: observedList,
-          hasLoggedInSelector,
-          hasPasswordInput,
-          matchedAlready: findMatch(cfg.alreadySignedKeywords),
-          matchedSuccess: findMatch(cfg.successKeywords),
-          matchedFailure: findMatch(cfg.failureKeywords)
-        },
+        page: inspectedPage,
         cfProbe: {
           title: document.title || '',
           url: window.location.href || '',

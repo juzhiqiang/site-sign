@@ -62,7 +62,7 @@ const collectShadowRoots = (root) => {
   }
   return roots;
 };
-const querySelectorAllDeep = (sel, startRoot = document, includeShadowWhenLightMatched = true) => {
+const querySelectorAllDeep = (sel, startRoot = document, option = true) => {
   if (!sel || !sel.trim()) return [];
   if (sel.includes('>>>')) {
     const segs = sel.split('>>>').map((s) => s.trim()).filter(Boolean);
@@ -86,7 +86,9 @@ const querySelectorAllDeep = (sel, startRoot = document, includeShadowWhenLightM
     }
     return [];
   }
-  if (!includeShadowWhenLightMatched) {
+  const precollectedRoots = Array.isArray(option) ? option : null;
+  const includeShadowWhenLightMatched = typeof option === 'boolean' ? option : true;
+  if (!precollectedRoots && !includeShadowWhenLightMatched) {
     try {
       const light = Array.from(startRoot.querySelectorAll(sel));
       if (light.length > 0) return light;
@@ -94,7 +96,8 @@ const querySelectorAllDeep = (sel, startRoot = document, includeShadowWhenLightM
   }
   const results = [];
   const seen = new Set();
-  for (const r of collectShadowRoots(startRoot)) {
+  const roots = precollectedRoots || collectShadowRoots(startRoot);
+  for (const r of roots) {
     try {
       for (const el of r.querySelectorAll(sel)) {
         if (!seen.has(el)) {

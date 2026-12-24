@@ -1,4 +1,4 @@
-import { classifySiteSideFault } from './site-utils'
+import { classifySiteSideFault, formatLedgerKey } from './site-utils'
 import type {
   RunRecord,
   SiteConfig,
@@ -262,7 +262,7 @@ export function computeSiteHealthSummaries(
     const accounts: AccountHealthSummary[] = accountMetadata.map((account) => {
       const accountEntries = [...(entriesByAccount.get(account.accountId) ?? [])]
       if (dailyStatus) {
-        const ledgerKey = account.accountId ? `${site.id}::${account.accountId}` : site.id
+        const ledgerKey = formatLedgerKey(site.id, account.accountId)
         const accountDaily = dailyStatus[ledgerKey]
         const siteDaily = account.accountId ? dailyStatus[site.id] : undefined
         const isDoneDaily = (entry?: SiteDailyStatus): boolean =>
