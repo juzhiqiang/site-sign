@@ -148,6 +148,14 @@ describe('iframe support in frame-utils, dom-helpers, and balance-verifier', () 
     expect(clicked.matchedLabel).toBe('立即签到')
   })
 
+  it('never treats the first of several possible balances as the account reading', async () => {
+    const frame = { url: 'https://example.test/', exec: () => ({ count: 1, text: '$9.75' }) }
+    const win = makeMockWindow(frame, [frame])
+    expect(
+      await readBalanceFromWindow(win, { enabled: true, mode: 'dom_selector', selector: '.card' })
+    ).toBeUndefined()
+  })
+
   it('scopes iframe >>> selectors strictly to matching subframes for click, fill, extractText, mounted, and balance', async () => {
     const mainExec = vi.fn(() => {
       throw new Error('mainFrame must NOT be queried for iframe-scoped selectors')
@@ -163,7 +171,7 @@ describe('iframe support in frame-utils, dom-helpers, and balance-verifier', () 
         return { found: true, text: 'DAILY-2026' }
       }
       if (code.includes('#iframe-balance')) {
-        return '128.50 USD'
+        return {count:1,text:'128.50 USD'}
       }
       return true
     })

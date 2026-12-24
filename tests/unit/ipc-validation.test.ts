@@ -56,6 +56,15 @@ describe('IPC boundary', () => {
     expect(() =>
       validateIpcArguments(IPC_CHANNELS.EMBEDDED_BROWSER_RECORDING_EDIT, ['drop'])
     ).toThrow()
+    expect(() =>
+      validateIpcArguments(IPC_CHANNELS.SAVE_PICKED_BALANCE, ['tab', 1, '#credits'])
+    ).not.toThrow()
+    expect(() =>
+      validateIpcArguments(IPC_CHANNELS.SAVE_PICKED_BALANCE, ['tab', 1, '#credits', 888])
+    ).toThrow()
+    expect(() =>
+      validateIpcArguments(IPC_CHANNELS.SAVE_PICKED_BALANCE, ['tab', 0, '#credits'])
+    ).toThrow()
     expect(() => validateIpcArguments(IPC_CHANNELS.GET_RUN_DETAIL, ['run-123'])).not.toThrow()
     expect(() => validateIpcArguments(IPC_CHANNELS.GET_RUN_DETAIL, [])).toThrow()
     expect(() => validateIpcArguments(IPC_CHANNELS.GET_RUN_DETAIL, ['run-123', 'extra'])).toThrow()

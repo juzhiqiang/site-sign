@@ -82,7 +82,7 @@ interface EmbeddedBrowserViewProps {
     siteId: string,
     target: PickedApplyTarget,
     picked: PickedElementResult
-  ) => Promise<void>
+  ) => Promise<string | void>
   onLoadSessionInfo: () => Promise<EmbeddedBrowserSessionInfo | null>
   onSessionAction: (
     action: EmbeddedBrowserSessionActionType
@@ -127,7 +127,7 @@ export function EmbeddedBrowserView({
   const urlInput = urlDraft && urlDraft.base === browser.url ? urlDraft.value : browser.url
 
   const pickedBaseKey = browser.lastPicked
-    ? `${browser.activeTabId ?? ''}|${browser.lastPicked.selector}|${browser.lastPicked.tagName}|${browser.lastPicked.text}`
+    ? `${browser.activeTabId ?? ''}|${browser.pickRevision ?? 0}|${browser.lastPicked.selector}|${browser.lastPicked.tagName}|${browser.lastPicked.text}`
     : ''
   const [selectorDraft, setSelectorDraft] = useState<{ key: string; value: string } | null>(null)
   const [feedbackDraft, setFeedbackDraft] = useState<{ key: string; text: string } | null>(null)
@@ -337,8 +337,16 @@ export function EmbeddedBrowserView({
   const handleApply = useCallback(
     async (target: PickedApplyTarget, label: string): Promise<void> => {
       if (!activePicked || !browser.siteId) return
-      await onApplyPicked(browser.siteId, target, activePicked)
-      setFeedbackDraft({ key: pickedBaseKey, text: `已${label}` })
+      try {
+        const message = await onApplyPicked(browser.siteId, target, activePicked)
+        setFeedbackDraft({ key: pickedBaseKey, text: message ?? `已${label}` })
+      } catch (err) {
+        const detail = (err instanceof Error ? err.message : String(err)).replace(
+          /^Error invoking remote method .*?: Error: /,
+          ''
+        )
+        setFeedbackDraft({ key: pickedBaseKey, text: '未保存，' + detail })
+      }
     },
     [activePicked, browser.siteId, onApplyPicked, pickedBaseKey]
   )
@@ -449,6 +457,7 @@ export function EmbeddedBrowserView({
 
   const handleSelectAlternative = useCallback(
     (alt: string): void => {
+      setFeedbackDraft(null)
       setSelectorDraft({ key: pickedBaseKey, value: alt })
     },
     [pickedBaseKey]

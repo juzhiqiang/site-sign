@@ -771,4 +771,98 @@ test.describe('Maintenance and IPC boundaries', () => {
       server.close()
     }
   })
+
+  test('picked balance saves the unique deep card and the active account reading across restart', async () => {
+    const cards = ['$44.00', '$12.50', '$0.00', '$273.08'].map(
+      (v) => '<section>' + '<div>'.repeat(6) + v + '</div>'.repeat(6) + '</section>'
+    )
+    const server = http.createServer((_req, res) => {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8')
+      res.end('<main>' + cards.join('') + '</main>')
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const siteUrl = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
+      const data = () =>
+        page.evaluate(async () =>
+          (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi.getSnapshot()
+        )
+      const id = await page.evaluate(async (url) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        const site = await api.upsertSite({
+          siteUrl: url,
+          name: '余额拾取',
+          enabled: true,
+          authType: 'password',
+          loginRule: {},
+          accounts: ['a', 'b'].map((key) => ({
+            id: key,
+            label: key,
+            enabled: true,
+            authType: 'password'
+          })),
+          checkinRule: { mode: 'click', successKeywords: [], alreadySignedKeywords: [] }
+        })
+        await api.editResource(site.id, 'b', { label: '测试用途', low: 20, unit: 'USD' })
+        return site.id
+      }, siteUrl)
+      await page.reload()
+      await page.getByTestId('tab-resources').click()
+      const row = page.getByTestId('resource-' + id + '::b')
+      await row.getByText('打开').click()
+      const act = (code: string) =>
+        app.evaluate(
+          async ({ webContents }, args) => {
+            const wc = webContents
+              .getAllWebContents()
+              .find((w) => w.getURL().startsWith(args.siteUrl))
+            return wc?.executeJavaScript(args.code, true)
+          },
+          { code, siteUrl }
+        )
+      await expect.poll(() => act("document.querySelectorAll('section').length")).toBe(4)
+      const pick = async (index: number) => {
+        await page.getByTestId('btn-browser-picker').click()
+        await expect(page.getByTestId('picker-active-banner')).toBeVisible()
+        await act("document.querySelectorAll('section div:not(:has(div))')[" + index + '].click()')
+        await expect(page.getByTestId('picker-result-bar')).toBeVisible()
+      }
+      await pick(1)
+      const count = page.getByTestId('picker-match-count')
+      const apply = page.getByTestId('btn-apply-balance-sel')
+      const feedback = page.getByTestId('picker-feedback')
+      await expect(count).toHaveText('唯一命中 (1)', { timeout: 1400 })
+      await apply.click()
+      await expect(feedback).toContainText('已设为余额验账元素')
+      const saved = (await data()).sites[0]
+      expect(saved.accounts![1].resource).toMatchObject({
+        label: '测试用途',
+        low: 20,
+        observation: { value: 12.5, source: 'picker', unit: 'USD' }
+      })
+      expect(saved.accounts![0].resource).toBeUndefined()
+      await act("document.body.append(document.querySelector('main').cloneNode(true))")
+      await apply.click()
+      await expect(feedback).toContainText('未保存')
+      expect((await data()).sites[0].updatedAt).toBe(saved.updatedAt)
+      await act("document.querySelectorAll('main')[1].remove()")
+      await pick(2)
+      await apply.click()
+      await expect(feedback).toContainText('已设为余额验账元素')
+      await app.close()
+      await launch()
+      await page.getByTestId('tab-resources').click()
+      const restartedRow = page.getByTestId('resource-' + id + '::b')
+      await expect(restartedRow).toContainText('0 USD')
+      await expect(restartedRow).toContainText('网页拾取')
+      await expect(restartedRow).toContainText('余额不足')
+
+      const snap = await data()
+      expect(snap.sites[0].verify?.mode).toBe('dom_selector')
+      expect(snap.runs).toHaveLength(0)
+      expect(snap.dailyStatus).toEqual({})
+    } finally {
+      server.close()
+    }
+  })
 })

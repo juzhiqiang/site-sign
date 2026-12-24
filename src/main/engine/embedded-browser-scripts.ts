@@ -3,23 +3,7 @@ export const PICKER_CAPTURED_SENTINEL = '__SITESIGN_PICKER_CAPTURED__'
 export const PICKER_CANCELLED_SENTINEL = '__SITESIGN_PICKER_CANCELLED__'
 export const RECORDER_STEP_SENTINEL = '__SITESIGN_RECORDER_STEP__'
 
-const SHARED_DOM_SELECTOR_UTILS = `
-  const isDynamicId = (id) => {
-    if (!id) return true;
-    return /^:?r[0-9a-z]+:?$/i.test(id)
-      || /_r_[0-9a-z]+_/i.test(id)
-      || /^(radix|headlessui|mui|rc|el|ant|chakra|mantine|base-ui|reka|aria|react)-/i.test(id)
-      || /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}/i.test(id)
-      || /\\d{5,}/.test(id);
-  };
-  const isUtilClass = (cls) => {
-    if (!cls || cls.includes('[') || cls.includes(']') || cls.includes(':')) return true;
-    return /^(flex|inline-flex|grid|block|inline-block|hidden|relative|absolute|fixed|sticky|truncate|sr-only|notranslate|peer|group|container|cursor-|select-|pointer-events-|overflow|items-|justify-|content-|self-|place-|shrink|grow|gap-|space-|p[xytrbl]?-|m[xytrbl]?-|w-|h-|min-[wh]-|max-[wh]-|size-|text-|font-|leading-|tracking-|whitespace-|break-|bg-|from-|via-|to-|border|rounded|ring|shadow|opacity-|transition|duration-|ease-|scale-|translate-|rotate-|z-|inset|top-|right-|bottom-|left-|outline|tabular-nums|aspect-|object-)/i.test(cls);
-  };
-  const cssEsc = (v) => (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
-    ? CSS.escape(v)
-    : String(v).replace(/([ !"#$%&'()*+,./:;<=>?@[\\\\\\]^\`{|}~])/g, '\\\\$1');
-  const attrEsc = (v) => String(v).replace(/\\\\/g, '\\\\\\\\').replace(/"/g, '\\\\"');
+export const DOM_QUERY_UTILS = `
   const collectShadowRoots = (root) => {
     const roots = [root];
     const stack = [root];
@@ -75,6 +59,26 @@ const SHARED_DOM_SELECTOR_UTILS = `
     }
     return results;
   };
+`
+
+const SHARED_DOM_SELECTOR_UTILS = `
+  const isDynamicId = (id) => {
+    if (!id) return true;
+    return /^:?r[0-9a-z]+:?$/i.test(id)
+      || /_r_[0-9a-z]+_/i.test(id)
+      || /^(radix|headlessui|mui|rc|el|ant|chakra|mantine|base-ui|reka|aria|react)-/i.test(id)
+      || /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}/i.test(id)
+      || /\\d{5,}/.test(id);
+  };
+  const isUtilClass = (cls) => {
+    if (!cls || cls.includes('[') || cls.includes(']') || cls.includes(':')) return true;
+    return /^(flex|inline-flex|grid|block|inline-block|hidden|relative|absolute|fixed|sticky|truncate|sr-only|notranslate|peer|group|container|cursor-|select-|pointer-events-|overflow|items-|justify-|content-|self-|place-|shrink|grow|gap-|space-|p[xytrbl]?-|m[xytrbl]?-|w-|h-|min-[wh]-|max-[wh]-|size-|text-|font-|leading-|tracking-|whitespace-|break-|bg-|from-|via-|to-|border|rounded|ring|shadow|opacity-|transition|duration-|ease-|scale-|translate-|rotate-|z-|inset|top-|right-|bottom-|left-|outline|tabular-nums|aspect-|object-)/i.test(cls);
+  };
+  const cssEsc = (v) => (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
+    ? CSS.escape(v)
+    : String(v).replace(/([ !"#$%&'()*+,./:;<=>?@[\\\\\\]^\`{|}~])/g, '\\\\$1');
+  const attrEsc = (v) => String(v).replace(/\\\\/g, '\\\\\\\\').replace(/"/g, '\\\\"');
+${DOM_QUERY_UTILS}
   const isUnique = (sel, precollectedRoots) => {
     try { return querySelectorAllDeep(sel, document, precollectedRoots).length === 1; } catch { return false; }
   };
@@ -134,20 +138,18 @@ const SHARED_DOM_SELECTOR_UTILS = `
     const isUniqueInRoot = (sel) => {
       try { return rootNode.querySelectorAll(sel).length === 1; } catch { return false; }
     };
-    for (let depth = 0; cur && cur.nodeType === 1 && cur !== document.body && depth < 6; depth += 1) {
+    for (let depth = 0; cur && cur.nodeType === 1 && cur !== document.body && depth < 48; depth += 1) {
       const tag = cur.tagName.toLowerCase();
       const testid = cur.getAttribute('data-testid');
       if (testid) {
         const s = '[data-testid="' + attrEsc(testid) + '"]';
-        parts.unshift(s);
-        if (isUniqueInRoot(parts.join(' > '))) return parts.join(' > ');
-        break;
+        const candidate = [s, ...parts].join(' > ');
+        if (isUniqueInRoot(candidate)) return candidate;
       }
       if (cur.id && !isDynamicId(cur.id)) {
         const s = '#' + cssEsc(cur.id);
-        parts.unshift(s);
-        if (isUniqueInRoot(parts.join(' > '))) return parts.join(' > ');
-        break;
+        const candidate = [s, ...parts].join(' > ');
+        if (isUniqueInRoot(candidate)) return candidate;
       }
       let idx = 1;
       let sib = cur.previousElementSibling;
@@ -166,6 +168,7 @@ const SHARED_DOM_SELECTOR_UTILS = `
       if (isUniqueInRoot(parts.join(' > '))) return parts.join(' > ');
       cur = cur.parentElement;
     }
+    if (cur === document.body && parts.length) parts.unshift('body');
     return parts.join(' > ') || el.tagName.toLowerCase();
   };
   const getBestSingleSelectorInRoot = (el, rootNode) => {

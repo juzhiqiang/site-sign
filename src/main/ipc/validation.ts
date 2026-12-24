@@ -22,6 +22,18 @@ export function validateIpcArguments(channel: string, args: unknown[]): void {
   }
   const ids = (v: unknown): boolean => Array.isArray(v) && v.length <= 2000 && v.every(id)
   switch (channel) {
+    case IPC_CHANNELS.SAVE_PICKED_BALANCE:
+      if (
+        args.length !== 3 ||
+        !id(first) ||
+        !Number.isSafeInteger(second) ||
+        Number(second) < 1 ||
+        typeof args[2] !== 'string' ||
+        !args[2].trim() ||
+        args[2].length > 8192
+      )
+        fail()
+      break
     case IPC_CHANNELS.EDIT_RESOURCE:
     case IPC_CHANNELS.REFRESH_RESOURCE:
       if (

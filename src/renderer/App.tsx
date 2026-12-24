@@ -479,9 +479,22 @@ export function App() {
     siteId: string,
     target: PickedApplyTarget,
     picked: PickedElementResult
-  ): Promise<void> => {
+  ): Promise<string | void> => {
     const site = snapshot.sites.find((s) => s.id === siteId)
-    if (!site) return
+    if (!site) throw new Error('站点已变更，请重新打开')
+    if (target === 'balance_selector') {
+      const { activeTabId, pickRevision } = snapshot.embeddedBrowser
+      if (!activeTabId || !pickRevision) throw new Error('请重新拾取余额')
+      const { site: saved, amount } = await window.siteSignApi.savePickedBalance(
+        activeTabId,
+        pickRevision,
+        picked.selector
+      )
+      store.acceptSite(saved)
+      return amount === undefined
+        ? '已设为余额验账元素，仅保存规则。请拾取单个金额以记录余额'
+        : '已设为余额验账元素，资源中心已记录 ' + amount
+    }
     await store.upsertSite(applyPickedElementToSite(site, target, picked))
   }
 

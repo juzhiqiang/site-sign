@@ -490,6 +490,55 @@ export class AppRepository {
         if (guided) record.autoCheckin = false
       }
     }
+    return this.commitSiteRecord(record, existingIndex)
+  }
+
+  savePickedBalance(
+    site: SiteConfig,
+    accountId: string | undefined,
+    selector: string,
+    amount: number | undefined
+  ): SiteConfig {
+    const index = this.sites.indexOf(site)
+    if (index < 0) throw new Error('配置已变化，请重新拾取')
+    const account = site.accounts?.find((a) => a.id === accountId)
+    if (site.accounts?.length ? !account : accountId !== undefined)
+      throw new Error('请先打开具体账号再拾取')
+    if (!selector.trim() || (amount !== undefined && !Number.isFinite(amount)))
+      throw new Error('请重新拾取余额')
+    const now = new Date().toISOString()
+    const record: SiteConfig = {
+      ...site,
+      updatedAt: now,
+      verify: {
+        enabled: true,
+        mode: 'dom_selector',
+        selector,
+        unitLabel: site.verify?.unitLabel,
+        unitDivisor: site.verify?.mode === 'dom_selector' ? site.verify.unitDivisor : undefined,
+        requirePositiveDelta: site.verify?.requirePositiveDelta ?? true
+      }
+    }
+    if (amount !== undefined) {
+      const profile = (account ?? site).resource
+      const resource: ResourceProfile = {
+        ...profile,
+        observation: {
+          source: 'picker',
+          value: amount,
+          at: now,
+          unit: site.verify?.unitLabel || profile?.unit
+        }
+      }
+      if (account)
+        record.accounts = site.accounts!.map((a) => (a === account ? { ...a, resource } : a))
+      else record.resource = resource
+    }
+    return this.commitSiteRecord(record, index)
+  }
+
+  private commitSiteRecord(record: SiteConfig, existingIndex: number): SiteConfig {
+    const existing = this.sites[existingIndex]
     if (existing && existing.siteUrl === record.siteUrl) {
       const { checkinRule, steps, verify, checkinUrl } = existing
       const proof = this.runs.some(

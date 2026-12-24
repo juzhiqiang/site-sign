@@ -52,7 +52,9 @@ export function isResourceProfile(value: unknown): boolean {
     (isRecord(observation) &&
       Number.isFinite(observation.value) &&
       (observation.unit === undefined || typeof observation.unit === 'string') &&
-      (observation.source === 'query' || observation.source === 'manual') &&
+      (observation.source === 'query' ||
+        observation.source === 'manual' ||
+        observation.source === 'picker') &&
       typeof observation.at === 'string' &&
       Number.isFinite(Date.parse(observation.at)))
   )
@@ -69,7 +71,7 @@ export function balanceQuery(site: SiteConfig, learned?: LearnedFastPath) {
 interface Snapshot {
   value: number
   at: string
-  source: 'query' | 'manual' | 'checkin'
+  source: 'query' | 'manual' | 'picker' | 'checkin'
   unit?: string
 }
 interface Activity {

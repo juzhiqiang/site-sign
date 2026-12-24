@@ -11,7 +11,7 @@ import { getSiteStatusMeta } from '../status-meta'
 import '../../styles/resources.css'
 
 const amount = (value: number) => value.toLocaleString('zh-CN', { maximumFractionDigits: 6 })
-const source = { manual: '手录', query: '查询', checkin: '签到读取' }
+const source = { manual: '手录', query: '查询', picker: '网页拾取', checkin: '签到读取' }
 const dateTime = (iso: string) =>
   new Date(iso).toLocaleString('zh-CN', {
     month: 'numeric',
@@ -272,7 +272,9 @@ export function ResourceCenter({ snapshot, open, edit, changed }: Props) {
                   <span>
                     {reading
                       ? source[reading.source] + ' · ' + dateTime(reading.at)
-                      : '可手录或配置验账'}
+                      : site.verify?.enabled && site.verify.mode === 'dom_selector'
+                        ? '已设网页验账，可打开站点重新拾取余额'
+                        : '可手录或配置验账'}
                   </span>
                   <span>
                     {row.creditedDays

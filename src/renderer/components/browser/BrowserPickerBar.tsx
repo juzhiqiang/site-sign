@@ -62,7 +62,16 @@ export const BrowserPickerBar = memo(function BrowserPickerBar({
             </span>
           )}
           {pickerFeedback && (
-            <span className="picker-feedback" role="status" data-testid="picker-feedback">
+            <span
+              className="picker-feedback"
+              style={
+                pickerFeedback.startsWith('未保存')
+                  ? { color: 'var(--status-danger-fg)' }
+                  : undefined
+              }
+              role="status"
+              data-testid="picker-feedback"
+            >
               {pickerFeedback}
             </span>
           )}
@@ -123,7 +132,7 @@ export const BrowserPickerBar = memo(function BrowserPickerBar({
                 type="button"
                 className="btn-ghost"
                 onClick={() => onApply('balance_selector', '设为余额验账元素')}
-                title="设为 DOM 余额验账选择器 (verify.selector)"
+                title="保存验账规则，并将唯一金额记录到当前账号的资源中心"
                 data-testid="btn-apply-balance-sel"
               >
                 <span>余额验账</span>

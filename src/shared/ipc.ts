@@ -25,6 +25,7 @@ import type {
 
 export const IPC_CHANNELS = {
   GET_SNAPSHOT: 'sitesign:get-snapshot',
+  SAVE_PICKED_BALANCE: 'sitesign:save-picked-balance',
   EDIT_RESOURCE: 'sitesign:edit-resource',
   REFRESH_RESOURCE: 'sitesign:refresh-resource',
   UPSERT_SITE: 'sitesign:upsert-site',
@@ -90,6 +91,11 @@ export const IPC_CHANNELS = {
 
 export interface SiteSignApi {
   getSnapshot(): Promise<AppSnapshot>
+  savePickedBalance(
+    tabId: string,
+    revision: number,
+    selector: string
+  ): Promise<{ site: SiteConfig; amount?: number }>
   editResource(
     siteId: string,
     accountId: string | undefined,

@@ -52,7 +52,7 @@ export interface ResourceEdit {
 }
 
 export interface ResourceProfile extends Omit<ResourceEdit, 'amount'> {
-  observation?: { value: number; at: string; source: 'manual' | 'query'; unit?: string }
+  observation?: { value: number; at: string; source: 'manual' | 'query' | 'picker'; unit?: string }
 }
 
 export interface SiteAccount {

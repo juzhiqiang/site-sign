@@ -63,7 +63,7 @@ export function buildSiteUpsertPayload(site: SiteConfig): SiteUpsertInput {
 
 export function applyPickedElementToSite(
   site: SiteConfig,
-  target: PickedApplyTarget,
+  target: Exclude<PickedApplyTarget, 'balance_selector'>,
   picked: PickedElementResult
 ): SiteUpsertInput {
   const basePayload = buildSiteUpsertPayload(site)
@@ -80,14 +80,6 @@ export function applyPickedElementToSite(
     }
   } else if (target === 'logged_in_selector') {
     basePayload.loginRule.loggedInSelector = picked.selector
-  } else if (target === 'balance_selector') {
-    basePayload.verify = {
-      ...site.verify,
-      enabled: true,
-      mode: 'dom_selector',
-      selector: picked.selector,
-      requirePositiveDelta: site.verify?.requirePositiveDelta ?? true
-    }
   } else if (target === 'append_step' && site.checkinRule.mode !== 'manual') {
     basePayload.checkinRule.mode = 'steps'
     basePayload.steps = [...(basePayload.steps ?? []), picked.suggestedStep]

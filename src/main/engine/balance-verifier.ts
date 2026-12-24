@@ -1,4 +1,5 @@
-import type { BrowserWindow, Session } from 'electron'
+import type { BrowserWindow, Session, WebContents } from 'electron'
+import { DOM_QUERY_UTILS } from './embedded-browser-scripts'
 import { raceWithAbort } from '../../shared/concurrency-utils'
 import type { BalanceSnapshot, BalanceVerifyRule } from '../../shared/types'
 import { orderFramesForSelector, parseIframeSelector } from '../../shared/selector-utils'
@@ -102,45 +103,46 @@ export async function readBalanceFromWindow(
   }
 
   if (rule.mode === 'dom_selector' && rule.selector) {
-    const parsed = parseIframeSelector(rule.selector)
-    const frames = orderFramesForSelector(getInteractableFrames(win.webContents), parsed)
-    const sel = JSON.stringify(parsed.innerSelector)
-    const script = `(() => {
-      const sel = ${sel};
-      if (!sel) return '';
-      if (sel.includes('>>>')) {
-        const segs = sel.split('>>>').map((s) => s.trim()).filter(Boolean);
-        let roots = [document];
-        for (let i = 0; i < segs.length; i += 1) {
-          const matched = [];
-          for (const r of roots) {
-            try { for (const node of r.querySelectorAll(segs[i])) matched.push(node); } catch {}
-          }
-          if (i === segs.length - 1) {
-            const el = matched[0];
-            return el ? (el.innerText || el.textContent || '').trim() : '';
-          }
-          roots = matched.map((h) => h && h.shadowRoot).filter(Boolean);
-          if (roots.length === 0) return '';
-        }
-        return '';
-      }
-      const el = document.querySelector(sel);
-      return el ? (el.innerText || el.textContent || '').trim() : '';
-    })()`
-    for (const frame of frames) {
-      if (signal?.aborted) throw new Error('CANCELLED')
-      const text = await raceWithAbort(safeExecuteInFrame<string>(frame, script), signal)
-      if (!text) continue
-      const raw = parseNumericText(text)
-      if (raw !== undefined) {
-        return normalizeBalanceValue(raw, rule.unitDivisor)
-      }
-    }
-    return undefined
+    return (await readDomBalance(win.webContents, rule.selector, rule.unitDivisor, signal)).amount
   }
-
   return undefined
+}
+
+// Count across all eligible frames, including open shadow roots, just like the picker.
+export async function readDomBalance(
+  wc: WebContents,
+  selector: string,
+  divisor?: number,
+  signal?: AbortSignal
+): Promise<{ matches: number; amount?: number }> {
+  const parsed = parseIframeSelector(selector)
+  const frames = orderFramesForSelector(getInteractableFrames(wc), parsed)
+  const script = `(() => {
+    ${DOM_QUERY_UTILS}
+    const nodes=querySelectorAllDeep(${JSON.stringify(parsed.innerSelector)},document);
+    if(nodes.length!==1)return {count:nodes.length};
+    const node=nodes[0];
+    const text=node.matches('input,textarea,select') || node.isContentEditable?'':(node.innerText||node.textContent||'').trim();
+    return {count:1,text:text.length<=256?text:''};
+  })()`
+  let matches = 0
+  let amount: number | undefined
+  for (const frame of frames) {
+    if (signal?.aborted) throw new Error('CANCELLED')
+    const result = await raceWithAbort(
+      safeExecuteInFrame<{ count: number; text?: string }>(frame, script),
+      signal
+    )
+    if (!result || !Number.isSafeInteger(result.count) || result.count < 0) return { matches: 0 }
+    matches += result.count
+    if (matches > 1) return { matches }
+    if (result.count === 1 && result.text) {
+      const numbers = result.text.match(/-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?/g)
+      const raw = numbers?.length === 1 ? parseNumericText(numbers[0]) : undefined
+      if (raw !== undefined) amount = normalizeBalanceValue(raw, divisor)
+    }
+  }
+  return { matches, amount }
 }
 
 /**

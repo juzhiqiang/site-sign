@@ -130,6 +130,24 @@ export function registerIpcHandlers(deps: {
     }
   })
 
+  handle(
+    IPC_CHANNELS.SAVE_PICKED_BALANCE,
+    async (_e, tabId: string, revision: number, selector: string) => {
+      const { siteId } = embeddedBrowser.getState()
+      const site = repo.getSitesReadonly().find((s) => s.id === siteId)
+      if (!site) throw new Error('请重新打开站点')
+      const { accountId, amount } = await embeddedBrowser.readPickedBalance(
+        site,
+        tabId,
+        revision,
+        selector
+      )
+      const saved = repo.savePickedBalance(site, accountId, selector, amount)
+      onTrayRefresh()
+      return { site: saved, amount }
+    }
+  )
+
   handle(IPC_CHANNELS.UPSERT_SITE, async (_e, input: SiteUpsertInput) => {
     const saved = await repo.upsertSiteAsync(input)
     onTrayRefresh()

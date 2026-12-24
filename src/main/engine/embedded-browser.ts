@@ -1,3 +1,4 @@
+import { readDomBalance } from './balance-verifier'
 import { uniqueTarget } from './unique-target'
 import {
   shell,
@@ -97,6 +98,47 @@ const DEFAULT_STATE: EmbeddedBrowserState = {
 }
 
 export class EmbeddedBrowserManager {
+  async readPickedBalance(site: SiteConfig, tabId: string, revision: number, selector: string) {
+    const tab = this.getActiveTab()
+    const picked = tab?.lastPicked
+    if (
+      !tab ||
+      !picked ||
+      tab.tabId !== tabId ||
+      tab.siteId !== site.id ||
+      tab.pickRevision !== revision ||
+      tab.loading ||
+      !this.visible ||
+      ![picked.selector, ...picked.alternatives].includes(selector)
+    )
+      throw new Error('页面或拾取目标已变化，请重新拾取')
+    const account = site.accounts?.find((a) => a.id === tab.accountId)
+    if (
+      (site.accounts?.length ? !account : tab.accountId !== undefined) ||
+      tab.partition !== getPartitionForSite(site, account)
+    )
+      throw new Error('请从资源中心打开具体账号再拾取')
+    const wc = tab.view.webContents
+    const url = wc.getURL()
+    if (
+      ![site.siteUrl, site.checkinUrl].some((u) => u && new URL(u).origin === new URL(url).origin)
+    )
+      throw new Error('请返回本站再拾取余额')
+    const divisor = site.verify?.mode === 'dom_selector' ? site.verify.unitDivisor : undefined
+    const { matches, amount } = await readDomBalance(wc, selector, divisor)
+    if (
+      this.getActiveTab() !== tab ||
+      tab.loading ||
+      wc.isDestroyed() ||
+      wc.getURL() !== url ||
+      tab.lastPicked !== picked
+    )
+      throw new Error('页面已切换，请重新拾取')
+    if (matches !== 1)
+      throw new Error(matches ? '命中多个元素，请重拾余额数字' : '余额元素已失效，请重新拾取')
+    return { accountId: tab.accountId, amount }
+  }
+
   async debugClick(
     tabId: string,
     site: SiteConfig,

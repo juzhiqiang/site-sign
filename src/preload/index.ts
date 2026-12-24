@@ -4,6 +4,8 @@ import type { LiveProgressEvent } from '../shared/types'
 
 const api: SiteSignApi = {
   getSnapshot: () => ipcRenderer.invoke(IPC_CHANNELS.GET_SNAPSHOT),
+  savePickedBalance: (tabId, revision, selector) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SAVE_PICKED_BALANCE, tabId, revision, selector),
   editResource: (siteId, accountId, edit) =>
     ipcRenderer.invoke(IPC_CHANNELS.EDIT_RESOURCE, siteId, accountId, edit),
   refreshResource: (siteId, accountId) =>
