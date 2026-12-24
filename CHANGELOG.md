@@ -2,6 +2,11 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.13.1] - 2026-12-24
+
+### Fixed
+- **修复源站 IP 地区封锁页被误判为 Cloudflare 验证并弹窗空等的问题**：在 [cloudflare.ts](src/main/engine/cloudflare.ts) 与 [site-executor.ts](src/main/engine/site-executor.ts) 中新增地区封锁页识别（覆盖 `Service Unavailable in Your Region`、`IP Geolocation by DB-IP` 及常见中英文地区限制文案），命中后不再静默等待或弹出 Cloudflare 人工验证窗，直接快速失败并明确提示切换代理节点。
+
 ## [1.13.0] - 2026-12-24
 
 ### Added
