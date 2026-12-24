@@ -65,7 +65,7 @@ export interface OverallHealthOverview {
 
 const zhCnCollator = new Intl.Collator('zh-CN')
 
-function buildRecentDateList(referenceDate: string, windowDays: number): string[] {
+export function buildRecentDateList(referenceDate: string, windowDays: number): string[] {
   const days = Math.max(1, Math.floor(windowDays))
   const parts = referenceDate.split('-').map((n) => Number(n))
   const base =

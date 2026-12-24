@@ -1,3 +1,4 @@
+import { weeklyReport } from '../../../shared/autonomy'
 import { useMemo, useState } from 'react'
 import { AlertTriangle, Pencil, Play } from 'lucide-react'
 import {
@@ -54,11 +55,14 @@ export function SiteHealthPanel({
   onRunSingle,
   onEditSite
 }: SiteHealthPanelProps) {
+  const reports = useMemo(
+    () => [0, 7].map((offset) => weeklyReport(sites, runs, today, offset)),
+    [sites, runs, today]
+  )
   const [onlyAttention, setOnlyAttention] = useState(false)
 
   const summaries = useMemo(
-    () =>
-      precomputedSummaries ?? computeSiteHealthSummaries(sites, runs, today, 7, dailyStatus),
+    () => precomputedSummaries ?? computeSiteHealthSummaries(sites, runs, today, 7, dailyStatus),
     [precomputedSummaries, sites, runs, today, dailyStatus]
   )
   const overview = useMemo(() => computeOverallHealthOverview(summaries), [summaries])
@@ -68,6 +72,53 @@ export function SiteHealthPanel({
 
   return (
     <div className="health-panel" data-testid="site-health-panel">
+      <section className="health-kpi-card" data-testid="auto-report">
+        <strong>自动签到 · 按账号日统计</strong>
+        {reports.map(
+          (
+            {
+              dates,
+              versions,
+              samples,
+              completed,
+              confirmed,
+              issues,
+              interventions,
+              manual,
+              undispatched,
+              earnings
+            },
+            index
+          ) => {
+            const rate = (n: number) => (samples ? ((n / samples) * 100).toFixed(1) + '%' : '暂无')
+            return (
+              <details key={dates[0]} open={!index}>
+                <summary>
+                  {index ? '前 7 天' : '近 7 天'} · 自动完成 {rate(completed)} ({completed}/
+                  {samples}) · 业务确认 {rate(confirmed)} · 人工介入 {rate(interventions)} ·
+                  手动确认 {manual} 次
+                </summary>
+                <div>
+                  {dates[0]} 至 {dates[6]} · {versions.join(' / ') || '无定时批次'} · 未派发{' '}
+                  {undispatched ?? '历史名单不全'} ·{' '}
+                  {Object.entries(issues)
+                    .map(([key, count]) => key + ' ' + count)
+                    .join(' · ') || '无已记录异常'}
+                </div>
+                <div>
+                  已验账收益 ·{' '}
+                  {earnings
+                    .map((e) => e.site + ' +' + Number(e.amount.toFixed(6)) + ' ' + e.unit)
+                    .join(' · ') || '暂无'}
+                </div>
+              </details>
+            )
+          }
+        )}
+        <small>
+          定时与漏签补跑按当日最终自动结果计数，排除幂等跳过。历史批次缺名单时按现有配置估算。手动确认与收益覆盖所有站点。
+        </small>
+      </section>
       <div className="health-kpi-grid">
         <div className="health-kpi-card">
           <span className="health-kpi-label">近 7 天整体成功率</span>
@@ -82,7 +133,9 @@ export function SiteHealthPanel({
 
         <div className="health-kpi-card">
           <span className="health-kpi-label">近 7 天平均单站耗时</span>
-          <span className="health-kpi-value tabular">{formatAvgDuration(overview.avgDurationMs)}</span>
+          <span className="health-kpi-value tabular">
+            {formatAvgDuration(overview.avgDurationMs)}
+          </span>
           <span className="health-kpi-sub tabular">已统计 {overview.trackedSites} 个站点</span>
         </div>
 
@@ -181,7 +234,9 @@ export function SiteHealthPanel({
                           </span>
                         )}
                         {item.lastSiteFault && (
-                          <span className="health-streak-pill warn">{item.lastSiteFault.label}</span>
+                          <span className="health-streak-pill warn">
+                            {item.lastSiteFault.label}
+                          </span>
                         )}
                       </div>
                       <span className="auth-sub">

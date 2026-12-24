@@ -327,6 +327,8 @@ export interface SiteRunResult {
 }
 
 export interface RunRecord {
+  autoTargets?: string[]
+  appVersion?: string
   id: string
   trigger:
     | 'manual_all'

@@ -1,3 +1,4 @@
+import { version } from '../../../package.json'
 import crypto from 'crypto'
 import { getTaskConflictKeys, runConflictAwarePool } from '../../shared/concurrency-utils'
 import { formatLocalDate } from '../../shared/date'
@@ -585,10 +586,14 @@ export class CheckinOrchestrator {
       !site.verify?.enabled || (site.verify.mode === 'fetch_json' && Boolean(site.verify.url))
     if (!directVerifyCompatible) return false
     const cachedUid = this.repo.getCachedNewApiUserId(ledgerKey)
-    if (site.rules?.directHttpEnabled && site.checkinRule.mode === 'fetch' && site.checkinRule.fetchUrl) {
+    if (
+      site.rules?.directHttpEnabled &&
+      site.checkinRule.mode === 'fetch' &&
+      site.checkinRule.fetchUrl
+    ) {
       const needsUid = Boolean(
         site.checkinRule.extractNewApiUserHeader ||
-          (site.verify?.enabled && site.verify.extractNewApiUserHeader)
+        (site.verify?.enabled && site.verify.extractNewApiUserHeader)
       )
       return !needsUid || Boolean(cachedUid)
     }
@@ -597,7 +602,7 @@ export class CheckinOrchestrator {
       if (!learned) return false
       const needsUid = Boolean(
         learned.extractNewApiUserHeader ||
-          (site.verify?.enabled && site.verify.extractNewApiUserHeader)
+        (site.verify?.enabled && site.verify.extractNewApiUserHeader)
       )
       return !needsUid || Boolean(cachedUid)
     }
@@ -1036,8 +1041,9 @@ export class CheckinOrchestrator {
             (effectiveAuthType === 'linuxdo' || effectiveAuthType === 'github') &&
             !authBlockedSiteProviders.has(`${site.id}::${effectiveAuthType}`)
           ) {
-            this.activeRun.skippedByProvider[effectiveAuthType] =
-              this.activeRun.skippedByProvider[effectiveAuthType].filter((id) => id !== site.id)
+            this.activeRun.skippedByProvider[effectiveAuthType] = this.activeRun.skippedByProvider[
+              effectiveAuthType
+            ].filter((id) => id !== site.id)
             if (this.activeRun.skippedByProvider[effectiveAuthType].length === 0) {
               this.activeRun.readyToResumeProviders = this.activeRun.readyToResumeProviders.filter(
                 (p) => p !== effectiveAuthType
@@ -1132,6 +1138,11 @@ export class CheckinOrchestrator {
 
       const runRecord: RunRecord = {
         id: runId,
+        appVersion: version,
+        autoTargets:
+          trigger === 'scheduled' || trigger === 'catchup'
+            ? tasks.filter((t) => t.site.checkinRule.mode !== 'manual').map((t) => t.ledgerKey)
+            : undefined,
         trigger,
         date: today,
         startedAt,

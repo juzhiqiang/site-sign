@@ -1,0 +1,65 @@
+import { describe, expect, it } from 'vitest'
+import { weeklyReport } from '../../src/shared/autonomy'
+import type { RunRecord, SiteConfig, SiteRunResult } from '../../src/shared/types'
+
+describe('weeklyReport', () => {
+  it('freezes dispatch scope, deduplicates account days and keeps manual and uncertain evidence separate', () => {
+    const result = {
+      siteId: 's',
+      siteName: 'S',
+      accountId: 'a',
+      status: 'success',
+      message: 'ok',
+      verification: 'balance_verified',
+      balance: { delta: 1, unit: '元' }
+    } as SiteRunResult
+    const run = {
+      date: '2026-12-23',
+      trigger: 'scheduled',
+      autoTargets: ['s::a', 's::b', 's::c', 's::d'],
+      results: [
+        result,
+        {
+          ...result,
+          accountId: 'b',
+          status: 'failed',
+          message: '未找到点击目标',
+          balance: undefined
+        },
+        { ...result, accountId: 'c', message: '幂等跳过' }
+      ]
+    } as RunRecord
+    const report = weeklyReport(
+      [],
+      [run, run, { ...run, trigger: 'manual_mark', results: [result] }],
+      '2026-12-24'
+    )
+    expect(report).toMatchObject({
+      samples: 2,
+      completed: 1,
+      confirmed: 1,
+      manual: 1,
+      undispatched: 1,
+      issues: { 目标缺失: 1 },
+      earnings: [{ site: 'S', unit: '元', amount: 1 }]
+    })
+  })
+  it('excludes legacy semi-automatic sites, accepts only business evidence and ignores older dates', () => {
+    const site = {
+      id: 's',
+      enabled: true,
+      authType: 'password',
+      checkinRule: { mode: 'click' }
+    } as SiteConfig
+    const run = {
+      date: '2026-12-18',
+      trigger: 'catchup',
+      results: [{ siteId: 's', status: 'already_signed', message: 'ok' }]
+    } as RunRecord
+    expect(weeklyReport([site], [run, { ...run, date: '2026-12-17' }], '2026-12-24')).toMatchObject(
+      { samples: 1, confirmed: 0, completed: 1 }
+    )
+    site.checkinRule.mode = 'manual'
+    expect(weeklyReport([site], [run], '2026-12-24').samples).toBe(0)
+  })
+})
