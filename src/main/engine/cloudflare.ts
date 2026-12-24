@@ -2,7 +2,7 @@ import type { BrowserWindow, Session } from 'electron'
 import { raceWithAbort } from '../../shared/concurrency-utils'
 import { waitForNavigationOrSleep } from './site-executor-utils'
 
-export type CfKind = 'none' | 'js_challenge' | 'turnstile_interactive'
+export type CfKind = 'none' | 'js_challenge' | 'turnstile_interactive' | 'region_blocked'
 
 export interface CfDomProbe {
   title: string
@@ -51,6 +51,31 @@ const CF_BODY_PATTERNS = [
   /正在验证您是否是真人/
 ]
 
+const REGION_BLOCK_TITLE_PATTERNS = [
+  /service unavailable in your (region|country|area)/i,
+  /not available in your (region|country|area)/i,
+  /region\s*(not\s*supported|restricted|blocked|unavailable)/i,
+  /geo[-\s]?block(ed)?/i
+]
+
+const REGION_BLOCK_BODY_PATTERNS = [
+  /our services are currently unavailable in your (region|country|area)/i,
+  /service(?:s)? (?:is|are) (?:currently )?(?:unavailable|not available) in your (?:region|country|location|area)/i,
+  /ip geolocation by db-ip/i,
+  /access (?:denied|restricted|blocked) (?:from|in) your (?:region|country|location)/i,
+  /当前(?:地区|区域|国家)暂?不支持(?:访问|服务)/,
+  /您所在的(?:地区|区域|国家)(?:暂?不可用|不支持|无法访问)/
+]
+
+export function isRegionBlockedPage(title: string, bodySnippet: string): boolean {
+  if (REGION_BLOCK_TITLE_PATTERNS.some((re) => re.test(title || ''))) return true
+  const snippet = bodySnippet || ''
+  if (snippet.length < 1800 && REGION_BLOCK_BODY_PATTERNS.some((re) => re.test(snippet))) {
+    return true
+  }
+  return false
+}
+
 export function classifyCloudflareSignals(
   probe: CfDomProbe,
   headerSignal?: CfHeaderSignal,
@@ -78,6 +103,14 @@ export function classifyCloudflareSignals(
     return {
       kind: 'js_challenge',
       reason: `检测到 Cloudflare 安全检查页 (${probe.title || 'Challenge'})`
+    }
+  }
+
+  // Origin-side IP geolocation block behind Cloudflare proxy (must fail fast instead of popping up a CF window)
+  if (isRegionBlockedPage(probe.title, probe.bodySnippet)) {
+    return {
+      kind: 'region_blocked',
+      reason: '目标站屏蔽当前出口地区 IP（地区受限），请切换代理节点后重试'
     }
   }
 
@@ -114,7 +147,7 @@ export function shouldEscalateToManual(params: {
     idleElapsedMs,
     idleTimeoutSeconds
   } = params
-  if (kind === 'none') return false
+  if (kind === 'none' || kind === 'region_blocked') return false
   if (kind === 'turnstile_interactive') {
     return elapsedMs >= turnstileGraceMs
   }
@@ -394,6 +427,10 @@ export async function waitForPageReadyAndClearCF(
         }
         readyState = probe.readyState
         decision = classifyCloudflareSignals(probe, headerSignal)
+      }
+
+      if (decision.kind === 'region_blocked') {
+        throw new Error(decision.reason)
       }
 
       if (decision.kind !== 'none') {

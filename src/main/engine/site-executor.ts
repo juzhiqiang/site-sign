@@ -1259,6 +1259,10 @@ export class SiteExecutor {
             return await finalizeWithBalance(business.status, business.message)
           }
 
+          if (postClickCf.kind === 'region_blocked') {
+            throw new Error(postClickCf.reason)
+          }
+
           if (postClickCf.kind !== 'none') {
             pushLog(
               'info',

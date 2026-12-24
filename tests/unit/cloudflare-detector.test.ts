@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import type { BrowserWindow } from 'electron'
 import {
   classifyCloudflareSignals,
   isFullPageCfTitle,
+  isRegionBlockedPage,
   shouldEscalateToManual,
+  waitForPageReadyAndClearCF,
   type CfDomProbe
 } from '../../src/main/engine/cloudflare'
 
@@ -119,5 +122,92 @@ describe('Cloudflare detector & escalation', () => {
     expect(isFullPageCfTitle('验证您是真人')).toBe(true)
     expect(isFullPageCfTitle('Attention Required! | Cloudflare')).toBe(true)
     expect(isFullPageCfTitle('LINUX DO - 新的理想型社区')).toBe(false)
+  })
+
+  it('classifies origin IP geolocation region-block pages as region_blocked instead of Cloudflare 403 challenge', () => {
+    const now = 1_000_000
+    const omniProbe: CfDomProbe = {
+      ...baseProbe,
+      title: 'Service Unavailable in Your Region',
+      url: 'https://sub.omniai.cc/login',
+      bodySnippet:
+        'OmniAI Service Unavailable in Your Region Our services are currently unavailable in your region. IP Geolocation by DB-IP'
+    }
+
+    const res = classifyCloudflareSignals(
+      omniProbe,
+      { statusCode: 403, cfMitigated: true, updatedAt: now - 1000 },
+      now
+    )
+    expect(res.kind).toBe('region_blocked')
+    expect(res.reason).toContain('地区')
+    expect(
+      shouldEscalateToManual({
+        kind: 'region_blocked',
+        elapsedMs: 60_000,
+        autoWaitSeconds: 5
+      })
+    ).toBe(false)
+
+    // Chinese region block copy
+    expect(isRegionBlockedPage('访问受限', '很抱歉，您所在的地区暂不可用')).toBe(true)
+    // Normal long documentation page mentioning region is not misclassified
+    expect(
+      isRegionBlockedPage(
+        'Documentation',
+        `${'a'.repeat(1900)} Our services are currently unavailable in your region.`
+      )
+    ).toBe(false)
+  })
+
+  it('fails fast in waitForPageReadyAndClearCF on region_blocked pages without popping up manual CF window', async () => {
+    const show = vi.fn()
+    const onManualRequired = vi.fn()
+    const onWaiting = vi.fn()
+    const fakeWin = {
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      show,
+      focus: vi.fn(),
+      hide: vi.fn(),
+      setTitle: vi.fn(),
+      setAlwaysOnTop: vi.fn(),
+      once: vi.fn(),
+      removeListener: vi.fn(),
+      webContents: {
+        id: 9999,
+        getTitle: () => 'Service Unavailable in Your Region',
+        getURL: () => 'https://sub.omniai.cc/login',
+        session: { webRequest: { onHeadersReceived: vi.fn() } },
+        mainFrame: { framesInSubtree: [] },
+        executeJavaScript: vi.fn(async () => ({
+          title: 'Service Unavailable in Your Region',
+          url: 'https://sub.omniai.cc/login',
+          readyState: 'complete',
+          hasChallengeDom: false,
+          hasTurnstileWidget: false,
+          turnstileVisible: false,
+          turnstileSolved: false,
+          bodySnippet:
+            'OmniAI Service Unavailable in Your Region Our services are currently unavailable in your region. IP Geolocation by DB-IP'
+        }))
+      }
+    } as unknown as BrowserWindow
+
+    await expect(
+      waitForPageReadyAndClearCF(fakeWin, {
+        siteName: 'omniai',
+        autoWaitSeconds: 12,
+        manualTimeoutSeconds: 180,
+        autoHideAfterCf: true,
+        alwaysShowWindow: false,
+        onWaiting,
+        onManualRequired
+      })
+    ).rejects.toThrow(/地区受限|切换代理节点/)
+
+    expect(onWaiting).not.toHaveBeenCalled()
+    expect(onManualRequired).not.toHaveBeenCalled()
+    expect(show).not.toHaveBeenCalled()
   })
 })
