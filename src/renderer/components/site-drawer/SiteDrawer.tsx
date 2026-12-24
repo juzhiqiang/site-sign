@@ -492,6 +492,61 @@ function SiteDrawerForm({
           </section>
         )}
 
+        {editingSite && (
+          <details className="rule-tools">
+            <summary>保存前检查规则变更</summary>
+            {editingSite.trial && <p>编辑并保存会撤销当前候选验证。</p>}
+            {(
+              [
+                'mode',
+                'buttonText',
+                'buttonSelector',
+                'loggedInSelector',
+                'successKeywords',
+                'alreadySignedKeywords',
+                'verifySelector',
+                'statusUrl',
+                'statusPath',
+                'statusEquals',
+                'preLoginStepsJson',
+                'stepsJson'
+              ] as const
+            ).map((key) => {
+              if (originalForm[key] === form[key]) return null
+              const describe = (value: string) => {
+                if (!key.endsWith('Json')) return value || '未设置'
+                try {
+                  return (
+                    (JSON.parse(value || '[]') as Array<{ type: string; selector?: string }>)
+                      .map((s, i) => String(i + 1) + '. ' + s.type + ' ' + (s.selector || ''))
+                      .join(' / ') || '无步骤'
+                  )
+                } catch {
+                  return '格式有误'
+                }
+              }
+              const labels = {
+                mode: '签到方式',
+                buttonText: '按钮文字',
+                buttonSelector: '按钮选择器',
+                loggedInSelector: '登录状态',
+                successKeywords: '成功提示',
+                alreadySignedKeywords: '已签提示',
+                verifySelector: '余额选择器',
+                statusUrl: '核对地址',
+                statusPath: '核对字段',
+                statusEquals: '核对值',
+                preLoginStepsJson: '登录前步骤',
+                stepsJson: '签到动作'
+              }
+              return (
+                <div key={key}>
+                  {labels[key]} · {describe(originalForm[key])} → {describe(form[key])}
+                </div>
+              )
+            })}
+          </details>
+        )}
         {formError && (
           <div ref={formErrorRef} tabIndex={-1} className="action-banner danger" role="alert">
             <span>{formError}</span>

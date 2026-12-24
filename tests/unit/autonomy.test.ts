@@ -1,3 +1,4 @@
+import { diagnoseRuns } from '../../src/shared/diagnostics'
 import { notificationSummary } from '../../src/shared/autonomy'
 import { describe, expect, it } from 'vitest'
 import { weeklyReport } from '../../src/shared/autonomy'
@@ -79,5 +80,25 @@ it('counts all final outcomes once', () => {
   expect(notificationSummary(results)).toEqual({
     completed: 2,
     text: '完成 2，中断 1，待人工 1，取消 1，待核实 1，失败 1，待登录 1'
+  })
+})
+
+it('compares the same account and pinpoints a failed action', () => {
+  const row = {
+    siteId: 'site',
+    status: 'failed',
+    accountId: 'a',
+    message: '[步骤 2/3] 未找到点击目标',
+    logs: []
+  } as unknown as SiteRunResult
+  const runs = [
+    { id: 'failure', results: [row, { ...row, accountId: 'b', status: 'success' }] },
+    { id: 'ok', results: [{ ...row, status: 'success' }] }
+  ] as RunRecord[]
+  expect(diagnoseRuns(runs)[0]).toMatchObject({
+    index: 1,
+    problem: '目标缺失',
+    priorId: 'ok',
+    failedId: 'failure'
   })
 })

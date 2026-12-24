@@ -5,6 +5,7 @@ import { getInteractableFrames, safeExecuteInFrame } from './frame-utils'
 
 export interface TargetOptions {
   strict?: boolean
+  commonCheckinLabels?: boolean
   excludeTexts?: string[]
   alternatives?: string[]
   inspectOnly?: boolean
@@ -26,6 +27,7 @@ export async function uniqueTarget(
   const rules = [
     ...(selector ? [{ selector }] : []),
     ...(text?.trim() ? [{ text }] : []),
+    ...(options.commonCheckinLabels && text === '签到' ? [{ text: '签到', fallback: true }] : []),
     ...(options.alternatives ?? []).slice(0, 8).map((value) => ({ selector: value }))
   ]
   for (const rule of rules) {
@@ -34,6 +36,8 @@ export async function uniqueTarget(
     const config = JSON.stringify({
       selector: 'selector' in rule ? parsed.innerSelector : '',
       text: 'text' in rule ? rule.text : '',
+      generic: options.commonCheckinLabels && text === '签到' && !('selector' in rule),
+      common: 'fallback' in rule,
       exclude: options.excludeTexts || []
     })
     const script = (commit: boolean) => `(() => {
@@ -45,9 +49,11 @@ export async function uniqueTarget(
  try { nodes=querySelectorAllDeep(cfg.selector||'button,a,[role="button"],input[type="submit"],input[type="button"]') } catch {return {count:0}}
  const matches=nodes.filter(el=>{
  const rect=el.getBoundingClientRect(), style=getComputedStyle(el)
+ // Generic check-in labels may also appear on navigation links and floating widget launchers.
+ if(cfg.generic&&(el.matches('a:not([role="button"])')||style.position==='fixed'))return false
  if(!rect.width||!rect.height||style.visibility!=='visible'||style.pointerEvents==='none'||!el.checkVisibility({checkOpacity:true})||el.matches(':disabled')||el.closest('[inert],[aria-disabled="true"],[hidden]'))return false
  if(el.matches('input:not([type="submit"]):not([type="button"]),textarea,iframe,[contenteditable="true"]'))return false
- return (!cfg.text||label(el)===clean(cfg.text))&&!cfg.exclude.some(s=>clean(s)&&label(el).includes(clean(s)))
+ return (cfg.common?['立即签到','每日签到','确认签到','今日签到','点击签到'].includes(label(el)):!cfg.text||label(el)===clean(cfg.text))&&!cfg.exclude.some(s=>clean(s)&&label(el).includes(clean(s)))
  })
  if(matches.length!==1)return {count:matches.length}
  const el=matches[0], result={count:1,label:label(el).slice(0,80)}

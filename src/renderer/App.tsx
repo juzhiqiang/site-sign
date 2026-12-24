@@ -27,12 +27,10 @@ import type { SettingsCategoryId } from './components/settings/settings-search'
 import { SitesWorkspace } from './components/sites/SitesWorkspace'
 import { TopBar, type AppView } from './components/TopBar'
 import { getSiteStatusMeta } from './components/status-meta'
+import { useManualSession } from './hooks/useManualSession'
 import { useAppStore } from './hooks/useAppStore'
 import { useThemePreference } from './hooks/useThemePreference'
-import {
-  appendRecordedStepsToSite,
-  applyPickedElementToSite
-} from './utils/site-payload-utils'
+import { appendRecordedStepsToSite, applyPickedElementToSite } from './utils/site-payload-utils'
 
 const EmbeddedBrowserView = lazy(() =>
   import('./components/EmbeddedBrowserView').then((m) => ({ default: m.EmbeddedBrowserView }))
@@ -57,6 +55,7 @@ const SiteDrawer = lazy(() =>
 
 export function App() {
   const store = useAppStore()
+  const [repair, setRepair] = useState<import('../shared/diagnostics').Diagnosis>()
   const [activeView, setActiveView] = useState<AppView>('sites')
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [drawerSession, setDrawerSession] = useState(0)
@@ -178,8 +177,8 @@ export function App() {
   )
 
   const handleMarkManualSigned = useCallback(
-    (id: string): void => {
-      void markManualSigned(id)
+    (id: string, accountId?: string): void => {
+      void markManualSigned(id, false, accountId)
     },
     [markManualSigned]
   )
@@ -413,6 +412,12 @@ export function App() {
   )
 
   const snapshot = store.snapshot
+  const manualSession = useManualSession(
+    snapshot,
+    activeView === 'browser',
+    handleOpenManualQueueEmbedded,
+    () => setActiveView('sites')
+  )
   const snapshotSites = snapshot?.sites
   const snapshotRuns = snapshot?.runs
   const snapshotToday = snapshot?.today
@@ -449,7 +454,7 @@ export function App() {
 
   const hasUpdateAvailable = Boolean(
     snapshot?.update &&
-      (snapshot.update.status === 'available' || snapshot.update.status === 'downloaded')
+    (snapshot.update.status === 'available' || snapshot.update.status === 'downloaded')
   )
 
   if (store.loading || !snapshot || !interfaceRun) {
@@ -575,6 +580,7 @@ export function App() {
               onResumeSkipped={handleResumeSkipped}
               onDismissSkipped={handleDismissSkipped}
               onOpenManualQueueItem={handleOpenManualQueueEmbedded}
+              onStartQueue={manualSession.start}
               onClearManualQueue={handleClearManualQueue}
               onDownloadUpdate={handleDownloadUpdate}
               onCancelUpdateDownload={handleCancelUpdateDownload}
@@ -611,6 +617,12 @@ export function App() {
         <Suspense fallback={null}>
           {activeView === 'browser' && snapshot.embeddedBrowser.open && (
             <EmbeddedBrowserView
+              repair={
+                repair?.failure.siteId === snapshot.embeddedBrowser.siteId ? repair : undefined
+              }
+              queueControls={manualSession.controls}
+              onSaveSite={store.upsertSite}
+              busy={snapshot.activeRun.running}
               browser={snapshot.embeddedBrowser}
               sites={snapshot.sites}
               dailyStatus={snapshot.dailyStatus}
@@ -655,6 +667,10 @@ export function App() {
               dailyStatus={store.doneDailyStatus}
               healthSummaries={healthSummaries}
               activeRun={snapshot.activeRun}
+              onRepair={(d) => {
+                setRepair(d)
+                void handleOpenSiteEmbedded(d.failure.siteId, d.failure.accountId)
+              }}
               onClearLogs={handleClearLogs}
               onRunSingle={handleRunSingle}
               onEditSite={handleOpenEditSite}

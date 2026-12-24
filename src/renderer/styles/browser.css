@@ -593,3 +593,26 @@
     transform: translateX(360%);
   }
 }
+
+.rule-controls, .rule-tools {
+  padding: 6px 12px;
+  font-size: 13px;
+  line-height: 1.55;
+  background: var(--surface-card);
+  border-bottom: 1px solid var(--border-hairline);
+  overflow-wrap: anywhere;
+}
+.rule-controls {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.rule-tools {
+  max-height: 32vh;
+  overflow: auto;
+  flex-shrink: 0;
+}
+.rule-tools summary { cursor:pointer; }
+.rule-controls .text-input { width: min(200px,100%); }
+.rule-controls select { max-width:100%; }

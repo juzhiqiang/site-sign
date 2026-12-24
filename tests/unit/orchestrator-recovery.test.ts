@@ -54,6 +54,56 @@ describe('account-level batch and recovery', () => {
     })
     return { repo, site, execute, orchestrator }
   }
+  it('reserves one next-day trial and requires explicit approval after verified execution', async () => {
+    const { repo, site, execute, orchestrator } = setup()
+    const manual = repo.upsertSite({
+      ...site,
+      loginRule: {},
+      checkinRule: { mode: 'manual', successKeywords: ['成功'], alreadySignedKeywords: [] }
+    })
+    const stage = {
+      ...manual,
+      loginRule: {},
+      trialRequest: { action: 'stage' as const },
+      steps: [{ type: 'click' as const, selector: '#go' }]
+    }
+    const staged = repo.upsertSite(stage)
+    expect(staged.steps).toBeUndefined()
+    expect(staged.trial?.state).toBe('pending')
+    expect(() =>
+      repo.upsertSite({ ...manual, loginRule: {}, trialRequest: { action: 'approve' } })
+    ).toThrow()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date(Date.now() + 86400000))
+      execute.mockImplementationOnce(async (ctx) => ({
+        siteId: ctx.site.id,
+        siteName: ctx.site.name,
+        authType: ctx.site.authType,
+        status: 'success' as const,
+        verification: 'action_verified' as const,
+        submitted: true,
+        message: 'ok',
+        startedAt: new Date().toISOString(),
+        finishedAt: new Date().toISOString(),
+        durationMs: 1,
+        logs: []
+      }))
+      await orchestrator.runAll('scheduled')
+      expect(execute.mock.calls[0][0].site.checkinRule.mode).toBe('steps')
+      const verified = repo.getSitesForRenderer()[0]
+      expect(verified.trial?.state).toBe('verified')
+      expect(verified.checkinRule.mode).toBe('manual')
+      await orchestrator.runAll('scheduled')
+      expect(execute).toHaveBeenCalledTimes(1)
+      expect(
+        repo.upsertSite({ ...verified, loginRule: {}, trialRequest: { action: 'approve' } })
+          .checkinRule.mode
+      ).toBe('steps')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
   it('remains idle and reusable when the initial checkpoint cannot be written', async () => {
     const { repo, site, execute, orchestrator } = setup()
     const write = vi.spyOn(repo, 'setRecoveryState').mockImplementationOnce(() => {

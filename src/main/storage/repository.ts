@@ -375,6 +375,74 @@ export class AppRepository {
     const existingIndex = input.id ? this.sites.findIndex((s) => s.id === input.id) : -1
     const existing = existingIndex >= 0 ? this.sites[existingIndex] : undefined
     const record = this.buildSiteRecord(input, existing, preparedPasswords)
+    if (input.trialRequest) {
+      const { action, accountId } = input.trialRequest
+      if (
+        !existing ||
+        existing.checkinRule.mode !== 'manual' ||
+        record.checkinRule.mode !== 'manual' ||
+        record.siteUrl !== existing.siteUrl
+      )
+        throw new Error('仅支持原半自动站点')
+      if (action === 'stage') {
+        if (
+          record.accounts?.length
+            ? !record.accounts.some(
+                (a) => a.id === accountId && a.enabled && a.authType !== 'manual'
+              )
+            : accountId !== undefined || record.authType === 'manual'
+        )
+          throw new Error('请先选择自动登录账号')
+        const steps = (record.steps ?? []).filter((s) => s.type === 'click')
+        if (
+          !steps.length ||
+          steps.length !== record.steps?.length ||
+          steps.some((s) => !s.selector?.trim() && !s.text?.trim())
+        )
+          throw new Error('候选规则仅支持明确的签到点击')
+        if (
+          !record.verify?.enabled &&
+          !record.checkinRule.successKeywords.length &&
+          !record.checkinRule.statusQuery
+        )
+          throw new Error('需要成功提示、状态查询或验账')
+        record.trial = { state: 'pending', date: formatLocalDate(), accountId, steps }
+        record.steps = undefined
+      } else if (action === 'approve') {
+        if (existing.trial?.state !== 'verified') throw new Error('请先完成候选验证')
+        Object.assign(record, existing, {
+          trial: undefined,
+          steps: existing.trial.steps,
+          updatedAt: record.updatedAt,
+          checkinRule: { ...existing.checkinRule, mode: 'steps' }
+        })
+      } else record.steps = undefined
+    }
+    if (existing && existing.siteUrl === record.siteUrl) {
+      const { checkinRule, steps, verify, checkinUrl } = existing
+      const proof = this.runs.some(
+        (run) =>
+          run.trigger !== 'manual_mark' &&
+          run.results.some(
+            (r) =>
+              r.siteId === existing.id &&
+              r.startedAt >= existing.updatedAt &&
+              r.status === 'success' &&
+              (r.verification === 'action_verified' || r.verification === 'balance_verified')
+          )
+      )
+      const prior = { checkinRule, steps, verify, checkinUrl }
+      const changed =
+        JSON.stringify(prior) !==
+        JSON.stringify({
+          checkinRule: record.checkinRule,
+          steps: record.steps,
+          verify: record.verify,
+          checkinUrl: record.checkinUrl
+        })
+      record.previousRule =
+        proof && changed && checkinRule.mode !== 'manual' ? prior : existing.previousRule
+    }
 
     const nextSites = [...this.sites]
     if (existingIndex >= 0) {
@@ -386,6 +454,22 @@ export class AppRepository {
     writeJsonAtomic(this.sitesPath, nextSites, false, true)
     this.sites = nextSites
     return this.sanitizeSiteForRenderer(record)
+  }
+
+  // Persist the reservation before interacting with the page. A crash must never re-arm a trial.
+  setTrialState(site: SiteConfig, state: 'attempted' | 'verified'): SiteConfig | undefined {
+    const current = this.sites.find((s) => s.id === site.id)
+    if (
+      !current?.trial ||
+      current.updatedAt !== site.updatedAt ||
+      current.trial.state !== (state === 'attempted' ? 'pending' : 'attempted')
+    )
+      return
+    const saved = { ...current, trial: { ...current.trial, state } }
+    const next = this.sites.map((s) => (s === current ? saved : s))
+    writeJsonAtomic(this.sitesPath, next, false, true)
+    this.sites = next
+    return this.sanitizeSiteForRenderer(saved)
   }
 
   async upsertSiteAsync(input: SiteUpsertInput): Promise<SiteConfig> {
@@ -509,8 +593,7 @@ export class AppRepository {
   toggleSitesAutoCheckin(siteIds: string[], autoCheckin: boolean): SiteConfig[] {
     const ids = new Set(siteIds)
     const existingIds = new Set(this.sites.map((site) => site.id))
-    if (siteIds.some((id) => !existingIds.has(id)))
-      throw new Error('部分站点已不存在，请刷新列表')
+    if (siteIds.some((id) => !existingIds.has(id))) throw new Error('部分站点已不存在，请刷新列表')
     const normalized = autoCheckin ? undefined : false
     const now = new Date().toISOString()
     const next = this.sites.map((site) =>
@@ -518,9 +601,7 @@ export class AppRepository {
     )
     writeJsonAtomic(this.sitesPath, next, false, true)
     this.sites = next
-    return next
-      .filter((site) => ids.has(site.id))
-      .map((site) => this.sanitizeSiteForRenderer(site))
+    return next.filter((site) => ids.has(site.id)).map((site) => this.sanitizeSiteForRenderer(site))
   }
 
   getSettings(): AppSettings {
@@ -530,8 +611,7 @@ export class AppRepository {
   toggleSelected(siteIds: string[], enabled: boolean): void {
     const ids = new Set(siteIds)
     const existingIds = new Set(this.sites.map((site) => site.id))
-    if (siteIds.some((id) => !existingIds.has(id)))
-      throw new Error('部分站点已不存在，请刷新列表')
+    if (siteIds.some((id) => !existingIds.has(id))) throw new Error('部分站点已不存在，请刷新列表')
     const next = this.sites.map((site) =>
       ids.has(site.id) ? { ...site, enabled, updatedAt: new Date().toISOString() } : site
     )
@@ -1181,8 +1261,7 @@ export class AppRepository {
       const promptEntries = parsed.prompts?.map((prompt) => ({
         title: prompt.title.trim(),
         action: (existingTitles.has(prompt.title.trim().toLowerCase()) ? 'update' : 'add') as
-          | 'add'
-          | 'update'
+          'add' | 'update'
       }))
       return {
         version: parsed.version,

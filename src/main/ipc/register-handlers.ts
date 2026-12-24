@@ -270,11 +270,26 @@ export function registerIpcHandlers(deps: {
     const site = repo.getSiteByIdRaw(siteId)
     if (!site) return
     const today = formatLocalDate()
-    const current = repo.getDailyStatus(today)[site.id]
-    if (current?.status !== 'success' && current?.status !== 'already_signed') {
+    const selected =
+      site.accounts?.find(
+        (a) =>
+          a.enabled &&
+          !['success', 'already_signed'].includes(
+            repo.getDailyStatus(today)[site.id + '::' + a.id]?.status
+          )
+      ) ?? site.accounts?.find((a) => a.enabled)
+    if (site.accounts?.length && !selected) return
+    const ledgerKey = selected ? site.id + '::' + selected.id : site.id
+    const current = repo.getDailyStatus(today)[ledgerKey]
+    if (
+      !current?.submitted &&
+      !['success', 'already_signed', 'interrupted', 'unverified'].includes(current?.status ?? '')
+    ) {
       const dailyStatus = repo.setSiteDailyStatus({
         siteId: site.id,
         date: today,
+        accountId: selected?.id,
+        accountLabel: selected?.label,
         status: 'manual_opened',
         message: '已打开手动签到窗口，完成后可自动识别或点击标记已签',
         updatedAt: new Date().toISOString()
@@ -289,6 +304,7 @@ export function registerIpcHandlers(deps: {
     }
 
     embeddedBrowser.openSite(site, {
+      accountId: selected?.id,
       isManualCheckin: true,
       onManualKeywordDetected: (detectedStatus, message) => {
         recordManualCompletion({
@@ -297,16 +313,19 @@ export function registerIpcHandlers(deps: {
           emit,
           onTrayRefresh,
           siteId: site.id,
+          accountId: selected?.id,
           status: detectedStatus,
           message
         })
       },
       onManualClosed: () => {
-        const latest = repo.getDailyStatus(formatLocalDate())[site.id]
+        const latest = repo.getDailyStatus(formatLocalDate())[ledgerKey]
         if (latest?.status === 'manual_opened') {
           const dailyStatus = repo.setSiteDailyStatus({
             siteId: site.id,
             date: formatLocalDate(),
+            accountId: selected?.id,
+            accountLabel: selected?.label,
             status: 'idle',
             message: '已关闭手动浏览页，尚未标记今日已签到',
             updatedAt: new Date().toISOString()
@@ -341,12 +360,9 @@ export function registerIpcHandlers(deps: {
     embeddedBrowser.navigate(url)
   })
 
-  handle(
-    IPC_CHANNELS.EMBEDDED_BROWSER_ACTION,
-    async (_e, action: EmbeddedBrowserActionType) => {
-      return embeddedBrowser.performAction(action)
-    }
-  )
+  handle(IPC_CHANNELS.EMBEDDED_BROWSER_ACTION, async (_e, action: EmbeddedBrowserActionType) => {
+    return embeddedBrowser.performAction(action)
+  })
 
   handle(IPC_CHANNELS.EMBEDDED_BROWSER_PICKER, async (_e, enabled: boolean) => {
     return await embeddedBrowser.setPickerActive(Boolean(enabled))
@@ -425,19 +441,70 @@ export function registerIpcHandlers(deps: {
     await embeddedBrowser.close()
   })
 
-  handle(IPC_CHANNELS.MARK_MANUAL_SIGNED, async (_e, siteId: string, alreadySigned?: boolean) => {
-    const status = alreadySigned ? 'already_signed' : 'success'
-    const message = alreadySigned ? '手动确认为今日已签到' : '手动确认已完成今日签到'
-    recordManualCompletion({
-      repo,
-      orchestrator,
-      emit,
-      onTrayRefresh,
-      siteId,
-      status,
-      message
-    })
-  })
+  let debugging = false
+  handle(
+    IPC_CHANNELS.DEBUG_CLICK,
+    async (
+      _e,
+      tabId: string,
+      phase: 'steps' | 'preLoginSteps',
+      index: number,
+      execute: boolean
+    ) => {
+      if (debugging || orchestrator.isRunning()) throw new Error('请等待当前执行结束')
+      const { siteId, accountId } = embeddedBrowser.getState()
+      const site = siteId && repo.getSiteByIdRaw(siteId)
+      if (!site || (site.accounts?.length && !accountId)) throw new Error('请指定当前账号')
+      const key = accountId ? site.id + '::' + accountId : site.id
+      const date = formatLocalDate()
+      const previous = repo.getDailyStatus(date)[key]
+      debugging = true
+      try {
+        if (execute && phase === 'steps') {
+          if (previous && ['success', 'already_signed'].includes(previous.status))
+            throw new Error('今日已签，只能检查目标')
+          const dailyStatus = repo.setSiteDailyStatus(
+            {
+              siteId: site.id,
+              accountId,
+              date,
+              status: 'unverified',
+              submitted: true,
+              verification: 'passive_unverified',
+              message: '单步调试已开始，完成后请核实并标记结果',
+              updatedAt: new Date().toISOString()
+            },
+            key
+          )
+          emit({ type: 'site_status', siteId: site.id, dailyStatus })
+        }
+        return await embeddedBrowser.debugClick(tabId, site, phase, index, execute)
+      } finally {
+        debugging = false
+      }
+    }
+  )
+
+  handle(
+    IPC_CHANNELS.MARK_MANUAL_SIGNED,
+    async (_e, siteId: string, alreadySigned?: boolean, accountId?: string) => {
+      const target = repo.getSiteByIdRaw(siteId)
+      if (!target || (accountId && !target.accounts?.some((a) => a.id === accountId && a.enabled)))
+        throw new Error('账号不存在或已停用')
+      const status = alreadySigned ? 'already_signed' : 'success'
+      const message = alreadySigned ? '手动确认为今日已签到' : '手动确认已完成今日签到'
+      recordManualCompletion({
+        repo,
+        orchestrator,
+        emit,
+        onTrayRefresh,
+        siteId,
+        accountId,
+        status,
+        message
+      })
+    }
+  )
 
   handle(IPC_CHANNELS.CLEAR_BROWSER_CACHE, async (_e, scope: 'all' | 'cookies') => {
     await clearBrowserSessionData(scope, repo.getAllConfiguredPartitions())

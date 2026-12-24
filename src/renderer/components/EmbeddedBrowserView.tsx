@@ -1,3 +1,5 @@
+import type { useManualSession } from '../hooks/useManualSession'
+import { RuleWorkbench } from './browser/RuleWorkbench'
 import {
   useCallback,
   useEffect,
@@ -57,6 +59,10 @@ export type PickedApplyTarget =
   | 'append_pre_login_step'
 
 interface EmbeddedBrowserViewProps {
+  repair?: import('../../shared/diagnostics').Diagnosis
+  queueControls?: ReturnType<typeof useManualSession>['controls']
+  busy: boolean
+  onSaveSite: (site: import('../../shared/types').SiteUpsertInput) => Promise<void>
   browser: EmbeddedBrowserState
   sites: SiteConfig[]
   dailyStatus: Record<string, SiteDailyStatus>
@@ -87,11 +93,15 @@ interface EmbeddedBrowserViewProps {
   ) => Promise<{ ok: boolean; message: string; sessionInfo?: EmbeddedBrowserSessionInfo | null }>
   onAutoLogin: (cancel?: boolean) => Promise<EmbeddedBrowserAutoLoginResult>
   onClose: () => void
-  onMarkManualSigned: (siteId: string) => void
+  onMarkManualSigned: (siteId: string, accountId?: string) => void
   onBoundsChange: (bounds: EmbeddedBrowserBounds) => void
 }
 
 export function EmbeddedBrowserView({
+  repair,
+  queueControls: q,
+  onSaveSite,
+  busy,
   browser,
   sites,
   dailyStatus,
@@ -148,7 +158,7 @@ export function EmbeddedBrowserView({
   const selectedSelector =
     selectorDraft && selectorDraft.key === pickedBaseKey
       ? selectorDraft.value
-      : browser.lastPicked?.selector ?? ''
+      : (browser.lastPicked?.selector ?? '')
   const pickerFeedback =
     feedbackDraft && feedbackDraft.key === pickedBaseKey ? feedbackDraft.text : null
 
@@ -208,7 +218,13 @@ export function EmbeddedBrowserView({
     return () => {
       active = false
     }
-  }, [browser.activeTabId, browser.lastPicked, browser.pickerActive, onHighlightSelector, selectedSelector])
+  }, [
+    browser.activeTabId,
+    browser.lastPicked,
+    browser.pickerActive,
+    onHighlightSelector,
+    selectedSelector
+  ])
 
   // Keep session panel fresh when switching tabs or finishing navigation while panel is open
   useEffect(() => {
@@ -253,11 +269,17 @@ export function EmbeddedBrowserView({
     autoLoginFeedback && autoLoginFeedback.tabId === (browser.activeTabId ?? '')
       ? autoLoginFeedback
       : null
-  const currentStatus = browser.siteId ? dailyStatus[browser.siteId]?.status : undefined
+  const currentStatus = browser.siteId
+    ? dailyStatus[browser.accountId ? browser.siteId + '::' + browser.accountId : browser.siteId]
+        ?.status
+    : undefined
   const isManualPending =
     (currentSite?.authType === 'manual' ||
       currentSite?.checkinRule.mode === 'manual' ||
-      currentStatus === 'need_manual') &&
+      ['unverified', 'interrupted', 'need_manual', 'manual_opened'].includes(
+        currentStatus ?? ''
+      )) &&
+    (!currentSite?.accounts?.length || !!activeAccount) &&
     currentStatus !== 'success' &&
     currentStatus !== 'already_signed'
 
@@ -628,7 +650,7 @@ export function EmbeddedBrowserView({
               <button
                 type="button"
                 className="btn-primary"
-                onClick={() => onMarkManualSigned(browser.siteId!)}
+                onClick={() => onMarkManualSigned(browser.siteId!, browser.accountId)}
                 data-testid="btn-browser-mark-signed"
               >
                 <Check size={14} strokeWidth={2.2} aria-hidden="true" />
@@ -707,7 +729,8 @@ export function EmbeddedBrowserView({
             <div className="browser-error-info">
               <AlertCircle size={15} strokeWidth={2} aria-hidden="true" />
               <span>
-                页面加载失败 ({browser.loadError.errorDescription}, 错误码 {browser.loadError.errorCode})
+                页面加载失败 ({browser.loadError.errorDescription}, 错误码{' '}
+                {browser.loadError.errorCode})
               </span>
             </div>
             <div className="browser-session-actions">
@@ -720,11 +743,7 @@ export function EmbeddedBrowserView({
                 <RotateCcw size={13} strokeWidth={1.9} aria-hidden="true" />
                 <span>重试加载</span>
               </button>
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => onAction('open_external')}
-              >
+              <button type="button" className="btn-ghost" onClick={() => onAction('open_external')}>
                 <ExternalLink size={13} strokeWidth={1.9} aria-hidden="true" />
                 <span>系统浏览器打开</span>
               </button>
@@ -773,11 +792,50 @@ export function EmbeddedBrowserView({
         {browser.pickerActive && (
           <div className="picker-hint-bar" data-testid="picker-active-banner">
             <span>
-              拾取模式已开启：移动鼠标高亮元素，点击页面目标即可生成稳定选择器（不会触发页面原点击，按 Esc 取消）。
+              拾取模式已开启：移动鼠标高亮元素，点击页面目标即可生成稳定选择器（不会触发页面原点击，按
+              Esc 取消）。
             </span>
           </div>
         )}
 
+        {q && (
+          <div className="rule-controls" data-testid="queue-controls">
+            <strong>
+              {q.name} · 剩余 {q.remaining} 项
+            </strong>
+            <button className="btn-secondary" onClick={q.toggle}>
+              {!q.here ? '返回待办' : q.paused ? '继续' : '暂停'}
+            </button>
+            <button className="btn-ghost" disabled={!q.back || q.recording} onClick={q.back}>
+              上一项
+            </button>
+            <button className="btn-ghost" disabled={q.recording} onClick={q.skip}>
+              跳过
+            </button>
+            <button className="btn-ghost" disabled={q.recording} onClick={q.later}>
+              稍后处理
+            </button>
+            <button className="btn-ghost" onClick={q.exit}>
+              退出连续处理
+            </button>
+            {q.recording && <span>录制期间暂停切换</span>}
+          </div>
+        )}
+        {currentSite && (
+          <RuleWorkbench
+            repair={repair}
+            key={browser.activeTabId}
+            site={currentSite}
+            sites={sites}
+            browser={browser}
+            picked={activePicked}
+            busy={busy}
+            save={onSaveSite}
+            record={onToggleRecording}
+            clear={() => onEditRecording('clear')}
+            pick={() => onTogglePicker(true)}
+          />
+        )}
         {showRecordingBar && (
           <BrowserRecordingBar
             recordingActive={Boolean(browser.recordingActive)}

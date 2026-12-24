@@ -91,15 +91,17 @@ export const BrowserRecordingBar = memo(function BrowserRecordingBar({
           </button>
           {currentSite && (
             <>
-              <button
-                type="button"
-                className="btn-primary"
-                disabled={recordedSteps.length === 0}
-                onClick={() => onSaveRecorded('steps')}
-                data-testid="btn-record-save-steps"
-              >
-                <span>保存为动作链</span>
-              </button>
+              {currentSite.checkinRule.mode !== 'manual' && (
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={recordedSteps.length === 0}
+                  onClick={() => onSaveRecorded('steps')}
+                  data-testid="btn-record-save-steps"
+                >
+                  <span>保存为动作链</span>
+                </button>
+              )}
               {currentSite.authType !== 'manual' && (
                 <button
                   type="button"

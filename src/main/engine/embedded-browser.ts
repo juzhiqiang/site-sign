@@ -1,3 +1,4 @@
+import { uniqueTarget } from './unique-target'
 import {
   shell,
   WebContentsView,
@@ -94,6 +95,37 @@ const DEFAULT_STATE: EmbeddedBrowserState = {
 }
 
 export class EmbeddedBrowserManager {
+  async debugClick(
+    tabId: string,
+    site: SiteConfig,
+    phase: 'steps' | 'preLoginSteps',
+    index: number,
+    execute: boolean
+  ) {
+    const tab = this.getActiveTab()
+    const step = (phase === 'steps' ? site.steps : site.loginRule.preLoginSteps)?.[index]
+    if (
+      !tab ||
+      tab.tabId !== tabId ||
+      tab.siteId !== site.id ||
+      step?.type !== 'click' ||
+      tab.loading
+    )
+      throw new Error('请确认当前标签页、加载状态和点击步骤')
+    const wc = tab.view.webContents
+    const origin = new URL(wc.getURL()).origin
+    if (
+      ![site.siteUrl, phase === 'steps' ? site.checkinUrl : site.loginUrl].some(
+        (u) => u && new URL(u).origin === origin
+      )
+    )
+      throw new Error('只能在本站点调试')
+    return uniqueTarget(wc, step.selector, step.text, {
+      alternatives: step.alternatives,
+      inspectOnly: !execute
+    })
+  }
+
   private readonly getMainWindow: () => BrowserWindow | null
   private readonly onStateChange: (state: EmbeddedBrowserState) => void
   private readonly externalProtocol: ExternalProtocolLauncher
@@ -497,6 +529,7 @@ export class EmbeddedBrowserManager {
 
     const reinjectOnLoad = (): void => {
       if (this.activeTabId === tab.tabId) {
+        void tab.manualKeywordChecker?.()
         void this.inspector.injectActiveOverlays(wc)
       }
     }

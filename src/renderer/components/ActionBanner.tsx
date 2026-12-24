@@ -24,6 +24,7 @@ interface ActionBannerProps {
   onResumeSkipped: (provider?: IdentityProvider) => void
   onDismissSkipped: (provider?: IdentityProvider) => void
   onOpenManualQueueItem: (siteId: string, accountId?: string) => void
+  onStartQueue: () => void
   onClearManualQueue: () => void
   onDownloadUpdate?: () => void
   onCancelUpdateDownload?: () => void
@@ -41,6 +42,7 @@ export const ActionBanner = memo(function ActionBanner({
   onResumeSkipped,
   onDismissSkipped,
   onOpenManualQueueItem,
+  onStartQueue,
   onClearManualQueue,
   onDownloadUpdate,
   onCancelUpdateDownload,
@@ -63,10 +65,10 @@ export const ActionBanner = memo(function ActionBanner({
   const hasManualQueue = manualQueue.length > 0
   const showUpdateBanner = Boolean(
     update &&
-      !update.dismissed &&
-      (update.status === 'available' ||
-        update.status === 'downloading' ||
-        update.status === 'downloaded')
+    !update.dismissed &&
+    (update.status === 'available' ||
+      update.status === 'downloading' ||
+      update.status === 'downloaded')
   )
   const hasAnyBanner =
     showUpdateBanner ||
@@ -172,7 +174,8 @@ export const ActionBanner = memo(function ActionBanner({
           <div className="banner-text">
             <ShieldAlert size={18} strokeWidth={2} />
             <span>
-              「{activeRun.cfManualSiteName}」触发 Cloudflare 人机确认，请在弹出的浏览器窗口中点击确认，通过后将自动继续签到。
+              「{activeRun.cfManualSiteName}」触发 Cloudflare
+              人机确认，请在弹出的浏览器窗口中点击确认，通过后将自动继续签到。
             </span>
           </div>
           <div className="banner-actions">
@@ -201,12 +204,22 @@ export const ActionBanner = memo(function ActionBanner({
                 有 {manualQueue.length} 项签到已汇总至手动队列（
                 {manualQueue
                   .slice(0, 3)
-                  .map((item) => (item.accountLabel ? `${item.siteName}(${item.accountLabel})` : item.siteName))
+                  .map((item) =>
+                    item.accountLabel ? `${item.siteName}(${item.accountLabel})` : item.siteName
+                  )
                   .join('、')}
                 {manualQueue.length > 3 ? ' 等' : ''}），其余自动站不受阻塞。
               </span>
             </div>
             <div className="banner-actions">
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={onStartQueue}
+                data-testid="start-queue"
+              >
+                处理今日待办
+              </button>
               {manualQueue.length <= 2 &&
                 inlineQueueItems.map((item) => (
                   <button
@@ -217,7 +230,10 @@ export const ActionBanner = memo(function ActionBanner({
                     data-testid={`btn-open-manual-queue-${item.siteId}`}
                   >
                     <ExternalLink size={14} strokeWidth={1.8} />
-                    <span>处理 {item.accountLabel ? `${item.siteName}(${item.accountLabel})` : item.siteName}</span>
+                    <span>
+                      处理{' '}
+                      {item.accountLabel ? `${item.siteName}(${item.accountLabel})` : item.siteName}
+                    </span>
                   </button>
                 ))}
               {manualQueue.length > 2 && (
@@ -227,7 +243,11 @@ export const ActionBanner = memo(function ActionBanner({
                   onClick={() => setQueueExpanded((v) => !v)}
                   data-testid="btn-toggle-manual-queue"
                 >
-                  {queueExpanded ? <ChevronUp size={14} strokeWidth={2} /> : <ChevronDown size={14} strokeWidth={2} />}
+                  {queueExpanded ? (
+                    <ChevronUp size={14} strokeWidth={2} />
+                  ) : (
+                    <ChevronDown size={14} strokeWidth={2} />
+                  )}
                   <span>{queueExpanded ? '收起列表' : `展开全部 (${manualQueue.length})`}</span>
                 </button>
               )}
@@ -274,7 +294,8 @@ export const ActionBanner = memo(function ActionBanner({
           <div className="banner-text">
             <AlertTriangle size={18} strokeWidth={2} />
             <span>
-              检测到 Linux.do 未登录或已掉登，已跳过 {skippedLinuxdo} 个依赖 Linux.do 的站点。请先登录 Linux.do 后再执行签到。
+              检测到 Linux.do 未登录或已掉登，已跳过 {skippedLinuxdo} 个依赖 Linux.do
+              的站点。请先登录 Linux.do 后再执行签到。
             </span>
           </div>
           <div className="banner-actions">
@@ -306,7 +327,8 @@ export const ActionBanner = memo(function ActionBanner({
           <div className="banner-text">
             <AlertTriangle size={18} strokeWidth={2} />
             <span>
-              检测到 GitHub 未登录或已掉登，已跳过 {skippedGithub} 个依赖 GitHub 的站点。请先登录 GitHub 后再执行签到。
+              检测到 GitHub 未登录或已掉登，已跳过 {skippedGithub} 个依赖 GitHub 的站点。请先登录
+              GitHub 后再执行签到。
             </span>
           </div>
           <div className="banner-actions">
@@ -338,7 +360,9 @@ export const ActionBanner = memo(function ActionBanner({
           <div className="banner-text">
             <CheckCircle2 size={18} strokeWidth={2} />
             <span>
-              {[readyLinuxdo ? 'Linux.do' : '', readyGithub ? 'GitHub' : ''].filter(Boolean).join(' 与 ')}
+              {[readyLinuxdo ? 'Linux.do' : '', readyGithub ? 'GitHub' : '']
+                .filter(Boolean)
+                .join(' 与 ')}
               已恢复登录，可立即补跑先前跳过的{' '}
               {(readyLinuxdo ? skippedLinuxdo : 0) + (readyGithub ? skippedGithub : 0)} 个站点。
             </span>
@@ -349,7 +373,13 @@ export const ActionBanner = memo(function ActionBanner({
               className="btn-primary"
               disabled={activeRun.running}
               onClick={() =>
-                onResumeSkipped(readyLinuxdo && !readyGithub ? 'linuxdo' : readyGithub && !readyLinuxdo ? 'github' : undefined)
+                onResumeSkipped(
+                  readyLinuxdo && !readyGithub
+                    ? 'linuxdo'
+                    : readyGithub && !readyLinuxdo
+                      ? 'github'
+                      : undefined
+                )
               }
               data-testid="btn-resume-skipped"
             >
@@ -360,7 +390,13 @@ export const ActionBanner = memo(function ActionBanner({
               type="button"
               className="btn-ghost"
               onClick={() =>
-                onDismissSkipped(readyLinuxdo && !readyGithub ? 'linuxdo' : readyGithub && !readyLinuxdo ? 'github' : undefined)
+                onDismissSkipped(
+                  readyLinuxdo && !readyGithub
+                    ? 'linuxdo'
+                    : readyGithub && !readyLinuxdo
+                      ? 'github'
+                      : undefined
+                )
               }
               aria-label="关闭补跑提醒"
               data-testid="btn-dismiss-resume-ready"

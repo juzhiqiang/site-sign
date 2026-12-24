@@ -19,9 +19,12 @@ const api: SiteSignApi = {
   openIdentityLogin: (provider) => ipcRenderer.invoke(IPC_CHANNELS.OPEN_IDENTITY_LOGIN, provider),
   runAll: () => ipcRenderer.invoke(IPC_CHANNELS.RUN_ALL),
   runSingle: (siteId) => ipcRenderer.invoke(IPC_CHANNELS.RUN_SINGLE, siteId),
-  runSelected: (siteIds, failedOnly) => ipcRenderer.invoke(IPC_CHANNELS.RUN_SELECTED, siteIds, failedOnly),
-  runAccount: (siteId, accountId) => ipcRenderer.invoke(IPC_CHANNELS.RUN_ACCOUNT, siteId, accountId),
-  toggleSelected: (siteIds, enabled) => ipcRenderer.invoke(IPC_CHANNELS.TOGGLE_SELECTED, siteIds, enabled),
+  runSelected: (siteIds, failedOnly) =>
+    ipcRenderer.invoke(IPC_CHANNELS.RUN_SELECTED, siteIds, failedOnly),
+  runAccount: (siteId, accountId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.RUN_ACCOUNT, siteId, accountId),
+  toggleSelected: (siteIds, enabled) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TOGGLE_SELECTED, siteIds, enabled),
   dryRunSite: (input) => ipcRenderer.invoke(IPC_CHANNELS.DRY_RUN_SITE, input),
   resumeSkipped: (provider) => ipcRenderer.invoke(IPC_CHANNELS.RESUME_SKIPPED, provider),
   clearSkippedSites: (provider) => ipcRenderer.invoke(IPC_CHANNELS.CLEAR_SKIPPED_SITES, provider),
@@ -37,8 +40,7 @@ const api: SiteSignApi = {
     ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_BOUNDS, bounds),
   setEmbeddedBrowserVisible: (visible) =>
     ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_VISIBLE, visible),
-  navigateEmbeddedBrowser: (url) =>
-    ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_NAVIGATE, url),
+  navigateEmbeddedBrowser: (url) => ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_NAVIGATE, url),
   embeddedBrowserAction: (action) =>
     ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_ACTION, action),
   setEmbeddedBrowserPicker: (enabled) =>
@@ -64,8 +66,10 @@ const api: SiteSignApi = {
       ? ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_AUTO_LOGIN)
       : ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_AUTO_LOGIN, cancel),
   closeEmbeddedBrowser: () => ipcRenderer.invoke(IPC_CHANNELS.EMBEDDED_BROWSER_CLOSE),
-  markManualSigned: (siteId, alreadySigned) =>
-    ipcRenderer.invoke(IPC_CHANNELS.MARK_MANUAL_SIGNED, siteId, alreadySigned),
+  debugClick: (tab, phase, index, execute) =>
+    ipcRenderer.invoke(IPC_CHANNELS.DEBUG_CLICK, tab, phase, index, execute),
+  markManualSigned: (siteId, alreadySigned, accountId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MARK_MANUAL_SIGNED, siteId, alreadySigned, accountId),
   clearBrowserCache: (scope) => ipcRenderer.invoke(IPC_CHANNELS.CLEAR_BROWSER_CACHE, scope),
   clearLogs: () => ipcRenderer.invoke(IPC_CHANNELS.CLEAR_LOGS),
   getRunDetail: (runId) => ipcRenderer.invoke(IPC_CHANNELS.GET_RUN_DETAIL, runId),
@@ -73,7 +77,8 @@ const api: SiteSignApi = {
   exportSites: () => ipcRenderer.invoke(IPC_CHANNELS.EXPORT_SITES),
   exportBackup: () => ipcRenderer.invoke(IPC_CHANNELS.EXPORT_BACKUP),
   previewBackup: (jsonText) => ipcRenderer.invoke(IPC_CHANNELS.PREVIEW_BACKUP, jsonText),
-  importBackup: (jsonText, policy) => ipcRenderer.invoke(IPC_CHANNELS.IMPORT_BACKUP, jsonText, policy),
+  importBackup: (jsonText, policy) =>
+    ipcRenderer.invoke(IPC_CHANNELS.IMPORT_BACKUP, jsonText, policy),
   restoreBackupCheckpoint: () => ipcRenderer.invoke(IPC_CHANNELS.RESTORE_CHECKPOINT),
   importSites: (jsonText) => ipcRenderer.invoke(IPC_CHANNELS.IMPORT_SITES, jsonText),
   checkForUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.CHECK_FOR_UPDATES),

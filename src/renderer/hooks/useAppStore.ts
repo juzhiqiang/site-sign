@@ -328,9 +328,7 @@ export function useAppStore() {
         const updatedList = await window.siteSignApi.toggleSitesAutoCheckin(siteIds, autoCheckin)
         const byId = new Map(updatedList.map((s) => [s.id, s]))
         setSnapshot((prev) =>
-          prev
-            ? { ...prev, sites: prev.sites.map((s) => byId.get(s.id) ?? s) }
-            : prev
+          prev ? { ...prev, sites: prev.sites.map((s) => byId.get(s.id) ?? s) } : prev
         )
       })
     },
@@ -522,9 +520,12 @@ export function useAppStore() {
     await window.siteSignApi.closeEmbeddedBrowser()
   }, [])
 
-  const markManualSigned = useCallback(async (siteId: string, alreadySigned?: boolean) => {
-    await window.siteSignApi.markManualSigned(siteId, alreadySigned)
-  }, [])
+  const markManualSigned = useCallback(
+    async (siteId: string, alreadySigned?: boolean, accountId?: string) => {
+      await window.siteSignApi.markManualSigned(siteId, alreadySigned, accountId)
+    },
+    []
+  )
 
   const clearBrowserCache = useCallback(async (scope: 'all' | 'cookies') => {
     await window.siteSignApi.clearBrowserCache(scope)

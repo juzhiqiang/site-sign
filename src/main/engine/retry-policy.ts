@@ -4,7 +4,9 @@ export function requiresReconciliation(previous?: SiteDailyStatus) {
   return (
     !!previous &&
     (['interrupted', 'unverified'].includes(previous.status) ||
-      (previous.submitted === true && !['success', 'already_signed'].includes(previous.status)))
+      (previous.submitted === true &&
+        !previous.businessRejected &&
+        !['success', 'already_signed'].includes(previous.status)))
   )
 }
 
@@ -16,6 +18,7 @@ export function attemptState(
 ): AttemptState {
   const identityRetry = trigger === 'auto_retry' && previous?.recoveryReason === 'identity'
   const state: AttemptState = {
+    businessRejected: result.businessRejected,
     submitted: result.submitted === true || requiresReconciliation(previous),
     retryCount: (previous?.retryCount ?? 0) + Number(trigger === 'auto_retry' && !identityRetry),
     identityRetried: identityRetry || previous?.identityRetried === true,
@@ -25,6 +28,7 @@ export function attemptState(
       (trigger === 'auto_retry' && previous?.scheduledOrigin === true)
   }
   if (cancelled || ['success', 'already_signed', 'cancelled'].includes(result.status)) return state
+  if (result.businessRejected) return { ...state, recoveryReason: 'rule' }
   if (state.submitted || result.status === 'unverified' || result.status === 'interrupted')
     return { ...state, recoveryReason: 'uncertain' }
   if (result.status === 'auth_required') return { ...state, recoveryReason: 'identity' }

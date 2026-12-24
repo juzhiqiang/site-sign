@@ -21,6 +21,16 @@ export function validateIpcArguments(channel: string, args: unknown[]): void {
   }
   const ids = (v: unknown): boolean => Array.isArray(v) && v.length <= 2000 && v.every(id)
   switch (channel) {
+    case IPC_CHANNELS.DEBUG_CLICK:
+      if (
+        !id(first) ||
+        (second !== 'steps' && second !== 'preLoginSteps') ||
+        !Number.isInteger(args[2]) ||
+        Number(args[2]) < 0 ||
+        !bool(args[3])
+      )
+        fail()
+      break
     case IPC_CHANNELS.UPSERT_SITE:
     case IPC_CHANNELS.DRY_RUN_SITE:
       validateSiteInput(first)
@@ -168,6 +178,8 @@ export function validateIpcArguments(channel: string, args: unknown[]): void {
         second !== undefined &&
         !id(second)
       )
+        fail()
+      if (channel === IPC_CHANNELS.MARK_MANUAL_SIGNED && args[2] !== undefined && !id(args[2]))
         fail()
       if (channel === IPC_CHANNELS.MARK_MANUAL_SIGNED && second !== undefined && !bool(second))
         fail()

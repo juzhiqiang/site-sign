@@ -88,6 +88,7 @@ export function recordManualCompletion({
   let targets: TargetAccount[]
   if (accountId) {
     const matched = site.accounts?.find((a) => a.id === accountId)
+    if (!matched?.enabled) return { dailyStatus: repo.getDailyStatus(today) }
     targets = [
       {
         accountId,
@@ -150,7 +151,15 @@ export function recordManualCompletion({
   }
 
   orchestrator.removeFromManualQueue(site.id, accountId)
-  orchestrator.removeSkippedSite?.(site.id)
+  if (
+    !accountId ||
+    site.accounts?.every(
+      (a) =>
+        !a.enabled ||
+        ['success', 'already_signed'].includes(dailyStatus[site.id + '::' + a.id]?.status)
+    )
+  )
+    orchestrator.removeSkippedSite?.(site.id)
 
   const runRecord: RunRecord = {
     id: crypto.randomUUID(),

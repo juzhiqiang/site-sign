@@ -36,6 +36,7 @@ export interface InspectorTargetTab {
 export class EmbeddedBrowserInspector {
   private pickerActive = false
   private recordingActive = false
+  private recordingOwner?: WebContents
   private recordedSteps: RecipeStep[] = []
   private interactivePollTimer: NodeJS.Timeout | null = null
   private collectingPicker = false
@@ -64,6 +65,7 @@ export class EmbeddedBrowserInspector {
   }
 
   getRecordedSteps(): RecipeStep[] | undefined {
+    if (this.recordingOwner !== this.getActiveTab()?.webContents) return
     return this.recordingActive || this.recordedSteps.length > 0
       ? [...this.recordedSteps]
       : undefined
@@ -313,6 +315,7 @@ export class EmbeddedBrowserInspector {
           frame,
           DRAIN_RECORDED_QUEUE_SCRIPT
         )
+        if (wc !== this.recordingOwner || wc !== this.getActiveTab()?.webContents) return
         if (!Array.isArray(events) || events.length === 0) continue
 
         for (const ev of events) {
@@ -400,7 +403,8 @@ export class EmbeddedBrowserInspector {
       }
       await this.runOnAllFrames(tab.webContents, CLEAR_HIGHLIGHT_SCRIPT)
       this.recordingActive = true
-      this.recordedSteps = []
+      if (this.recordingOwner !== tab.webContents) this.recordedSteps = []
+      this.recordingOwner = tab.webContents
       await this.runOnAllFrames(tab.webContents, RECORDER_INJECT_SCRIPT)
       this.updatePoller()
       this.onStateChanged()
@@ -426,6 +430,7 @@ export class EmbeddedBrowserInspector {
     this.pickerActive = false
     this.recordingActive = false
     if (clearSteps) {
+      this.recordingOwner = undefined
       this.recordedSteps = []
     }
   }

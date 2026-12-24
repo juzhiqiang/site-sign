@@ -12,6 +12,7 @@ import { withRequestDeadline } from './dom-helpers'
 import { resolveTargetUrl, sanitizeUrlForLog } from './site-executor-utils'
 
 export interface DirectHttpCheckinResult {
+  failureKind?: 'business' | 'http' | 'assertion'
   status: SiteRunStatus
   message: string
   balance?: BalanceSnapshot

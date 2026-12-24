@@ -7,6 +7,7 @@ import { useLiveLogs } from '../../hooks/useAppStore'
 import { getSiteStatusMeta, getTriggerLabel } from '../status-meta'
 import { LiveLogsPanel } from './LiveLogsPanel'
 import { RunRecordDetail } from './RunRecordDetail'
+import { Diagnostics } from './Diagnostics'
 import { SiteHealthPanel } from './SiteHealthPanel'
 
 const LIVE_RUN_KEY = '__live__'
@@ -32,8 +33,7 @@ const RunListItem = memo(function RunListItem({
   active: boolean
   onSelect: (id: string) => void
 }) {
-  const tone =
-    summary.failedCount > 0 ? 'danger' : summary.blockedCount > 0 ? 'warn' : 'success'
+  const tone = summary.failedCount > 0 ? 'danger' : summary.blockedCount > 0 ? 'warn' : 'success'
 
   return (
     <button
@@ -68,6 +68,7 @@ interface LogsViewProps {
   activeRun: ActiveRunState
   onClearLogs: () => void
   onRunSingle: (siteId: string) => void
+  onRepair: (d: import('../../../shared/diagnostics').Diagnosis) => void
   onEditSite: (site: SiteConfig) => void
 }
 
@@ -80,6 +81,7 @@ export function LogsView({
   activeRun,
   onClearLogs,
   onRunSingle,
+  onRepair,
   onEditSite
 }: LogsViewProps) {
   const liveLogs = useLiveLogs()
@@ -135,10 +137,10 @@ export function LogsView({
   const effectiveSelectedId = resolveSelectedId()
   const selectedRunSummary =
     effectiveSelectedId && effectiveSelectedId !== LIVE_RUN_KEY
-      ? runs.find((r) => r.id === effectiveSelectedId) ?? runs[0]
+      ? (runs.find((r) => r.id === effectiveSelectedId) ?? runs[0])
       : undefined
   const selectedRun = selectedRunSummary
-    ? hydratedRuns[selectedRunSummary.id] ?? selectedRunSummary
+    ? (hydratedRuns[selectedRunSummary.id] ?? selectedRunSummary)
     : undefined
   const isViewingLive = effectiveSelectedId === LIVE_RUN_KEY && showLiveEntry
   const activeMeta = getSiteStatusMeta(activeRun.currentStatus)
@@ -183,9 +185,7 @@ export function LogsView({
             data-testid="tab-site-health"
           >
             <HeartPulse size={14} strokeWidth={2} />
-            <span>
-              站点健康 (7天){attentionCount > 0 ? ` · ${attentionCount}` : ''}
-            </span>
+            <span>站点健康 (7天){attentionCount > 0 ? ` · ${attentionCount}` : ''}</span>
           </button>
         </div>
 
@@ -198,22 +198,26 @@ export function LogsView({
       </div>
 
       {subTab === 'health' ? (
-        <SiteHealthPanel
-          sites={sites}
-          runs={runs}
-          today={today}
-          dailyStatus={dailyStatus}
-          summaries={healthSummaries}
-          activeRun={activeRun}
-          onRunSingle={onRunSingle}
-          onEditSite={onEditSite}
-        />
+        <>
+          <Diagnostics sites={sites} runs={runs} repair={onRepair} edit={onEditSite} />
+          <SiteHealthPanel
+            sites={sites}
+            runs={runs}
+            today={today}
+            dailyStatus={dailyStatus}
+            summaries={healthSummaries}
+            activeRun={activeRun}
+            onRunSingle={onRunSingle}
+            onEditSite={onEditSite}
+          />
+        </>
       ) : runs.length === 0 && !showLiveEntry ? (
         <div className="table-shell">
           <div className="empty-state">
             <h2 className="empty-title">暂无执行记录</h2>
             <p className="empty-desc">
-              每次一键签到、单站点签到或定时自动执行后，这里会完整记录身份预检、Cloudflare 处理与结果详情。
+              每次一键签到、单站点签到或定时自动执行后，这里会完整记录身份预检、Cloudflare
+              处理与结果详情。
             </p>
           </div>
         </div>

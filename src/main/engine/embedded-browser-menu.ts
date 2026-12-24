@@ -170,7 +170,7 @@ export function createManualKeywordChecker(params: {
       const state={before:null}
       window.__siteSignManual=state
       document.addEventListener('click',event=>{
-        if(event.isTrusted)state.before=counts()
+        if(event.isTrusted||navigator.userActivation.isActive)state.before=counts()
       },true)
     }
     const before=window.__siteSignManual.before

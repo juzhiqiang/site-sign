@@ -188,7 +188,15 @@ export interface CheckinRule {
   settleDelayMs?: number
 }
 
+export interface CheckinTrial {
+  date: string
+  accountId?: string
+  state: 'pending' | 'attempted' | 'verified'
+  steps: Extract<RecipeStep, { type: 'click' }>[]
+}
 export interface SiteConfig {
+  trial?: CheckinTrial
+  previousRule?: Pick<SiteConfig, 'checkinRule' | 'steps' | 'verify' | 'checkinUrl'>
   id: string
   name: string
   siteUrl: string
@@ -222,6 +230,7 @@ export interface SiteConfig {
 
 /** Input payload from renderer when creating/updating a site */
 export interface SiteUpsertInput {
+  trialRequest?: { action: 'stage' | 'discard' | 'approve'; accountId?: string }
   id?: string
   name: string
   siteUrl: string
@@ -300,6 +309,7 @@ export interface LearnedFastPath {
 export type VerificationLevel = 'balance_verified' | 'action_verified' | 'passive_unverified'
 
 export interface AttemptState {
+  businessRejected?: boolean
   submitted?: boolean
   retryCount?: number
   nextRetryAt?: string
@@ -629,6 +639,7 @@ export interface EmbeddedBrowserBounds {
 }
 
 export interface LiveProgressEvent {
+  changedSite?: SiteConfig
   type:
     'state' | 'site_status' | 'log' | 'identities' | 'run_finished' | 'embedded_browser' | 'update'
   activeRun?: ActiveRunState

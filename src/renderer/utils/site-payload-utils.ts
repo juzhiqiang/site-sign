@@ -109,7 +109,7 @@ export function appendRecordedStepsToSite(
   const converted: PreLoginStep[] = []
   for (const st of recorded) {
     if (st.type === 'click') {
-      converted.push({ type: 'click', selector: st.selector, text: st.text })
+      converted.push({ ...st })
     } else if (st.type === 'fill') {
       converted.push({ type: 'fill', selector: st.selector, value: st.value })
     } else if (st.type === 'wait') {

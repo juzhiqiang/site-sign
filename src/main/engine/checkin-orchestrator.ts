@@ -1022,10 +1022,37 @@ export class CheckinOrchestrator {
           const shouldReconcile =
             options.reconcileKeys?.has(ledgerKey) ||
             (trigger !== 'recovery' && requiresReconciliation(todayLedger[ledgerKey]))
+          let trial = false
           try {
             await this.repo.recordTaskPhaseStartedAsync(runId, ledgerKey)
+            let executionSite = site
+            if (
+              !shouldReconcile &&
+              ['scheduled', 'manual_single', 'manual_all', 'selected', 'catchup'].includes(
+                trigger
+              ) &&
+              !signal.aborted &&
+              site.checkinRule.mode === 'manual' &&
+              site.trial?.state === 'pending' &&
+              site.trial.date < today &&
+              site.trial.accountId === account?.id &&
+              !['success', 'already_signed', 'need_manual', 'manual_opened'].includes(
+                todayLedger[ledgerKey]?.status ?? 'idle'
+              )
+            ) {
+              const changedSite = this.repo.setTrialState(site, 'attempted')
+              if (changedSite) {
+                trial = true
+                this.emit({ type: 'state', changedSite })
+                executionSite = {
+                  ...site,
+                  steps: site.trial.steps,
+                  checkinRule: { ...site.checkinRule, mode: 'steps' }
+                }
+              }
+            }
             result = await this.runner.executeAutoSite({
-              site,
+              site: executionSite,
               account,
               password,
               settings,
@@ -1130,6 +1157,20 @@ export class CheckinOrchestrator {
             }
           }
 
+          if (trial) {
+            if (
+              result.status === 'success' &&
+              result.submitted &&
+              (result.verification === 'action_verified' ||
+                result.verification === 'balance_verified')
+            ) {
+              const changedSite = this.repo.setTrialState(site, 'verified')
+              if (changedSite) this.emit({ type: 'state', changedSite })
+            } else if (result.status === 'failed' && !result.submitted) {
+              result.status = 'need_manual'
+              result.message = '候选规则未通过，转人工。' + result.message
+            }
+          }
           const state = attemptState(todayLedger[ledgerKey], result, trigger, signal.aborted)
           Object.assign(result, state)
           if (

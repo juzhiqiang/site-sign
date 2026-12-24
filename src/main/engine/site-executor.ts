@@ -138,6 +138,7 @@ export class SiteExecutor {
       : ctx.site
 
     const displayName = ctx.account ? `${ctx.site.name} (${ctx.account.label})` : ctx.site.name
+    let businessRejected = false
     let submissionStarted = !!ctx.recoveryOnly
     let executionSettled = false
     let onBrowserProgress: (() => void) | undefined
@@ -199,6 +200,7 @@ export class SiteExecutor {
         durationMs: Date.now() - startedMs,
         logs,
         submitted: submissionStarted,
+        businessRejected,
         balance: extra?.balance,
         evidence: extra?.evidence,
         siteFault,
@@ -333,6 +335,7 @@ export class SiteExecutor {
         onBalanceBaseline: ctx.onBalanceBaseline
       })
       if (directResult) {
+        businessRejected = directResult.failureKind === 'business'
         submissionStarted = directResult.status !== 'cancelled'
         if (directResult.status === 'unverified') {
           const checked = await checkStatus()
@@ -379,6 +382,7 @@ export class SiteExecutor {
         onBalanceBaseline: ctx.onBalanceBaseline
       })
       if (learnedResult) {
+        businessRejected = learnedResult.failureKind === 'business'
         submissionStarted = learnedResult.status !== 'cancelled'
         if (learnedResult.status === 'unverified') {
           const checked = await checkStatus()
@@ -688,6 +692,12 @@ export class SiteExecutor {
       })
 
       let needsLogin = detectNeedsLogin(effectiveSite, page)
+      if (
+        needsLogin &&
+        effectiveSite.checkinRule.mode === 'visit' &&
+        !effectiveSite.rules?.rewardOnLogin
+      )
+        submissionStarted = false
 
       if (
         effectiveSite.checkinRule.mode === 'steps' ||
@@ -883,6 +893,7 @@ export class SiteExecutor {
         )
           ? new URL('/', effectiveSite.siteUrl).toString()
           : targetUrl
+        if (effectiveSite.checkinRule.mode === 'visit') submissionStarted = true
         const postLoginUrl = win.webContents.getURL()
         if (
           !postLoginUrl.startsWith(postLoginTarget) ||
@@ -991,6 +1002,7 @@ export class SiteExecutor {
         })
         pushLog('info', 'checking_in', `接口响应 HTTP ${res.status}: ${res.bodyText.slice(0, 200)}`)
         const business = evaluateCheckinResponse(res, effectiveSite.checkinRule)
+        businessRejected = business.failureKind === 'business'
         return await finalizeWithBalance(business.status, business.message)
       }
 
@@ -1034,7 +1046,12 @@ export class SiteExecutor {
             win,
             effectiveSite.checkinRule.buttonSelector,
             effectiveSite.checkinRule.buttonText || '签到',
-            { strict: true, signal, excludeTexts: effectiveSite.checkinRule.alreadySignedKeywords }
+            {
+              strict: true,
+              commonCheckinLabels: true,
+              signal,
+              excludeTexts: effectiveSite.checkinRule.alreadySignedKeywords
+            }
           )
           submissionStarted = priorSubmission || clickResult.clicked
           if (clickResult.ambiguous) return finish('need_manual', '多个候选签到目标，请手动确认')
@@ -1219,6 +1236,7 @@ export class SiteExecutor {
             responses.find((res) => res.status === 'already_signed') ??
             responses.find((res) => res.status === 'success')
           if (business) {
+            businessRejected = business.failureKind === 'business'
             return await finalizeWithBalance(business.status, business.message)
           }
 

@@ -68,6 +68,7 @@ export const IPC_CHANNELS = {
   EMBEDDED_BROWSER_SESSION_ACTION: 'sitesign:embedded-browser-session-action',
   EMBEDDED_BROWSER_AUTO_LOGIN: 'sitesign:embedded-browser-auto-login',
   EMBEDDED_BROWSER_CLOSE: 'sitesign:embedded-browser-close',
+  DEBUG_CLICK: 'sitesign:debug-click',
   MARK_MANUAL_SIGNED: 'sitesign:mark-manual-signed',
   CLEAR_BROWSER_CACHE: 'sitesign:clear-browser-cache',
   CLEAR_LOGS: 'sitesign:clear-logs',
@@ -131,7 +132,13 @@ export interface SiteSignApi {
   ): Promise<{ ok: boolean; message: string; sessionInfo?: EmbeddedBrowserSessionInfo | null }>
   embeddedBrowserAutoLogin(cancel?: boolean): Promise<EmbeddedBrowserAutoLoginResult>
   closeEmbeddedBrowser(): Promise<void>
-  markManualSigned(siteId: string, alreadySigned?: boolean): Promise<void>
+  debugClick(
+    tabId: string,
+    phase: 'steps' | 'preLoginSteps',
+    index: number,
+    execute: boolean
+  ): Promise<{ count: number; clicked: boolean; matchedLabel?: string }>
+  markManualSigned(siteId: string, alreadySigned?: boolean, accountId?: string): Promise<void>
   clearBrowserCache(scope: 'all' | 'cookies'): Promise<void>
   clearLogs(): Promise<void>
   getRunDetail(runId: string): Promise<RunRecord | null>
@@ -139,7 +146,10 @@ export interface SiteSignApi {
   exportSites(): Promise<string>
   exportBackup(): Promise<string>
   previewBackup(jsonText: string): Promise<BackupPreview>
-  importBackup(jsonText: string, policy: BackupConflictPolicy): Promise<{ imported: number; updated: number }>
+  importBackup(
+    jsonText: string,
+    policy: BackupConflictPolicy
+  ): Promise<{ imported: number; updated: number }>
   restoreBackupCheckpoint(): Promise<void>
   importSites(jsonText: string): Promise<{ imported: number; updated?: number }>
   checkForUpdates(): Promise<AppUpdateState>

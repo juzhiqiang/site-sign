@@ -62,7 +62,7 @@ export function applyProgressEventToSnapshot(
   currentDate: string
 ): AppSnapshot | null {
   if (!prev) return prev
-  let changed = false
+  let changed = !!event.changedSite
   let nextActiveRun = prev.activeRun
   let nextIdentities = prev.identities
   let nextDailyStatus = prev.dailyStatus
@@ -108,6 +108,9 @@ export function applyProgressEventToSnapshot(
   if (!changed) return prev
   return {
     ...prev,
+    sites: event.changedSite
+      ? prev.sites.map((s) => (s.id === event.changedSite!.id ? event.changedSite! : s))
+      : prev.sites,
     today: nextToday,
     activeRun: nextActiveRun,
     identities: nextIdentities,

@@ -150,6 +150,12 @@ export function validateSiteInput(value: unknown): asserts value is SiteUpsertIn
   headers(value.checkinRule.fetchHeaders)
   booleanFields(value.checkinRule, ['extractNewApiUserHeader'])
   numberField(value.checkinRule, 'settleDelayMs', 0, 60_000)
+  if (value.trialRequest !== undefined) {
+    const req = value.trialRequest
+    if (!isRecord(req) || !['stage', 'approve', 'discard'].includes(String(req.action)))
+      throw new Error('验证操作无效')
+    text(req.accountId, '候选账号')
+  }
   const query = value.checkinRule.statusQuery
   if (query !== undefined) {
     if (
