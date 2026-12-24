@@ -29,14 +29,29 @@ export function GuidedLesson({ site, browser, busy, save, clear, record, pick }:
   const selected = steps.filter((_, i) => !excluded.includes(i))
   const available = !browser.loading && !browser.loadError && !!lessonUrl(browser.url, site.siteUrl)
   const locked = busy || saving
-  if (purpose && browser.lastPicked && purpose.revision !== browser.pickRevision) {
-    const result = browser.lastPicked
-    if (purpose.target === 'balance') setBalance(result.selector)
-    else if (result.text?.trim() && result.text.length <= 100) setSuccess(result.text.trim())
-    else setError('请拾取简短的成功文字，或直接填写')
-    setPurpose(undefined)
-  }
+  const pendingPick =
+    purpose && browser.lastPicked && purpose.revision !== browser.pickRevision
+      ? { target: purpose.target, result: browser.lastPicked }
+      : undefined
+  const pickedSuccess =
+    pendingPick?.target === 'text' &&
+    pendingPick.result.text?.trim() &&
+    pendingPick.result.text.length <= 100
+      ? pendingPick.result.text.trim()
+      : undefined
+  const pickedBalance =
+    pendingPick?.target === 'balance' ? pendingPick.result.selector : undefined
+  const pickError =
+    pendingPick?.target === 'text' && !pickedSuccess
+      ? '请拾取简短的成功文字，或直接填写'
+      : ''
+  const effectiveSuccess = pickedSuccess ?? success
+  const effectiveBalance = pickedBalance ?? balance
+  const displayError = error || pickError
+
   function beginPick(target: 'text' | 'balance') {
+    if (pickedSuccess !== undefined) setSuccess(pickedSuccess)
+    if (pickedBalance !== undefined) setBalance(pickedBalance)
     setError('')
     setPurpose({ target, revision: browser.pickRevision })
     pick(true)
@@ -51,9 +66,9 @@ export function GuidedLesson({ site, browser, busy, save, clear, record, pick }:
         input = buildStageTrialPayload({
           site,
           steps: selected,
-          successKeywords: success.trim() ? [success.trim()] : [],
+          successKeywords: effectiveSuccess.trim() ? [effectiveSuccess.trim()] : [],
           alreadySignedKeywords: already.trim() ? [already.trim()] : [],
-          balanceSelector: balance,
+          balanceSelector: effectiveBalance,
           balanceUnitLabel: unit,
           checkinUrl: browser.recordingStartUrl
         })
@@ -69,6 +84,7 @@ export function GuidedLesson({ site, browser, busy, save, clear, record, pick }:
       }
       await save(input)
       clear()
+      setPurpose(undefined)
       setExcluded([])
       setConfirmReset(false)
     } catch (e) {
@@ -200,10 +216,14 @@ export function GuidedLesson({ site, browser, busy, save, clear, record, pick }:
               <strong>成功提示或余额增加</strong>
               <input
                 className="text-input"
-                value={success}
+                value={effectiveSuccess}
                 aria-label="新增成功提示"
                 placeholder="如 领取完成"
-                onChange={(e) => setSuccess(e.target.value)}
+                onChange={(e) => {
+                  if (pendingPick?.target === 'text') setPurpose(undefined)
+                  setSuccess(e.target.value)
+                  setError('')
+                }}
               />
               <button
                 className="btn-secondary"
@@ -224,9 +244,9 @@ export function GuidedLesson({ site, browser, busy, save, clear, record, pick }:
                 disabled={!available}
                 onClick={() => beginPick('balance')}
               >
-                {balance ? '重选余额' : '拾取余额'}
+                {effectiveBalance ? '重选余额' : '拾取余额'}
               </button>
-              {balance && (
+              {effectiveBalance && (
                 <>
                   <input
                     aria-label="验账单位"
@@ -235,7 +255,13 @@ export function GuidedLesson({ site, browser, busy, save, clear, record, pick }:
                     value={unit}
                     onChange={(e) => setUnit(e.target.value)}
                   />
-                  <button className="btn-ghost" onClick={() => setBalance('')}>
+                  <button
+                    className="btn-ghost"
+                    onClick={() => {
+                      if (pendingPick?.target === 'balance') setPurpose(undefined)
+                      setBalance('')
+                    }}
+                  >
                     移除余额
                   </button>
                 </>
@@ -246,7 +272,7 @@ export function GuidedLesson({ site, browser, busy, save, clear, record, pick }:
                   locked ||
                   !browser.recordingStartUrl ||
                   !selected.length ||
-                  (!balance && !success.trim())
+                  (!effectiveBalance && !effectiveSuccess.trim())
                 }
                 onClick={() => void apply('stage')}
               >
@@ -256,7 +282,7 @@ export function GuidedLesson({ site, browser, busy, save, clear, record, pick }:
           )}
         </>
       )}
-      {error && <span role="alert">{error}</span>}
+      {displayError && <span role="alert">{displayError}</span>}
     </div>
   )
 }

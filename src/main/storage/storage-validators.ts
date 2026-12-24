@@ -342,6 +342,7 @@ function isDailyEntry(value: unknown): boolean {
     runStatuses.has(value.status as string) &&
     optionalTexts(value, ['accountId', 'accountLabel', 'verification']) &&
     optional(value, 'durationMs', isNumber) &&
+    optional(value, 'skippedIdempotent', isBoolean) &&
     optional(
       value,
       'balance',
@@ -402,6 +403,7 @@ export function isStoredRuns(value: unknown): boolean {
             isAttemptState(result) &&
             runStatuses.has(result.status as string) &&
             isNumber(result.durationMs) &&
+            optional(result, 'skippedIdempotent', isBoolean) &&
             optionalTexts(result, ['accountId', 'accountLabel']) &&
             Array.isArray(result.logs) &&
             result.logs.every(

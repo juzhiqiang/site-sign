@@ -1,5 +1,5 @@
 import { buildRecentDateList } from './health-utils'
-import { formatLedgerKey } from './site-utils'
+import { formatLedgerKey, isIdempotentSkip } from './site-utils'
 import type { RunRecord, SiteConfig, SiteRunResult } from './types'
 
 export function issueFor(r: Pick<SiteRunResult, 'message' | 'status'>): string {
@@ -59,7 +59,7 @@ export function weeklyReport(sites: SiteConfig[], runs: RunRecord[], today: stri
       const id = run.date + '|' + k
       if (run.trigger === 'manual_mark') manual++
       if (scheduled && eligible.has(k)) dispatched.add(id)
-      if (r.message.includes('幂等跳过')) continue
+      if (isIdempotentSkip(r)) continue
       if (
         r.status === 'success' &&
         r.verification === 'balance_verified' &&

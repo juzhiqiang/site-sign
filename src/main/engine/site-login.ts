@@ -1,4 +1,4 @@
-import { clipboard, type BrowserWindow } from 'electron'
+import { clipboard } from 'electron'
 import { hasInvalidOAuthClientId } from '../../shared/site-utils'
 import type { IdentityProvider, SiteConfig, SiteRunStatus, StepLogEntry } from '../../shared/types'
 import {
@@ -16,7 +16,6 @@ import {
   tryAutoApproveOAuthConsent
 } from './dom-helpers'
 import { runPreLoginSteps } from './recipe-runner'
-import type { RunnerWindowManager } from './runner-window'
 import {
   isOAuthCallbackRoute,
   isOAuthProviderAuthorizeUrl,
@@ -25,7 +24,9 @@ import {
   sanitizeUrlForLog,
   sleep,
   urlMatchesLoginPatterns,
-  waitForNavigationOrSleep
+  waitForNavigationOrSleep,
+  type AutomationWindow,
+  type LoginRunnerPort
 } from './site-executor-utils'
 
 export function detectNeedsLogin(
@@ -48,10 +49,10 @@ export function detectNeedsLogin(
 }
 
 async function executePreLoginSteps(params: {
-  runner: RunnerWindowManager
-  win: BrowserWindow
+  runner: LoginRunnerPort
+  win: AutomationWindow
   site: SiteConfig
-  waitCf: (targetWin: BrowserWindow, stage: string) => Promise<void>
+  waitCf: (targetWin: AutomationWindow, stage: string) => Promise<void>
   pushLog: (level: StepLogEntry['level'], phase: SiteRunStatus, message: string) => void
   signal: AbortSignal
 }): Promise<{ ok: true } | { ok: false; error: string }> {
@@ -81,11 +82,11 @@ async function executePreLoginSteps(params: {
 }
 
 export async function performOAuthLogin(params: {
-  runner: RunnerWindowManager
-  win: BrowserWindow
+  runner: LoginRunnerPort
+  win: AutomationWindow
   site: SiteConfig
   provider: IdentityProvider
-  waitCf: (targetWin: BrowserWindow, stage: string) => Promise<void>
+  waitCf: (targetWin: AutomationWindow, stage: string) => Promise<void>
   updateStatus: (status: SiteRunStatus, message: string) => void
   pushLog: (level: StepLogEntry['level'], phase: SiteRunStatus, message: string) => void
   signal: AbortSignal
@@ -444,11 +445,11 @@ export async function performOAuthLogin(params: {
 }
 
 export async function performPasswordLogin(params: {
-  runner: RunnerWindowManager
-  win: BrowserWindow
+  runner: LoginRunnerPort
+  win: AutomationWindow
   site: SiteConfig
   password: string
-  waitCf: (targetWin: BrowserWindow, stage: string) => Promise<void>
+  waitCf: (targetWin: AutomationWindow, stage: string) => Promise<void>
   updateStatus: (status: SiteRunStatus, message: string) => void
   pushLog: (level: StepLogEntry['level'], phase: SiteRunStatus, message: string) => void
   signal: AbortSignal

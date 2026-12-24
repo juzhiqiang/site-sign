@@ -144,3 +144,38 @@ const dispatchDomClick = (el) => {
   return true;
 };
 `
+
+/**
+ * Shared in-page element text & interactability primitives reused by both
+ * strict `uniqueTarget()` and heuristic `clickBySelectorOrText()`.
+ */
+export const DOM_ELEMENT_HELPER_JS = `
+const normalizeElementText = (s) => (s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+const readElementLabel = (el, fallback = '') =>
+  (el.innerText || el.getAttribute('aria-label') || el.value || el.textContent || fallback)
+    .replace(/\\s+/g, ' ')
+    .trim();
+const isElementInteractable = (el, strictMode = false) => {
+  if (!el) return false;
+  const rect = el.getBoundingClientRect();
+  const style = window.getComputedStyle(el);
+  if (!rect.width || !rect.height || style.pointerEvents === 'none') return false;
+  if (strictMode) {
+    if (
+      style.visibility !== 'visible' ||
+      (typeof el.checkVisibility === 'function' && !el.checkVisibility({ checkOpacity: true })) ||
+      el.matches(':disabled') ||
+      el.closest('[inert],[aria-disabled="true"],[hidden]')
+    ) {
+      return false;
+    }
+    return true;
+  }
+  return (
+    style.visibility !== 'hidden' &&
+    style.display !== 'none' &&
+    !el.disabled &&
+    el.getAttribute('aria-disabled') !== 'true'
+  );
+};
+`

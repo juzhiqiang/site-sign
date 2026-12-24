@@ -88,6 +88,18 @@ export function formatLedgerKey(siteId: string, accountId?: string): string {
   return accountId ? `${siteId}::${accountId}` : siteId
 }
 
+/**
+ * 判断执行结果或当日状态是否为“当日幂等跳过”。
+ * 优先读取结构化布尔字段 `skippedIdempotent`，兼容旧版本历史 JSON 中仅保留文案的记录。
+ */
+export function isIdempotentSkip(record: {
+  skippedIdempotent?: boolean
+  message?: string
+}): boolean {
+  if (typeof record.skippedIdempotent === 'boolean') return record.skippedIdempotent
+  return typeof record.message === 'string' && record.message.includes('幂等跳过')
+}
+
 export function isDoneStatus(status?: SiteRunStatus): boolean {
   return status === 'success' || status === 'already_signed'
 }

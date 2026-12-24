@@ -1,8 +1,17 @@
 import type { WebContents } from 'electron'
 import { parseIframeSelector, orderFramesForSelector } from '../../shared/selector-utils'
-import { SHADOW_DOM_QUERY_HELPER_JS } from './dom-scripts'
+import { DOM_ELEMENT_HELPER_JS, SHADOW_DOM_QUERY_HELPER_JS } from './dom-scripts'
 import { getInteractableFrames, safeExecuteInFrame } from './frame-utils'
 
+/**
+ * Strict unambiguous single-target clicker (`options.strict === true`).
+ * Division of responsibilities with `dom-actions.ts`:
+ * - `uniqueTarget`: enforces cross-frame uniqueness (rejects ambiguous >=2 matches), origin checks,
+ *   strict opacity/inert visibility, and center hit-testing via `deepElementFromPoint`; used for
+ *   check-in / pre-login / balance-pick safety where clicking a wrong element is unacceptable.
+ * - `clickBySelectorOrText` (non-strict): heuristic fallback clicker for OAuth/login buttons with
+ *   partial-text matching and native Electron mouse-input delivery (`sendInputEvent`).
+ */
 export interface TargetOptions {
   allowedOrigin?: string
   strict?: boolean
@@ -55,19 +64,19 @@ export async function uniqueTarget(
     })
     const script = (commit: boolean) => `(() => {
  ${SHADOW_DOM_QUERY_HELPER_JS}
+ ${DOM_ELEMENT_HELPER_JS}
  const cfg=${config};
  if(cfg.allowedOrigin && location.origin!==cfg.allowedOrigin)return {count:0}
- const clean=s=>(s||'').trim().replace(/\\s+/g,' ').toLowerCase()
- const label=el=>clean(el.innerText||el.getAttribute('aria-label')||el.value||el.textContent)
+ const label=el=>normalizeElementText(readElementLabel(el))
  let nodes
  try { nodes=querySelectorAllDeep(cfg.selector||'button,a,[role="button"],input[type="submit"],input[type="button"]') } catch {return {count:0}}
  const matches=nodes.filter(el=>{
- const rect=el.getBoundingClientRect(), style=getComputedStyle(el)
+ const style=getComputedStyle(el)
  // Generic check-in labels may also appear on navigation links and floating widget launchers.
  if(cfg.generic&&(el.matches('a:not([role="button"])')||style.position==='fixed'))return false
- if(!rect.width||!rect.height||style.visibility!=='visible'||style.pointerEvents==='none'||!el.checkVisibility({checkOpacity:true})||el.matches(':disabled')||el.closest('[inert],[aria-disabled="true"],[hidden]'))return false
+ if(!isElementInteractable(el, true))return false
  if(el.matches('input:not([type="submit"]):not([type="button"]),textarea,iframe,[contenteditable="true"]'))return false
- return (cfg.common?['立即签到','每日签到','确认签到','今日签到','点击签到'].includes(label(el)):!cfg.text||label(el)===clean(cfg.text))&&!cfg.exclude.some(s=>clean(s)&&label(el).includes(clean(s)))
+ return (cfg.common?['立即签到','每日签到','确认签到','今日签到','点击签到'].includes(label(el)):!cfg.text||label(el)===normalizeElementText(cfg.text))&&!cfg.exclude.some(s=>normalizeElementText(s)&&label(el).includes(normalizeElementText(s)))
  })
  if(matches.length!==1)return {count:matches.length}
  const el=matches[0], result={count:1,label:label(el).slice(0,80)}

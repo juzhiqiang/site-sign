@@ -2,7 +2,11 @@ import crypto from 'crypto'
 import { BrowserWindow, type Session } from 'electron'
 import { shouldBlockHiddenRunnerResource } from '../../shared/site-utils'
 import { attachCfHeaderTracker, clearHeaderSignal } from './cloudflare'
-import { navigateWebContents } from './site-executor-utils'
+import {
+  navigateWebContents,
+  type AutomationWindow,
+  type LoginRunnerPort
+} from './site-executor-utils'
 import { getConfiguredBrowserSession, SHARED_BROWSER_PARTITION } from '../session/browser-session'
 import { applyWindowIcon, createAppWindowIcon } from '../utils/app-icon'
 import {
@@ -30,10 +34,10 @@ interface PooledWindowEntry {
   lastUsedAt: number
 }
 
-export class RunnerWindowManager {
+export class RunnerWindowManager implements LoginRunnerPort {
   private readonly pool: PooledWindowEntry[] = []
   private readonly poolByWebContentsId = new Map<number, PooledWindowEntry>()
-  private readonly popupsByOwner = new WeakMap<BrowserWindow, Set<BrowserWindow>>()
+  private readonly popupsByOwner = new WeakMap<AutomationWindow, Set<BrowserWindow>>()
   private readonly allPopups = new Set<BrowserWindow>()
   private readonly filteredSessions = new WeakSet<Session>()
   private readonly externalProtocol: ExternalProtocolLauncher
@@ -333,7 +337,7 @@ export class RunnerWindowManager {
   }
 
   /** Return the active child popup spawned by a specific owner BrowserWindow */
-  getActivePopupFor(owner: BrowserWindow): BrowserWindow | undefined {
+  getActivePopupFor(owner: AutomationWindow): BrowserWindow | undefined {
     const popups = this.popupsByOwner.get(owner)
     if (!popups) return undefined
     for (const popup of popups) {
@@ -381,7 +385,7 @@ export class RunnerWindowManager {
   }
 
   async navigate(
-    win: BrowserWindow,
+    win: AutomationWindow,
     url: string,
     timeoutMs: number = 30_000,
     signal?: AbortSignal
@@ -394,7 +398,7 @@ export class RunnerWindowManager {
     })
   }
 
-  closePopupsFor(owner: BrowserWindow): void {
+  closePopupsFor(owner: AutomationWindow): void {
     const popups = this.popupsByOwner.get(owner)
     if (!popups) return
     for (const popup of popups) {

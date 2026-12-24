@@ -1,11 +1,15 @@
 import { uniqueTarget, type TargetOptions } from './unique-target'
-import type { BrowserWindow } from 'electron'
 import { orderFramesForSelector, parseIframeSelector } from '../../shared/selector-utils'
-import { DISPATCH_DOM_CLICK_JS, SHADOW_DOM_QUERY_HELPER_JS } from './dom-scripts'
+import {
+  DISPATCH_DOM_CLICK_JS,
+  DOM_ELEMENT_HELPER_JS,
+  SHADOW_DOM_QUERY_HELPER_JS
+} from './dom-scripts'
 import { getInteractableFrames, safeExecuteInFrame, type ExecutableFrame } from './frame-utils'
+import type { AutomationWindow } from './site-executor-utils'
 
 export async function deliverPreparedClick(
-  win: BrowserWindow,
+  win: AutomationWindow,
   matchedLabel?: string
 ): Promise<{ clicked: boolean; matchedLabel?: string; delivery?: 'native' | 'dom-fallback' }> {
   if (win.isDestroyed()) return { clicked: false }
@@ -126,32 +130,17 @@ function buildClickScript(params: {
   return `(() => {
       ${SHADOW_DOM_QUERY_HELPER_JS}
       ${DISPATCH_DOM_CLICK_JS}
+      ${DOM_ELEMENT_HELPER_JS}
       const { selector, text, excludeTexts, immediateDomClick, mode } = ${payload};
       const isExcluded = (label) => {
         if (!excludeTexts || excludeTexts.length === 0) return false;
         const lower = label.toLowerCase();
         return excludeTexts.some((ex) => ex && lower.includes(ex));
       };
-      const isVisible = (el) => {
-        if (!el) return false;
-        const rect = el.getBoundingClientRect();
-        const style = window.getComputedStyle(el);
-        return (
-          rect.width > 0 &&
-          rect.height > 0 &&
-          style.visibility !== 'hidden' &&
-          style.display !== 'none' &&
-          style.pointerEvents !== 'none' &&
-          !el.disabled &&
-          el.getAttribute('aria-disabled') !== 'true'
-        );
-      };
+      const isVisible = (el) => isElementInteractable(el, false);
       const registerTarget = (el) => {
         el.scrollIntoView({ block: 'center', behavior: 'instant' });
-        const label = (el.innerText || el.value || el.getAttribute('aria-label') || selector || text)
-          .replace(/\\s+/g, ' ')
-          .trim()
-          .slice(0, 80);
+        const label = readElementLabel(el, selector || text).slice(0, 80);
         if (immediateDomClick) {
           dispatchDomClick(el);
           return { found: true, clickedImmediately: true, matchedLabel: label };
@@ -235,7 +224,7 @@ function buildClickScript(params: {
 }
 
 export async function finishPreparedFrameClick(
-  win: BrowserWindow,
+  win: AutomationWindow,
   frame: ExecutableFrame,
   prepared: { found: boolean; clickedImmediately?: boolean; matchedLabel?: string } | undefined
 ): Promise<{
@@ -251,7 +240,7 @@ export async function finishPreparedFrameClick(
 }
 
 export async function clickBySelectorOrText(
-  win: BrowserWindow,
+  win: AutomationWindow,
   selector?: string,
   text?: string,
   options?: TargetOptions
@@ -342,7 +331,7 @@ export async function clickBySelectorOrText(
 }
 
 export async function extractNewApiUserIdFromWindow(
-  win: BrowserWindow
+  win: AutomationWindow
 ): Promise<string | undefined> {
   if (win.isDestroyed()) return undefined
   try {
@@ -367,7 +356,7 @@ export async function extractNewApiUserIdFromWindow(
 }
 
 export async function fillSingleInput(
-  win: BrowserWindow,
+  win: AutomationWindow,
   selector: string,
   value: string
 ): Promise<{ filled: boolean; error?: string }> {
@@ -411,7 +400,7 @@ export async function fillSingleInput(
 }
 
 export async function extractTextFromSelector(
-  win: BrowserWindow,
+  win: AutomationWindow,
   selector: string,
   regex?: string
 ): Promise<{ found: boolean; text?: string; error?: string }> {

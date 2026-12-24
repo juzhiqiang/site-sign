@@ -1,7 +1,42 @@
-import type { BrowserWindow, WebContents } from 'electron'
+import type { WebContents } from 'electron'
 import { raceWithAbort } from '../../shared/concurrency-utils'
 import type { IdentityProvider } from '../../shared/types'
 import { resolveIdentityEndpoints } from '../session/identity-manager'
+
+/**
+ * Minimal window host surface consumed by automation, DOM, and Cloudflare helpers.
+ * Electron's `BrowserWindow` satisfies this structurally, and embedded `WebContentsView`
+ * tabs can implement it directly without unsafe host type casts.
+ */
+export interface AutomationWindow {
+  readonly webContents: WebContents
+  isDestroyed(): boolean
+  isVisible(): boolean
+  isMinimized(): boolean
+  restore(): void
+  show(): void
+  focus(): void
+  hide(): void
+  setAlwaysOnTop(flag: boolean): void
+  setTitle(title: string): void
+  loadURL(url: string): Promise<void>
+  once(event: 'closed', listener: () => void): unknown
+  removeListener(event: 'closed', listener: () => void): unknown
+}
+
+/**
+ * Narrow runner port required by OAuth / password login flows (`site-login.ts`).
+ */
+export interface LoginRunnerPort {
+  navigate(
+    win: AutomationWindow,
+    url: string,
+    timeoutMs?: number,
+    signal?: AbortSignal
+  ): Promise<void>
+  getActivePopupFor(owner: AutomationWindow): AutomationWindow | undefined
+  closePopupsFor(owner: AutomationWindow): void
+}
 
 export interface NavigateWebContentsOptions {
   timeoutMs?: number
@@ -93,7 +128,7 @@ export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
  * so OAuth/password login loops react immediately instead of waiting a full poll tick.
  */
 export function waitForNavigationOrSleep(
-  win: BrowserWindow | undefined,
+  win: AutomationWindow | undefined,
   ms: number,
   signal?: AbortSignal
 ): Promise<void> {

@@ -1,4 +1,3 @@
-import type { BrowserWindow } from 'electron'
 import { orderFramesForSelector, parseIframeSelector } from '../../shared/selector-utils'
 import {
   clickBySelectorOrText,
@@ -7,9 +6,10 @@ import {
 } from './dom-actions'
 import { DISPATCH_DOM_CLICK_JS, SHADOW_DOM_QUERY_HELPER_JS } from './dom-scripts'
 import { getInteractableFrames, safeExecuteInFrame } from './frame-utils'
+import type { AutomationWindow } from './site-executor-utils'
 
 export async function fillPasswordLoginForm(
-  win: BrowserWindow,
+  win: AutomationWindow,
   params: {
     username: string
     password: string
@@ -80,7 +80,7 @@ export async function fillPasswordLoginForm(
 }
 
 export async function submitLoginForm(
-  win: BrowserWindow,
+  win: AutomationWindow,
   submitSelector?: string
 ): Promise<{ submitted: boolean }> {
   const clicked = await clickBySelectorOrText(
@@ -114,7 +114,7 @@ export async function submitLoginForm(
 }
 
 export async function hasVisibleLoginTrigger(
-  win: BrowserWindow,
+  win: AutomationWindow,
   providerHint?: 'linuxdo' | 'github' | 'password'
 ): Promise<{ found: boolean; label?: string }> {
   if (win.isDestroyed()) return { found: false }
@@ -159,7 +159,7 @@ export async function hasVisibleLoginTrigger(
 }
 
 export async function clickLoginModalTrigger(
-  win: BrowserWindow
+  win: AutomationWindow
 ): Promise<{ clicked: boolean; matchedLabel?: string }> {
   if (win.isDestroyed()) return { clicked: false }
 
@@ -254,7 +254,7 @@ export async function clickLoginModalTrigger(
 }
 
 export async function checkTermsAgreementsIfPresent(
-  win: BrowserWindow
+  win: AutomationWindow
 ): Promise<{ checked: boolean; count: number; labels: string[] }> {
   if (win.isDestroyed()) return { checked: false, count: 0, labels: [] }
   const script = `(() => {
@@ -332,7 +332,7 @@ export async function checkTermsAgreementsIfPresent(
 }
 
 export async function inspectOAuthDiagnostics(
-  win: BrowserWindow
+  win: AutomationWindow
 ): Promise<{ title: string; alerts: string[]; buttons: string[]; bodyTail: string }> {
   if (win.isDestroyed()) return { title: '', alerts: [], buttons: [], bodyTail: '' }
   try {
@@ -369,7 +369,7 @@ export async function inspectOAuthDiagnostics(
   }
 }
 
-export async function detectOAuthProviderError(win: BrowserWindow): Promise<string | null> {
+export async function detectOAuthProviderError(win: AutomationWindow): Promise<string | null> {
   if (win.isDestroyed()) return null
   try {
     return (await win.webContents.executeJavaScript(
@@ -398,7 +398,7 @@ export async function detectOAuthProviderError(win: BrowserWindow): Promise<stri
 }
 
 export async function tryAutoApproveOAuthConsent(
-  win: BrowserWindow
+  win: AutomationWindow
 ): Promise<{ approved: boolean; label?: string }> {
   if (win.isDestroyed()) return { approved: false }
   const url = win.webContents.getURL()

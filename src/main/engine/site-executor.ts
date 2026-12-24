@@ -1,6 +1,6 @@
 import { lessonUrl } from '../../shared/guided'
 import { readOnlyUrl } from '../../shared/readonly-query'
-import { type BrowserWindow, clipboard } from 'electron'
+import { clipboard } from 'electron'
 import { raceWithAbort } from '../../shared/concurrency-utils'
 import { recipeStepsManageAuth } from '../../shared/recipe-utils'
 import { withRequestDeadline } from './page-fetch'
@@ -59,7 +59,8 @@ import {
   resolveTargetUrl,
   sanitizeUrlForLog,
   sleep,
-  urlMatchesLoginPatterns
+  urlMatchesLoginPatterns,
+  type AutomationWindow
 } from './site-executor-utils'
 import { detectNeedsLogin, performOAuthLogin, performPasswordLogin } from './site-login'
 
@@ -423,7 +424,7 @@ export class SiteExecutor {
       if (!signal.aborted) stallTimer = setTimeout(() => stalled.abort(), stallBudgetMs)
     }
 
-    const waitCf = async (targetWin: BrowserWindow, stageLabel: string): Promise<void> => {
+    const waitCf = async (targetWin: AutomationWindow, stageLabel: string): Promise<void> => {
       if (signal.aborted) throw new Error('CANCELLED')
       const res = await waitForPageReadyAndClearCF(targetWin, {
         siteName: displayName,

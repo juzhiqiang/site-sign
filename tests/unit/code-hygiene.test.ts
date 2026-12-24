@@ -44,27 +44,23 @@ describe('Code hygiene & architectural pitfall guards', () => {
     expect(findMatchingFiles(allSrcFiles, tsSuppress)).toEqual([])
   })
 
-  it('prevents spreading fake Electron host casts (as unknown as BrowserWindow/RunnerWindowManager)', () => {
-    // Known cleanup item (B1): shrink this baseline to [] once site-login/cloudflare accept a narrow WebContents host interface.
-    const KNOWN_DEBT_FILES = new Set(['src/main/engine/embedded-browser-login.ts'])
+  it('forbids fake Electron host casts (as unknown as BrowserWindow/RunnerWindowManager)', () => {
     const hits = findMatchingFiles(
       allSrcFiles,
       /as\s+unknown\s+as\s+(?:BrowserWindow|RunnerWindowManager)\b/
     )
-    const unexpected = hits.filter((file) => !KNOWN_DEBT_FILES.has(file))
-    expect(unexpected, 'Do not introduce new fake Electron host casts; narrow the target interface instead').toEqual([])
+    expect(
+      hits,
+      'Do not cast fake Electron hosts; implement AutomationWindow / LoginRunnerPort instead'
+    ).toEqual([])
   })
 
-  it('prevents spreading Chinese display-copy branching (message.includes("幂等跳过"))', () => {
-    // Known cleanup item (B2): shrink this baseline to [] once SiteRunResult/SiteDailyStatus carry an explicit skippedIdempotent flag.
-    const KNOWN_DEBT_FILES = new Set([
-      'src/shared/autonomy.ts',
-      'src/shared/diagnostics.ts',
-      'src/shared/resources.ts'
-    ])
+  it('keeps Chinese display-copy idempotent-skip fallback isolated to site-utils.ts', () => {
     const hits = findMatchingFiles(allSrcFiles, /\.message\.includes\(\s*['"]幂等跳过['"]\s*\)/)
-    const unexpected = hits.filter((file) => !KNOWN_DEBT_FILES.has(file))
-    expect(unexpected, 'Use a structured boolean field instead of branching on Chinese display copy').toEqual([])
+    expect(
+      hits,
+      'Use isIdempotentSkip() from src/shared/site-utils.ts instead of branching on Chinese display copy'
+    ).toEqual(['src/shared/site-utils.ts'])
   })
 
   it('keeps the in-page collectShadowRoots helper single-sourced in dom-scripts.ts', () => {

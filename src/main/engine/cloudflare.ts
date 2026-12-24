@@ -1,6 +1,10 @@
-import type { BrowserWindow, Session } from 'electron'
+import type { Session } from 'electron'
 import { raceWithAbort } from '../../shared/concurrency-utils'
-import { waitForNavigationOrSleep } from './site-executor-utils'
+import {
+  sleep,
+  waitForNavigationOrSleep,
+  type AutomationWindow
+} from './site-executor-utils'
 
 export type CfKind = 'none' | 'js_challenge' | 'turnstile_interactive' | 'region_blocked'
 
@@ -209,7 +213,7 @@ export function getHeaderSignal(webContentsId: number): CfHeaderSignal | undefin
   return headerSignalsByWebContents.get(webContentsId)
 }
 
-export function hasTurnstileChallengeSubframe(win: BrowserWindow): boolean {
+export function hasTurnstileChallengeSubframe(win: AutomationWindow): boolean {
   try {
     const mainFrame = win.webContents.mainFrame
     if (!mainFrame) return false
@@ -223,7 +227,7 @@ export function hasTurnstileChallengeSubframe(win: BrowserWindow): boolean {
   }
 }
 
-async function probeWindowForCf(win: BrowserWindow): Promise<CfDomProbe | null> {
+async function probeWindowForCf(win: AutomationWindow): Promise<CfDomProbe | null> {
   if (win.isDestroyed()) return null
   try {
     const hasTurnstileSubframe = hasTurnstileChallengeSubframe(win)
@@ -296,7 +300,7 @@ async function probeWindowForCf(win: BrowserWindow): Promise<CfDomProbe | null> 
   }
 }
 
-function bringWindowToFront(win: BrowserWindow): void {
+function bringWindowToFront(win: AutomationWindow): void {
   if (win.isDestroyed()) return
   if (win.isMinimized()) win.restore()
   win.show()
@@ -307,24 +311,6 @@ function bringWindowToFront(win: BrowserWindow): void {
       win.setAlwaysOnTop(false)
     }
   }, 450)
-}
-
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new Error('CANCELLED'))
-      return
-    }
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort)
-      resolve()
-    }, ms)
-    const onAbort = (): void => {
-      clearTimeout(timer)
-      reject(new Error('CANCELLED'))
-    }
-    signal?.addEventListener('abort', onAbort, { once: true })
-  })
 }
 
 export interface WaitCfOptions {
@@ -354,7 +340,7 @@ export interface WaitCfResult {
 }
 
 export async function waitForPageReadyAndClearCF(
-  win: BrowserWindow,
+  win: AutomationWindow,
   options: WaitCfOptions
 ): Promise<WaitCfResult> {
   const {

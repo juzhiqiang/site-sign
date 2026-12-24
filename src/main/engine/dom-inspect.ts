@@ -1,4 +1,3 @@
-import type { BrowserWindow } from 'electron'
 import { raceWithAbort } from '../../shared/concurrency-utils'
 import { orderFramesForSelector, parseIframeSelector } from '../../shared/selector-utils'
 import {
@@ -16,7 +15,7 @@ import {
   safeExecuteInFrame,
   type ExecutableFrame
 } from './frame-utils'
-import { sleep } from './site-executor-utils'
+import { sleep, type AutomationWindow } from './site-executor-utils'
 
 export interface PageInspectionResult {
   url: string
@@ -31,7 +30,7 @@ export interface PageInspectionResult {
 }
 
 export async function startTransientTextObserver(
-  win: BrowserWindow,
+  win: AutomationWindow,
   options?: { preserveExisting?: boolean }
 ): Promise<void> {
   if (win.isDestroyed()) return
@@ -306,7 +305,7 @@ function mergePageInspections(
 }
 
 export async function inspectPage(
-  win: BrowserWindow,
+  win: AutomationWindow,
   params: {
     loggedInSelector?: string
     successKeywords: string[]
@@ -363,7 +362,7 @@ export async function inspectPage(
  * interactable subframes when embedded iframes are present.
  */
 export async function inspectPageWithCf(
-  win: BrowserWindow,
+  win: AutomationWindow,
   params: {
     loggedInSelector?: string
     successKeywords: string[]
@@ -490,7 +489,7 @@ export async function inspectPageWithCf(
  * once a target action button, logged-in marker, or login form is already mounted.
  */
 export async function isActionTargetMounted(
-  win: BrowserWindow,
+  win: AutomationWindow,
   params: {
     buttonSelector?: string
     buttonText?: string
@@ -589,7 +588,7 @@ export async function isActionTargetMounted(
  * Gracefully falls back to `sleep(timeoutMs, signal)` for destroyed/mocked windows.
  */
 export async function waitForDomMutationOrTimeout(
-  win: BrowserWindow,
+  win: AutomationWindow,
   timeoutMs: number,
   signal?: AbortSignal
 ): Promise<void> {
@@ -642,7 +641,7 @@ export async function waitForDomMutationOrTimeout(
 }
 
 export async function readRecordedCheckinRequests(
-  win: BrowserWindow
+  win: AutomationWindow
 ): Promise<RecordedCheckinRequest[]> {
   if (!win || win.isDestroyed() || typeof win.webContents?.executeJavaScript !== 'function') {
     return []

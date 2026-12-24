@@ -9,17 +9,20 @@ import type {
 } from '../../shared/types'
 import { clearHeaderSignal, waitForPageReadyAndClearCF } from './cloudflare'
 import { inspectPage } from './dom-helpers'
-import type { RunnerWindowManager } from './runner-window'
-import { navigateWebContents } from './site-executor-utils'
+import {
+  navigateWebContents,
+  type AutomationWindow,
+  type LoginRunnerPort
+} from './site-executor-utils'
 import { performOAuthLogin, performPasswordLogin } from './site-login'
 
 /**
- * Adapts a visible embedded WebContentsView's WebContents into the minimal BrowserWindow
- * surface consumed by `performOAuthLogin`, `performPasswordLogin`, `dom-helpers`, and `cloudflare`.
+ * Adapts a visible embedded WebContentsView's WebContents into the minimal AutomationWindow
+ * host surface consumed by `performOAuthLogin`, `performPasswordLogin`, `dom-helpers`, and `cloudflare`.
  */
-function createEmbeddedWindowAdapter(wc: WebContents): BrowserWindow {
-  const closedListeners = new Map<(...args: unknown[]) => void, () => void>()
-  const adapter = {
+function createEmbeddedWindowAdapter(wc: WebContents): AutomationWindow {
+  const closedListeners = new Map<() => void, () => void>()
+  const adapter: AutomationWindow = {
     webContents: wc,
     isDestroyed: () => wc.isDestroyed(),
     isVisible: () => !wc.isDestroyed(),
@@ -31,7 +34,7 @@ function createEmbeddedWindowAdapter(wc: WebContents): BrowserWindow {
     setAlwaysOnTop: () => {},
     setTitle: () => {},
     loadURL: (url: string) => wc.loadURL(url),
-    once: (event: string, listener: (...args: unknown[]) => void) => {
+    once: (event: 'closed', listener: () => void) => {
       if (event === 'closed') {
         const wrapped = (): void => {
           closedListeners.delete(listener)
@@ -42,7 +45,7 @@ function createEmbeddedWindowAdapter(wc: WebContents): BrowserWindow {
       }
       return adapter
     },
-    removeListener: (event: string, listener: (...args: unknown[]) => void) => {
+    removeListener: (event: 'closed', listener: () => void) => {
       if (event === 'closed') {
         const wrapped = closedListeners.get(listener)
         if (wrapped) {
@@ -53,13 +56,13 @@ function createEmbeddedWindowAdapter(wc: WebContents): BrowserWindow {
       return adapter
     }
   }
-  return adapter as unknown as BrowserWindow
+  return adapter
 }
 
-function createEmbeddedRunnerAdapter(popupWindows: Set<BrowserWindow>): RunnerWindowManager {
-  const runnerAdapter = {
+function createEmbeddedRunnerAdapter(popupWindows: Set<BrowserWindow>): LoginRunnerPort {
+  return {
     async navigate(
-      win: BrowserWindow,
+      win: AutomationWindow,
       url: string,
       timeoutMs: number = 30_000,
       signal?: AbortSignal
@@ -71,7 +74,7 @@ function createEmbeddedRunnerAdapter(popupWindows: Set<BrowserWindow>): RunnerWi
         closedMessage: '浏览标签页已关闭'
       })
     },
-    getActivePopupFor(): BrowserWindow | undefined {
+    getActivePopupFor(): AutomationWindow | undefined {
       for (const popup of popupWindows) {
         if (!popup.isDestroyed()) return popup
       }
@@ -88,7 +91,6 @@ function createEmbeddedRunnerAdapter(popupWindows: Set<BrowserWindow>): RunnerWi
       popupWindows.clear()
     }
   }
-  return runnerAdapter as unknown as RunnerWindowManager
 }
 
 export async function runEmbeddedBrowserAutoLogin(params: {
@@ -159,7 +161,7 @@ export async function runEmbeddedBrowserAutoLogin(params: {
     }
   }
 
-  const waitCf = async (targetWin: BrowserWindow, _stage: string): Promise<void> => {
+  const waitCf = async (targetWin: AutomationWindow, _stage: string): Promise<void> => {
     if (signal.aborted) throw new Error('CANCELLED')
     await waitForPageReadyAndClearCF(targetWin, {
       siteName: effectiveSite.name,

@@ -10,7 +10,7 @@ import type {
 import { formatLocalDate } from './date'
 import { buildRecentDateList } from './health-utils'
 import { readOnlyUrl } from './readonly-query'
-import { formatLedgerKey } from './site-utils'
+import { formatLedgerKey, isIdempotentSkip } from './site-utils'
 import { isRecord } from './validation-utils'
 
 export function validateResourceEdit(value: unknown): asserts value is ResourceEdit {
@@ -91,7 +91,7 @@ export function resourceRows(
   const activity = new Map<string, Activity>()
   for (const run of runs) {
     for (const r of run.results) {
-      if (r.message.includes('幂等跳过')) continue
+      if (isIdempotentSkip(r)) continue
       const id = formatLedgerKey(r.siteId, r.accountId)
       const entry: Activity = activity.get(id) ?? { gains: new Map() }
       activity.set(id, entry)
@@ -132,7 +132,7 @@ export function resourceRows(
       if (
         ledger?.balance?.after !== undefined &&
         (!snapshot || snapshot.at < ledger.updatedAt) &&
-        !ledger.message.includes('幂等跳过')
+        !isIdempotentSkip(ledger)
       )
         snapshot = {
           value: ledger.balance.after,

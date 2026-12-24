@@ -5,12 +5,15 @@ import {
   collectPartitionsFromSites,
   cookieBelongsToSiteHost,
   countConsecutiveSiteFaultDays,
+  formatLedgerKey,
   hasAutoCheckinTarget,
   hasInvalidOAuthClientId,
   isHttpOrHttpsUrl,
+  isIdempotentSkip,
   isSiteAutoCompletedToday,
   isSiteCompletedToday,
   matchesSiteSearch,
+  resolveSameOriginHttpUrl,
   shouldBlockHiddenRunnerResource,
   siteUsesProvider
 } from '../../src/shared/site-utils'
@@ -252,5 +255,26 @@ describe('site-utils multi-account & validation helpers', () => {
     ).toBe(false)
     expect(shouldBlockHiddenRunnerResource('mainFrame', 'https://example.com/checkin')).toBe(false)
     expect(shouldBlockHiddenRunnerResource('image', 'https://example.com/captcha.png')).toBe(false)
+  })
+
+  it('formats ledger keys, checks idempotent skips, and validates same-origin http(s) URLs', () => {
+    expect(formatLedgerKey('site-1')).toBe('site-1')
+    expect(formatLedgerKey('site-1', 'acct-a')).toBe('site-1::acct-a')
+
+    expect(isIdempotentSkip({ skippedIdempotent: true, message: 'done' })).toBe(true)
+    expect(isIdempotentSkip({ skippedIdempotent: false, message: '幂等跳过' })).toBe(false)
+    expect(isIdempotentSkip({ message: '今日已完成签到，按状态账本幂等跳过' })).toBe(true)
+    expect(isIdempotentSkip({ message: '签到成功' })).toBe(false)
+
+    expect(resolveSameOriginHttpUrl('/api/balance', 'https://a.example.com/app')?.href).toBe(
+      'https://a.example.com/api/balance'
+    )
+    expect(resolveSameOriginHttpUrl('https://evil.example.com/api', 'https://a.example.com')).toBe(
+      undefined
+    )
+    expect(
+      resolveSameOriginHttpUrl('https://user:pass@a.example.com/api', 'https://a.example.com')
+    ).toBe(undefined)
+    expect(resolveSameOriginHttpUrl('javascript:alert(1)', 'https://a.example.com')).toBe(undefined)
   })
 })

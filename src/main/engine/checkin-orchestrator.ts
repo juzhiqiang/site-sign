@@ -856,6 +856,7 @@ export class CheckinOrchestrator {
             authType: task.effectiveAuthType,
             status: 'already_signed',
             message: msg,
+            skippedIdempotent: true,
             startedAt: nowIso,
             finishedAt: nowIso,
             durationMs: 0,

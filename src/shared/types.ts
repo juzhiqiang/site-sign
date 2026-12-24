@@ -348,6 +348,8 @@ export interface SiteDailyStatus extends AttemptState {
   balance?: BalanceSnapshot
   siteFault?: SiteFaultInfo
   verification?: VerificationLevel
+  /** True when skipped idempotently because today's ledger already marked the account done */
+  skippedIdempotent?: boolean
 }
 
 export interface SiteRunResult extends AttemptState {
@@ -366,6 +368,8 @@ export interface SiteRunResult extends AttemptState {
   evidence?: FailureEvidence
   siteFault?: SiteFaultInfo
   verification?: VerificationLevel
+  /** True when skipped idempotently because today's ledger already marked the account done */
+  skippedIdempotent?: boolean
   /** True when execution deferred to the manual queue (need_manual) */
   deferredUrl?: string
   deferredPartition?: string
