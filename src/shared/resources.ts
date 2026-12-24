@@ -152,7 +152,9 @@ export function resourceRows(
             ? 'soon'
             : 'later'
       const stale = !!snapshot && formatLocalDate(new Date(snapshot.at)) < days[0]
-      const gains = [...(activityEntry?.gains ?? [])].filter(([, b]) => !b.unit || b.unit === unit)
+      const gains = [...(activityEntry?.gains ?? [])].filter(
+        ([, b]) => (b.unit || undefined) === unit
+      )
       const enabled = site.enabled && (account?.enabled ?? true)
       const status = ledger?.status ?? activityEntry?.last?.status
       const attention =

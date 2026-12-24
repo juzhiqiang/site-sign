@@ -113,6 +113,8 @@ describe('account resources', () => {
       run('2026-12-24', 'a', 500, 50, '元', '幂等跳过')
     ]
     const rows = resourceRows([site], [...runs, ...runs], {}, '2026-12-24')
+    const unknown = run('2026-12-22', 'a', 30, 30, '')
+    expect(resourceRows([site], [...runs, unknown], {}, '2026-12-24')[0].week).toBe(3)
     expect(rows[0]).toMatchObject({ value: 3, today: 2, week: 3, low: true, expiry: 'soon' })
     expect(rows[1]).toMatchObject({ value: 100, today: 4, week: 4, low: false })
     expect(resourceTotals(rows)).toEqual([
