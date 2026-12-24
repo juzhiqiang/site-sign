@@ -15,6 +15,7 @@ import type {
   LiveProgressEvent,
   PromptItem,
   PromptUpsertInput,
+  ResourceEdit,
   RunRecord,
   SelectorHighlightResult,
   SiteConfig,
@@ -24,6 +25,8 @@ import type {
 
 export const IPC_CHANNELS = {
   GET_SNAPSHOT: 'sitesign:get-snapshot',
+  EDIT_RESOURCE: 'sitesign:edit-resource',
+  REFRESH_RESOURCE: 'sitesign:refresh-resource',
   UPSERT_SITE: 'sitesign:upsert-site',
   DELETE_SITE: 'sitesign:delete-site',
   UPSERT_PROMPT: 'sitesign:upsert-prompt',
@@ -87,6 +90,12 @@ export const IPC_CHANNELS = {
 
 export interface SiteSignApi {
   getSnapshot(): Promise<AppSnapshot>
+  editResource(
+    siteId: string,
+    accountId: string | undefined,
+    edit: ResourceEdit
+  ): Promise<SiteConfig>
+  refreshResource(siteId: string, accountId?: string): Promise<SiteConfig>
   upsertSite(input: SiteUpsertInput): Promise<SiteConfig>
   deleteSite(siteId: string): Promise<void>
   upsertPrompt(input: PromptUpsertInput): Promise<PromptItem>

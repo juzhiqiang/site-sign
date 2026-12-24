@@ -1,3 +1,4 @@
+import { isResourceProfile } from '../../shared/resources'
 import { parseBackup } from '../../shared/backup-utils'
 import { isHttpOrHttpsUrl } from '../../shared/site-utils'
 import { sanitizeTemplateSource } from '../../shared/template-utils'
@@ -178,6 +179,7 @@ export function parseRepositoryBackup(jsonText: string): ReturnType<typeof parse
 function isStoredAccount(value: unknown): boolean {
   return (
     isRecord(value) &&
+    optional(value, 'resource', isResourceProfile) &&
     textFields(value, ['id', 'label', 'authType']) &&
     authTypes.has(value.authType as string) &&
     isBoolean(value.enabled) &&
@@ -249,6 +251,7 @@ function isStoredSite(value: unknown): boolean {
   )
     return false
   return (
+    optional(value, 'resource', isResourceProfile) &&
     optional(value, 'trial', isStoredTrial) &&
     optional(value.checkinRule, 'statusQuery', isStoredQuery) &&
     optional(

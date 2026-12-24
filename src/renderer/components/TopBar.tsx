@@ -2,7 +2,7 @@ import { memo } from 'react'
 import { Moon, Play, Plus, Square, Sun } from 'lucide-react'
 import type { ActiveRunState } from '../../shared/types'
 
-export type AppView = 'sites' | 'prompts' | 'logs' | 'settings' | 'browser'
+export type AppView = 'resources' | 'sites' | 'prompts' | 'logs' | 'settings' | 'browser'
 export type ThemePreference = 'system' | 'light' | 'dark'
 
 interface TopBarProps {

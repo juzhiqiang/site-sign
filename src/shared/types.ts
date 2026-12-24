@@ -42,7 +42,21 @@ export interface LoginRule {
 }
 
 /** Per-account entry for multi-account execution on a single site (sites x accounts) */
+export interface ResourceEdit {
+  label?: string
+  unit?: string
+  expiresOn?: string
+  low?: number
+  /** Omit to retain the existing observation. Null removes the manual observation. */
+  amount?: number | null
+}
+
+export interface ResourceProfile extends Omit<ResourceEdit, 'amount'> {
+  observation?: { value: number; at: string; source: 'manual' | 'query'; unit?: string }
+}
+
 export interface SiteAccount {
+  resource?: ResourceProfile
   id: string
   label: string
   authType: AuthType
@@ -58,7 +72,10 @@ export interface SiteAccount {
   oauthButtonText?: string
 }
 
-export type SiteAccountInput = Omit<SiteAccount, 'id' | 'encryptedPassword' | 'hasPassword'> & {
+export type SiteAccountInput = Omit<
+  SiteAccount,
+  'resource' | 'id' | 'encryptedPassword' | 'hasPassword'
+> & {
   id?: string
   password?: string
   clearPassword?: boolean
@@ -195,6 +212,7 @@ export interface CheckinTrial {
   steps: Extract<RecipeStep, { type: 'click' }>[]
 }
 export interface SiteConfig {
+  resource?: ResourceProfile
   trial?: CheckinTrial
   previousRule?: Pick<SiteConfig, 'checkinRule' | 'steps' | 'verify' | 'checkinUrl'>
   id: string

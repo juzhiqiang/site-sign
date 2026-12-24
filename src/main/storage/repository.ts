@@ -1,4 +1,5 @@
 import crypto from 'crypto'
+import { validateResourceEdit } from '../../shared/resources'
 import path from 'path'
 import { redactSecrets } from '../../shared/backup-utils'
 import { formatLocalDate } from '../../shared/date'
@@ -18,6 +19,8 @@ import {
   type ManualQueueItem,
   type PromptItem,
   type PromptUpsertInput,
+  type ResourceEdit,
+  type ResourceProfile,
   type RunRecord,
   type RunRecoveryState,
   type SiteConfig,
@@ -310,6 +313,11 @@ export class AppRepository {
             }
             return {
               id: acctId,
+              resource:
+                existing?.siteUrl === trimmedSiteUrl &&
+                prev?.username === (a.username?.trim() || undefined)
+                  ? prev?.resource
+                  : undefined,
               label: a.label.trim(),
               authType: a.authType,
               partition: a.partition?.trim() || undefined,
@@ -324,6 +332,12 @@ export class AppRepository {
 
     return {
       id: existing?.id ?? crypto.randomUUID(),
+      resource:
+        existing?.siteUrl === trimmedSiteUrl &&
+        existing.loginRule.username === restLoginRule.username &&
+        !input.accounts?.length
+          ? existing.resource
+          : undefined,
       name: input.name.trim(),
       siteUrl: trimmedSiteUrl,
       loginUrl: trimmedLoginUrl,
@@ -366,6 +380,46 @@ export class AppRepository {
       createdAt: existing?.createdAt ?? now,
       updatedAt: now
     }
+  }
+
+  editResource(
+    siteId: string,
+    accountId: string | undefined,
+    edit: ResourceEdit,
+    source: 'manual' | 'query' = 'manual'
+  ): SiteConfig {
+    validateResourceEdit(edit)
+    const site = this.sites.find((s) => s.id === siteId)
+    if (!site) throw new Error('站点不存在')
+    const account = site.accounts?.find((a) => a.id === accountId)
+    if (site.accounts?.length ? !account : accountId !== undefined)
+      throw new Error('请指定正确账号')
+    const previous = (account ?? site).resource
+    const unit = edit.unit?.trim() || site.verify?.unitLabel?.trim() || undefined
+    const resource: ResourceProfile = {
+      label: edit.label?.trim() || undefined,
+      low: edit.low,
+      expiresOn: edit.expiresOn,
+      unit,
+      observation:
+        edit.amount === undefined
+          ? previous?.observation
+          : edit.amount === null
+            ? undefined
+            : {
+                source,
+                unit,
+                value: edit.amount,
+                at: new Date().toISOString()
+              }
+    }
+    const saved = account
+      ? { ...site, accounts: site.accounts!.map((a) => (a === account ? { ...a, resource } : a)) }
+      : { ...site, resource }
+    const next = this.sites.map((s) => (s === site ? saved : s))
+    writeJsonAtomic(this.sitesPath, next, false, true)
+    this.sites = next
+    return this.sanitizeSiteForRenderer(saved)
   }
 
   upsertSite(

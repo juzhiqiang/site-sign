@@ -575,4 +575,92 @@ test.describe('Maintenance and IPC boundaries', () => {
       server.close()
     }
   })
+
+  test('resource center isolates accounts, reloads alerts and refreshes only a configured GET', async () => {
+    const calls: string[] = []
+    const server = http.createServer((req, res) => {
+      calls.push(req.method + ' ' + req.url)
+      res.setHeader('Content-Type', 'application/json')
+      res.end('{"balance":42}')
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
+      const id = await page.evaluate(async (siteUrl) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        return (
+          await api.upsertSite({
+            name: '资源演示',
+            siteUrl,
+            enabled: true,
+            authType: 'password',
+            loginRule: {},
+            accounts: ['a', 'b'].map((key) => ({
+              id: key,
+              label: key,
+              enabled: true,
+              authType: 'password'
+            })),
+            verify: {
+              enabled: true,
+              mode: 'fetch_json',
+              url: '/balance',
+              jsonPath: 'balance',
+              unitLabel: '积分'
+            },
+            checkinRule: {
+              mode: 'fetch',
+              fetchUrl: '/sign',
+              successKeywords: [],
+              alreadySignedKeywords: []
+            }
+          })
+        ).id
+      }, origin)
+      await page.reload()
+      await page.getByTestId('tab-resources').click()
+      const a = page.getByTestId('resource-' + id + '::a'),
+        b = page.getByTestId('resource-' + id + '::b')
+      await a.getByLabel('编辑资源').click()
+      await a.getByLabel('资源用途').fill('翻译')
+      await a.getByLabel('手动登记余额').fill('0')
+      await a.getByLabel('余额预警线').fill('5')
+      await a.getByText('保存资源').click()
+      await expect(a).toContainText('余额不足')
+      await page.reload()
+      await page.getByTestId('tab-resources').click()
+      await expect(a).toContainText('0 积分')
+      await expect(b).toContainText('余额未记录')
+      await page.getByLabel('搜索资源').fill('翻译')
+      await expect(b).toBeHidden()
+      expect(calls).toEqual([])
+      await a.getByText('刷新余额').click()
+      await expect(a).toContainText('42 积分')
+      await expect(a).not.toContainText('余额不足')
+      expect(calls).toEqual(['GET /balance'])
+      const snap = await page.evaluate(async () =>
+        (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi.getSnapshot()
+      )
+      expect(snap.runs).toEqual([])
+      expect(snap.dailyStatus).toEqual({})
+      for (const theme of [0, 1]) {
+        if (theme) await page.getByTestId('btn-theme-toggle').click()
+        await app.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()[0].setContentSize(960, 640)
+        )
+        await expect
+          .poll(() =>
+            page.evaluate(
+              () =>
+                document.documentElement.scrollWidth <= innerWidth &&
+                document.querySelector('.resource-list')!.scrollWidth <=
+                  document.querySelector('.resource-list')!.clientWidth
+            )
+          )
+          .toBe(true)
+      }
+    } finally {
+      server.close()
+    }
+  })
 })

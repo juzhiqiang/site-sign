@@ -1,3 +1,4 @@
+import { validateResourceEdit } from '../../shared/resources'
 import { IPC_CHANNELS } from '../../shared/ipc'
 import { isHttpOrHttpsUrl } from '../../shared/site-utils'
 import {
@@ -21,6 +22,16 @@ export function validateIpcArguments(channel: string, args: unknown[]): void {
   }
   const ids = (v: unknown): boolean => Array.isArray(v) && v.length <= 2000 && v.every(id)
   switch (channel) {
+    case IPC_CHANNELS.EDIT_RESOURCE:
+    case IPC_CHANNELS.REFRESH_RESOURCE:
+      if (
+        !id(first) ||
+        (second !== undefined && !id(second)) ||
+        args.length !== (channel === IPC_CHANNELS.EDIT_RESOURCE ? 3 : 2)
+      )
+        fail()
+      if (channel === IPC_CHANNELS.EDIT_RESOURCE) validateResourceEdit(args[2])
+      break
     case IPC_CHANNELS.DEBUG_CLICK:
       if (
         !id(first) ||

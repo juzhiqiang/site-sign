@@ -1,0 +1,132 @@
+.resource-view {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+.resource-summary,
+.resource-form,
+.resource-line {
+  display: grid;
+  gap: 14px;
+  align-items: center;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.resource-summary > div,
+.resource-list {
+  background: var(--surface-card);
+  border: 1px solid var(--border-hairline);
+  border-radius: 14px;
+  box-shadow: var(--shadow-card);
+}
+.resource-summary > div {
+  padding: 16px 20px;
+  align-self: stretch;
+}
+.resource-summary strong {
+  display: block;
+  font-size: 20px;
+  line-height: 1.4;
+  color: var(--text-primary);
+  margin-top: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.resource-toolbar,
+.resource-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.resource-toolbar {
+  margin: 18px 0;
+  gap: 10px;
+}
+.resource-toolbar .text-input {
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+}
+.resource-toolbar input.text-input {
+  flex: 1 1 200px;
+}
+.resource-toolbar button[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent-link);
+}
+.resource-item {
+  padding: 16px 18px;
+}
+.resource-item + .resource-item {
+  border-top: 1px solid var(--border-divider);
+}
+.resource-line {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.1fr) minmax(0, 0.86fr) minmax(150px, 0.85fr);
+}
+.resource-line > div:not(.resource-actions) {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  min-width: 0;
+}
+.resource-line .resource-actions {
+  justify-content: flex-end;
+}
+.resource-line strong {
+  font-size: 15px;
+  color: var(--text-primary);
+}
+.resource-line b {
+  color: var(--status-warn-fg);
+  font-weight: 550;
+}
+.resource-line .status-cell {
+  white-space: normal;
+  font-size: 13px;
+}
+.resource-form {
+  padding: 16px;
+  background: var(--surface-card-alt);
+  border-radius: 12px;
+  margin-top: 12px;
+  align-items: end;
+}
+.resource-form > label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.resource-form .text-input {
+  width: 100%;
+  min-width: 0;
+}
+.resource-note {
+  grid-column: 1/-1;
+  line-height: 1.65;
+  color: var(--text-secondary);
+}
+.resource-note label {
+  margin-right: 16px;
+}
+.resource-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 50px 15px;
+}
+@media (max-width: 930px) {
+  .resource-line,
+  .resource-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .resource-summary {
+    gap: 8px;
+  }
+  .resource-summary > div {
+    padding: 12px;
+  }
+  .resource-summary strong {
+    font-size: 16px;
+  }
+}

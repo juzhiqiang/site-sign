@@ -219,25 +219,38 @@ export function useAppStore() {
     }
   }, [refreshSnapshot])
 
-  const upsertSite = useCallback(async (input: SiteUpsertInput) => {
-    setError(null)
-    try {
-      const site = await window.siteSignApi.upsertSite(input)
-      setSnapshot((prev) =>
-        prev
-          ? {
-              ...prev,
-              sites: prev.sites.some((s) => s.id === site.id)
-                ? prev.sites.map((s) => (s.id === site.id ? site : s))
-                : [...prev.sites, site]
-            }
-          : prev
-      )
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-      throw err
-    }
+  const acceptSite = useCallback((site: AppSnapshot['sites'][number]) => {
+    setSnapshot((prev) =>
+      prev
+        ? {
+            ...prev,
+            sites: prev.sites.some((s) => s.id === site.id)
+              ? prev.sites.map((s) => (s.id === site.id ? site : s))
+              : [...prev.sites, site]
+          }
+        : prev
+    )
   }, [])
+  const saveSite = useCallback(
+    async (input: SiteUpsertInput) => {
+      setError(null)
+      try {
+        const site = await window.siteSignApi.upsertSite(input)
+        acceptSite(site)
+        return site
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+        throw err
+      }
+    },
+    [acceptSite]
+  )
+  const upsertSite = useCallback(
+    async (input: SiteUpsertInput) => {
+      await saveSite(input)
+    },
+    [saveSite]
+  )
 
   const deleteSite = useCallback(
     async (siteId: string) => {
@@ -580,6 +593,8 @@ export function useAppStore() {
     runPending,
     refreshSnapshot,
     upsertSite,
+    saveSite,
+    acceptSite,
     deleteSite,
     upsertPrompt,
     deletePrompt,

@@ -35,6 +35,9 @@ import { appendRecordedStepsToSite, applyPickedElementToSite } from './utils/sit
 const EmbeddedBrowserView = lazy(() =>
   import('./components/EmbeddedBrowserView').then((m) => ({ default: m.EmbeddedBrowserView }))
 )
+const ResourceCenter = lazy(() =>
+  import('./components/resources/ResourceCenter').then((m) => ({ default: m.ResourceCenter }))
+)
 const LogsView = lazy(() =>
   import('./components/logs/LogsView').then((m) => ({ default: m.LogsView }))
 )
@@ -495,15 +498,17 @@ export function App() {
   }
 
   const viewTitle =
-    activeView === 'sites'
-      ? '站点签到列表'
-      : activeView === 'prompts'
-        ? 'AI 提示词库'
-        : activeView === 'logs'
-          ? '执行日志与历史批次'
-          : activeView === 'settings'
-            ? '定时与系统设置'
-            : snapshot.embeddedBrowser.siteName || '内置浏览'
+    activeView === 'resources'
+      ? '资源中心'
+      : activeView === 'sites'
+        ? '站点签到列表'
+        : activeView === 'prompts'
+          ? 'AI 提示词库'
+          : activeView === 'logs'
+            ? '执行日志与历史批次'
+            : activeView === 'settings'
+              ? '定时与系统设置'
+              : snapshot.embeddedBrowser.siteName || '内置浏览'
 
   const viewSubtitle =
     activeView === 'sites'
@@ -615,6 +620,14 @@ export function App() {
         />
 
         <Suspense fallback={null}>
+          {activeView === 'resources' && (
+            <ResourceCenter
+              snapshot={snapshot}
+              open={handleOpenSiteEmbedded}
+              edit={handleOpenEditSite}
+              changed={store.acceptSite}
+            />
+          )}
           {activeView === 'browser' && snapshot.embeddedBrowser.open && (
             <EmbeddedBrowserView
               repair={

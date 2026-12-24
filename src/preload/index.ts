@@ -4,6 +4,10 @@ import type { LiveProgressEvent } from '../shared/types'
 
 const api: SiteSignApi = {
   getSnapshot: () => ipcRenderer.invoke(IPC_CHANNELS.GET_SNAPSHOT),
+  editResource: (siteId, accountId, edit) =>
+    ipcRenderer.invoke(IPC_CHANNELS.EDIT_RESOURCE, siteId, accountId, edit),
+  refreshResource: (siteId, accountId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.REFRESH_RESOURCE, siteId, accountId),
   upsertSite: (input) => ipcRenderer.invoke(IPC_CHANNELS.UPSERT_SITE, input),
   deleteSite: (siteId) => ipcRenderer.invoke(IPC_CHANNELS.DELETE_SITE, siteId),
   upsertPrompt: (input) => ipcRenderer.invoke(IPC_CHANNELS.UPSERT_PROMPT, input),

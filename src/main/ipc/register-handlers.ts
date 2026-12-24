@@ -1,4 +1,8 @@
 import { requiresReconciliation } from '../engine/retry-policy'
+import { balanceQuery } from '../../shared/resources'
+import { getPartitionForSite } from '../../shared/session-utils'
+import { getConfiguredBrowserSession } from '../session/browser-session'
+import { readBalanceDirectHttp } from '../engine/balance-verifier'
 import { app, ipcMain } from 'electron'
 import { formatLocalDate, getNextScheduledTime } from '../../shared/date'
 import { IPC_CHANNELS } from '../../shared/ipc'
@@ -11,6 +15,7 @@ import type {
   IdentityProvider,
   LiveProgressEvent,
   PromptUpsertInput,
+  ResourceEdit,
   SiteUpsertInput
 } from '../../shared/types'
 import { isTrustedSender, validateIpcArguments } from './validation'
@@ -84,6 +89,46 @@ export function registerIpcHandlers(deps: {
   }
 
   handle(IPC_CHANNELS.GET_SNAPSHOT, () => buildSnapshot())
+
+  handle(
+    IPC_CHANNELS.EDIT_RESOURCE,
+    (_e, siteId: string, accountId: string | undefined, edit: ResourceEdit) =>
+      repo.editResource(siteId, accountId, edit)
+  )
+  let refreshingResource = false
+  handle(IPC_CHANNELS.REFRESH_RESOURCE, async (_e, siteId: string, accountId?: string) => {
+    if (orchestrator.isRunning() || refreshingResource) throw new Error('请等待当前任务完成')
+    const site = repo.getSitesReadonly().find((s) => s.id === siteId)
+    const account = site?.accounts?.find((a) => a.id === accountId)
+    if (!site?.enabled || (site.accounts?.length ? !account?.enabled : accountId !== undefined))
+      throw new Error('站点或账号不可用')
+    const key = accountId ? siteId + '::' + accountId : siteId
+    const rule = balanceQuery(site, repo.getLearnedFastPath(key))
+    if (!rule) throw new Error('请先配置同源只读余额 GET 接口')
+    refreshingResource = true
+    try {
+      const amount = await readBalanceDirectHttp(
+        getConfiguredBrowserSession(getPartitionForSite(site, account)),
+        site.siteUrl,
+        rule,
+        repo.getCachedNewApiUserId(key),
+        undefined,
+        6000
+      )
+      if (amount === undefined) throw new Error('未读到余额，请检查接口与登录状态')
+      if (orchestrator.isRunning() || repo.getSitesReadonly().find((s) => s.id === siteId) !== site)
+        throw new Error('站点状态已变化，请重新刷新')
+      const { label, unit, expiresOn, low } = (account ?? site).resource ?? {}
+      return repo.editResource(
+        siteId,
+        accountId,
+        { label, unit: rule.unitLabel || unit, expiresOn, low, amount },
+        'query'
+      )
+    } finally {
+      refreshingResource = false
+    }
+  })
 
   handle(IPC_CHANNELS.UPSERT_SITE, async (_e, input: SiteUpsertInput) => {
     const saved = await repo.upsertSiteAsync(input)
