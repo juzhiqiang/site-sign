@@ -12,7 +12,11 @@ import { withRequestDeadline } from './dom-helpers'
 export interface RecipeRuntimePort {
   goto(url: string, waitCf: boolean): Promise<void>
   wait(ms: number): Promise<void>
-  click(selector?: string, text?: string): Promise<{ clicked: boolean; matchedLabel?: string }>
+  click(
+    selector?: string,
+    text?: string,
+    alternatives?: string[]
+  ): Promise<{ clicked: boolean; ambiguous?: boolean; matchedLabel?: string }>
   fill(selector: string, value: string): Promise<{ filled: boolean; error?: string }>
   extractText?(
     selector: string,
@@ -35,9 +39,24 @@ export interface RecipeRuntimePort {
 }
 
 export interface RecipeRunOutcome {
-  status: 'success' | 'already_signed' | 'auth_required' | 'failed' | 'unverified'
+  status: 'need_manual' | 'success' | 'already_signed' | 'auth_required' | 'failed' | 'unverified'
   message: string
   verification?: VerificationLevel
+}
+
+async function waitForClick(
+  step: Extract<RecipeStep, { type: 'click' }>,
+  runtime: Pick<RecipeRuntimePort, 'click' | 'wait'>,
+  signal?: AbortSignal
+) {
+  const deadline = Date.now() + 6000
+  for (let i = 0; ; i++) {
+    if (signal?.aborted) throw new Error('CANCELLED')
+    const hit = await runtime.click(step.selector, step.text, step.alternatives)
+    const remaining = deadline - Date.now()
+    if (hit.clicked || hit.ambiguous || step.optional || remaining <= 0 || i >= 24) return hit
+    await runtime.wait(Math.min(250, remaining))
+  }
 }
 
 export async function runRecipeSteps(
@@ -64,6 +83,42 @@ export async function runRecipeSteps(
   let lastMessage = '已完成自定义步骤链'
   let lastFetchBody = ''
   let confirmed = false
+  let baseline: string | undefined
+  const freshText = async () => {
+    const text = await runtime.readBodyText()
+    if (baseline === undefined) return text
+    const counts = new Map<string, number>()
+    for (const line of baseline.split(/\n/)) counts.set(line, (counts.get(line) ?? 0) + 1)
+    return text
+      .split(/\n/)
+      .filter((line) => {
+        const n = counts.get(line) ?? 0
+        if (!n) return true
+        counts.set(line, n - 1)
+        return false
+      })
+      .join('\n')
+  }
+  async function feedback(keywords?: string[]) {
+    const end = Date.now() + 3000
+    for (let i = 0; ; i++) {
+      if (options.signal?.aborted) throw new Error('CANCELLED')
+      const text = await freshText()
+      if (
+        baseline === undefined ||
+        confirmed ||
+        lastFetchBody ||
+        !keywords?.length ||
+        i >= 12 ||
+        Date.now() >= end ||
+        [...keywords, ...(options.failureKeywords ?? [])].some(
+          (k) => k && text.toLowerCase().includes(k.toLowerCase())
+        )
+      )
+        return text
+      await runtime.wait(250)
+    }
+  }
   const vars: Record<string, string> = {}
 
   const interpolate = (template: string): string =>
@@ -95,7 +150,23 @@ export async function runRecipeSteps(
         break
       }
       case 'click': {
-        const res = await runtime.click(step.selector, step.text)
+        if (step.signedSelector && runtime.extractText) {
+          const marker = await runtime.extractText(step.signedSelector)
+          if (
+            marker.found &&
+            options.alreadySignedKeywords?.some((k) => k.trim() && k.trim() === marker.text?.trim())
+          )
+            return {
+              status: 'already_signed',
+              verification: 'action_verified',
+              message: label + ' 今日已签'
+            }
+        }
+        const before = await runtime.readBodyText()
+        const res = await waitForClick(step, runtime, options.signal)
+        if (res.ambiguous)
+          return { status: 'need_manual', message: label + ' 多个候选目标，请手动确认' }
+        if (res.clicked) baseline = before
         if (!res.clicked) {
           if (step.optional) {
             runtime.log('info', 'checking_in', `${label} 可选按钮未出现，已跳过`)
@@ -206,7 +277,7 @@ export async function runRecipeSteps(
         break
       }
       case 'assert_text': {
-        const text = `${await runtime.readBodyText()}\n${lastFetchBody}`.toLowerCase()
+        const text = `${await feedback(step.keywords)}\n${lastFetchBody}`.toLowerCase()
         const failure = evaluateCheckinResponse(
           { ok: true, status: 200, bodyText: text },
           {
@@ -217,7 +288,7 @@ export async function runRecipeSteps(
         const matched = step.keywords.find((k) => k && text.includes(k.toLowerCase()))
         if (!matched) {
           return {
-            status: 'failed',
+            status: baseline !== undefined ? 'unverified' : 'failed',
             message: `${label} 未命中预期关键词 (${step.keywords.join(', ')})`
           }
         }
@@ -230,7 +301,10 @@ export async function runRecipeSteps(
     if (options.signal?.aborted) throw new Error('CANCELLED')
   }
 
-  const bodyText = await runtime.readBodyText()
+  const bodyText = await feedback([
+    ...(options.successKeywords ?? []),
+    ...(options.alreadySignedKeywords ?? [])
+  ])
   if (options.signal?.aborted) throw new Error('CANCELLED')
   const final = evaluateCheckinResponse(
     { ok: true, status: 200, bodyText },
@@ -283,7 +357,8 @@ export async function runPreLoginSteps(
         break
       }
       case 'click': {
-        const res = await runtime.click(step.selector, step.text)
+        const res = await waitForClick(step, runtime, options.signal)
+        if (res.ambiguous) return { ok: false, error: label + ' 多个候选目标，请手动确认' }
         if (!res.clicked) {
           if (step.optional) {
             runtime.log('info', 'logging_in', `${label} 可选元素未出现，已跳过`)

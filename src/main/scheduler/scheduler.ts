@@ -70,6 +70,7 @@ export class CheckinScheduler {
   private startupTimer: NodeJS.Timeout | null = null
   private ticking = false
   private failures = new Map<string, { count: number; retryAfter: number }>()
+  private readonly onIdle?: () => Promise<unknown>
   private readonly getContext: () => {
     settings: AppSettings
     sites: readonly SiteConfig[]
@@ -81,6 +82,7 @@ export class CheckinScheduler {
   private readonly onTrigger: (trigger: 'scheduled' | 'catchup') => Promise<void>
 
   constructor(params: {
+    onIdle?: () => Promise<unknown>
     getContext: () => {
       settings: AppSettings
       sites: readonly SiteConfig[]
@@ -91,6 +93,7 @@ export class CheckinScheduler {
     markTriggeredKey: (key: string) => void
     onTrigger: (trigger: 'scheduled' | 'catchup') => Promise<void>
   }) {
+    this.onIdle = params.onIdle
     this.getContext = params.getContext
     this.hasTriggeredKey = params.hasTriggeredKey
     this.markTriggeredKey = params.markTriggeredKey
@@ -136,6 +139,15 @@ export class CheckinScheduler {
       allowCatchUp: allowCatchUp || ctx.settings.catchUpMissedSchedule
     })
 
+    if (!decision.shouldTrigger && this.onIdle) {
+      this.ticking = true
+      try {
+        await this.onIdle()
+      } finally {
+        this.ticking = false
+      }
+      return
+    }
     if (decision.shouldTrigger && decision.scheduleKey && decision.triggerType) {
       const failed = this.failures.get(decision.scheduleKey)
       if (failed && (failed.count >= 3 || failed.retryAfter > Date.now())) return

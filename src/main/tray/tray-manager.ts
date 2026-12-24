@@ -1,3 +1,4 @@
+import { notificationSummary } from '../../shared/autonomy'
 import { Menu, Notification, Tray } from 'electron'
 import { isSiteCompletedToday } from '../../shared/site-utils'
 import type {
@@ -131,7 +132,11 @@ export class TrayManager {
     )
   }
 
-  notifyAuthExpired(settings: AppSettings, providers: IdentityProvider[], skippedCount: number): void {
+  notifyAuthExpired(
+    settings: AppSettings,
+    providers: IdentityProvider[],
+    skippedCount: number
+  ): void {
     if (!settings.notifyOnAttention || !Notification.isSupported()) return
     const names = providers.map((p) => (p === 'linuxdo' ? 'Linux.do' : 'GitHub')).join('、')
     this.showNotification(
@@ -170,18 +175,17 @@ export class TrayManager {
   }
 
   notifyRunComplete(settings: AppSettings, run: RunRecord): void {
-    if (!settings.notifyOnComplete || !Notification.isSupported() || run.results.length === 0) return
-    const ok = run.results.filter((r) => r.status === 'success' || r.status === 'already_signed').length
-    const authBlocked = run.results.filter((r) => r.status === 'auth_required').length
-    const failed = run.results.filter((r) => r.status === 'failed').length
-
-    const parts = [`成功 ${ok}`]
-    if (authBlocked > 0) parts.push(`待登录跳过 ${authBlocked}`)
-    if (failed > 0) parts.push(`失败 ${failed}`)
-
+    if (!Notification.isSupported() || run.results.length === 0) return
+    const summary = notificationSummary(run.results)
+    if (
+      settings.notifyExceptionsOnly
+        ? summary.completed === run.results.length
+        : !settings.notifyOnComplete
+    )
+      return
     this.showNotification(
-      'SiteSign 签到批次完成',
-      `本次共处理 ${run.results.length} 个站点：${parts.join('，')}。`,
+      `签到完成 ${summary.completed}/${run.results.length} 个账号`,
+      summary.text,
       () => this.callbacks.onShowMainWindow()
     )
   }

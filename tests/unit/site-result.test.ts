@@ -97,6 +97,39 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe('site response confidence and no duplicate submission', () => {
+  it('uses only the configured same-origin status GET after an uncertain submission', async () => {
+    mocks.fetch.mockResolvedValue(new Response('{"data":{"today":true}}'))
+    const { ctx, executor, runner } = setup({
+      checkinRule: {
+        mode: 'click',
+        successKeywords: [],
+        alreadySignedKeywords: [],
+        statusQuery: { url: '/status', jsonPath: 'data.today', equals: true }
+      }
+    })
+    ctx.recoveryOnly = true
+    expect(await executor.executeAutoSite(ctx)).toMatchObject({
+      status: 'already_signed',
+      verification: 'action_verified'
+    })
+    expect(mocks.fetch).toHaveBeenCalledWith(
+      'https://example.test/status',
+      expect.objectContaining({ method: 'GET', redirect: 'error' })
+    )
+    expect(runner.acquireWindow).not.toHaveBeenCalled()
+  })
+  it('never retries a click that throws after dispatch', async () => {
+    mocks.click.mockRejectedValueOnce(new Error('net::ERR_CONNECTION_RESET'))
+    const { ctx, executor } = setup({
+      checkinRule: { mode: 'steps', successKeywords: [], alreadySignedKeywords: [] },
+      steps: [{ type: 'click', text: '签到' }]
+    })
+    expect(await executor.executeAutoSite(ctx)).toMatchObject({
+      status: 'interrupted',
+      submitted: true
+    })
+    expect(mocks.click).toHaveBeenCalledTimes(1)
+  })
   it.each([
     {
       name: 'logs in before replay when the page only shows a login entry',
@@ -139,7 +172,7 @@ describe('site response confidence and no duplicate submission', () => {
       url: 'https://example.test',
       hasPasswordInput: false,
       hasLoggedInSelector: Boolean(loggedInSelector),
-      bodyText: loggedIn ? '签到成功' : ''
+      bodyText: loggedIn && mocks.click.mock.calls.length ? '签到成功' : ''
     }))
     const { ctx, executor } = setup({
       authType: 'password',
@@ -153,7 +186,12 @@ describe('site response confidence and no duplicate submission', () => {
 
     expect(await executor.executeAutoSite(ctx)).toMatchObject({ status: 'success' })
     expect(mocks.passwordLogin).toHaveBeenCalledTimes(expectedLogins)
-    expect(mocks.click).toHaveBeenCalledExactlyOnceWith(expect.anything(), '#checkin', undefined)
+    expect(mocks.click).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      '#checkin',
+      undefined,
+      expect.objectContaining({ strict: true })
+    )
     if (explicitLogin || loggedInSelector) expect(mocks.loginTrigger).not.toHaveBeenCalled()
   })
 
@@ -210,7 +248,9 @@ describe('site response confidence and no duplicate submission', () => {
         status: 'unverified',
         verification: 'passive_unverified'
       })
-      expect(mocks.fetch.mock.calls.map((call) => call[1].method)).toEqual(['GET', 'POST', 'GET'])
+      expect(mocks.fetch.mock.calls.map((call) => call[1].method)).toEqual(
+        before === undefined ? ['GET', 'POST', 'GET'] : ['GET', 'POST', 'GET', 'GET']
+      )
       expect(runner.acquireWindow).not.toHaveBeenCalled()
     }
   )

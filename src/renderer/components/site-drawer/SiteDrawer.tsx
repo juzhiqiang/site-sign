@@ -267,7 +267,9 @@ function SiteDrawerForm({
   const dryRunMeta = dryRunResult
     ? getSiteStatusMeta(dryRunResult.status, dryRunResult.siteFault)
     : null
-  const dryRunVerify = dryRunResult ? getVerificationBadge(dryRunResult.verification) : null
+  const dryRunVerify = dryRunResult
+    ? getVerificationBadge(dryRunResult.verification, dryRunResult.status)
+    : null
   const canDryRun = Boolean(onDryRun) && form.authType !== 'manual'
 
   return (
@@ -369,7 +371,9 @@ function SiteDrawerForm({
           <details className="advanced-disclosure" data-testid="drawer-linked-prompts">
             <summary className="advanced-summary">
               <span>关联提示词 ({linkedPrompts.length})</span>
-              <span className="field-hint">可一键复制给 AI 工具，或前往左侧「提示词库」统一管理</span>
+              <span className="field-hint">
+                可一键复制给 AI 工具，或前往左侧「提示词库」统一管理
+              </span>
             </summary>
             <div className="advanced-body">
               {linkedPrompts.length === 0 ? (
@@ -703,8 +707,5 @@ function SiteDrawerInner({
 
 export const SiteDrawer = memo(
   SiteDrawerInner,
-  (prev, next) =>
-    !prev.open &&
-    !next.open &&
-    prev.sessionKey === next.sessionKey
+  (prev, next) => !prev.open && !next.open && prev.sessionKey === next.sessionKey
 )

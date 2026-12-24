@@ -1,11 +1,6 @@
 import { clipboard, type BrowserWindow } from 'electron'
 import { hasInvalidOAuthClientId } from '../../shared/site-utils'
-import type {
-  IdentityProvider,
-  SiteConfig,
-  SiteRunStatus,
-  StepLogEntry
-} from '../../shared/types'
+import type { IdentityProvider, SiteConfig, SiteRunStatus, StepLogEntry } from '../../shared/types'
 import {
   checkTermsAgreementsIfPresent,
   clickBySelectorOrText,
@@ -72,9 +67,9 @@ export async function executePreLoginSteps(params: {
         if (doWaitCf) await waitCf(win, `登录前访问 ${sanitizeUrlForLog(full)}`)
       },
       wait: (ms) => sleep(ms, signal),
-      click: async (sel, text) => {
+      click: async (sel, text, alternatives) => {
         if (signal.aborted) throw new Error('CANCELLED')
-        return await clickBySelectorOrText(win, sel, text)
+        return await clickBySelectorOrText(win, sel, text, { strict: true, alternatives, signal })
       },
       extractText: (sel, regex) => extractTextFromSelector(win, sel, regex),
       writeClipboard: (text) => clipboard.writeText(text),
@@ -230,10 +225,7 @@ export async function performOAuthLogin(params: {
         )
         await sleep(450, signal)
         const postTriggerUrl = win.webContents.getURL()
-        if (
-          isOAuthProviderAuthorizeUrl(postTriggerUrl) ||
-          Boolean(runner.getActivePopupFor(win))
-        ) {
+        if (isOAuthProviderAuthorizeUrl(postTriggerUrl) || Boolean(runner.getActivePopupFor(win))) {
           alreadyOnOAuthFlow = true
         } else {
           const modalTerms = await checkTermsAgreementsIfPresent(win)

@@ -60,6 +60,9 @@ export interface DrawerFormState {
   fetchMethod: 'GET' | 'POST'
   fetchHeadersJson: string
   fetchBody: string
+  statusUrl: string
+  statusPath: string
+  statusEquals: string
   responseJsonPath: string
   responseEqualsJson: string
   extractNewApiUserHeader: boolean
@@ -173,6 +176,9 @@ function mapSiteSourceToForm(
         ? JSON.stringify(src.checkinRule.fetchHeaders, null, 2)
         : '',
     fetchBody: src.checkinRule.fetchBody ?? '',
+    statusUrl: src.checkinRule.statusQuery?.url ?? '',
+    statusPath: src.checkinRule.statusQuery?.jsonPath ?? '',
+    statusEquals: JSON.stringify(src.checkinRule.statusQuery?.equals) ?? '',
     responseJsonPath: src.checkinRule.responseAssertion?.jsonPath ?? '',
     responseEqualsJson: src.checkinRule.responseAssertion
       ? JSON.stringify(src.checkinRule.responseAssertion.equals)
@@ -386,6 +392,10 @@ export function validateAndBuildSitePayload(
 
   const assertionRes = parseResponseAssertionInput(form.responseJsonPath, form.responseEqualsJson)
   if (!assertionRes.ok) return assertionRes
+  const query = parseResponseAssertionInput(form.statusPath, form.statusEquals)
+  if (!query.ok) return query
+  if (!!form.statusUrl.trim() !== !!query.assertion || query.assertion?.equals === null)
+    return { ok: false, error: '请同时填写只读查询地址、字段和非空期望值' }
 
   let parsedPreLoginSteps: PreLoginStep[] | undefined
   if (form.authType !== 'manual' && form.preLoginStepsJson.trim()) {
@@ -487,6 +497,7 @@ export function validateAndBuildSitePayload(
       preLoginSteps: form.authType !== 'manual' ? parsedPreLoginSteps : undefined
     },
     checkinRule: {
+      statusQuery: query.assertion ? { url: form.statusUrl.trim(), ...query.assertion } : undefined,
       responseAssertion: assertionRes.assertion,
       mode: form.authType === 'manual' ? 'click' : form.mode,
       buttonText: form.mode === 'click' ? form.buttonText.trim() || undefined : undefined,

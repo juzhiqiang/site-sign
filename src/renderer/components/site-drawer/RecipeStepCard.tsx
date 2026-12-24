@@ -117,6 +117,32 @@ export const RecipeStepCard = memo(function RecipeStepCard({
               placeholder="CSS 选择器（优先，可选）"
             />
           </div>
+          <details>
+            <summary>备用定位与条件</summary>
+            <textarea
+              className="text-input"
+              aria-label="备用选择器"
+              placeholder="每行一个备用选择器，最多 8 个"
+              value={step.alternatives?.join('\n') ?? ''}
+              onChange={(e) =>
+                onUpdate(index, {
+                  ...step,
+                  alternatives: e.target.value ? e.target.value.split('\n') : undefined
+                })
+              }
+            />
+            {!isPreLogin && (
+              <input
+                className="text-input"
+                aria-label="已签状态选择器"
+                placeholder="此元素文字等于已签提示时，结束签到"
+                value={step.signedSelector ?? ''}
+                onChange={(e) =>
+                  onUpdate(index, { ...step, signedSelector: e.target.value || undefined })
+                }
+              />
+            )}
+          </details>
           <label className="checkbox-row">
             <input
               type="checkbox"
@@ -313,9 +339,7 @@ export const RecipeStepCard = memo(function RecipeStepCard({
       )}
 
       {step.type === 'login' && (
-        <span className="field-hint">
-          按站点配置的认证模式自动执行一次 OAuth 或账号密码登录。
-        </span>
+        <span className="field-hint">按站点配置的认证模式自动执行一次 OAuth 或账号密码登录。</span>
       )}
     </div>
   )

@@ -1,11 +1,8 @@
+import { uniqueTarget, type TargetOptions } from './unique-target'
 import type { BrowserWindow } from 'electron'
 import { orderFramesForSelector, parseIframeSelector } from '../../shared/selector-utils'
 import { DISPATCH_DOM_CLICK_JS, SHADOW_DOM_QUERY_HELPER_JS } from './dom-scripts'
-import {
-  getInteractableFrames,
-  safeExecuteInFrame,
-  type ExecutableFrame
-} from './frame-utils'
+import { getInteractableFrames, safeExecuteInFrame, type ExecutableFrame } from './frame-utils'
 
 export async function deliverPreparedClick(
   win: BrowserWindow,
@@ -241,7 +238,11 @@ export async function finishPreparedFrameClick(
   win: BrowserWindow,
   frame: ExecutableFrame,
   prepared: { found: boolean; clickedImmediately?: boolean; matchedLabel?: string } | undefined
-): Promise<{ clicked: boolean; matchedLabel?: string; delivery?: 'native' | 'dom-fallback' } | null> {
+): Promise<{
+  clicked: boolean
+  matchedLabel?: string
+  delivery?: 'native' | 'dom-fallback'
+} | null> {
   if (!prepared?.found || win.isDestroyed()) return null
   if (prepared.clickedImmediately || !frame.isMainFrame) {
     return { clicked: true, matchedLabel: prepared.matchedLabel, delivery: 'dom-fallback' }
@@ -253,9 +254,15 @@ export async function clickBySelectorOrText(
   win: BrowserWindow,
   selector?: string,
   text?: string,
-  options?: { excludeTexts?: string[] }
-): Promise<{ clicked: boolean; matchedLabel?: string; delivery?: 'native' | 'dom-fallback' }> {
+  options?: TargetOptions
+): Promise<{
+  clicked: boolean
+  ambiguous?: boolean
+  matchedLabel?: string
+  delivery?: 'native' | 'dom-fallback'
+}> {
   if (win.isDestroyed()) return { clicked: false }
+  if (options?.strict) return uniqueTarget(win.webContents, selector, text, options)
   const frames = getInteractableFrames(win.webContents)
   const parsedSelector = parseIframeSelector(selector)
   const selectorFrames = orderFramesForSelector(frames, parsedSelector)

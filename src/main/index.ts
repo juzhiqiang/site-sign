@@ -221,15 +221,15 @@ if (!gotSingleInstanceLock) {
     refreshTray()
 
     const scheduler = new CheckinScheduler({
+      onIdle: () => orchestrator.runDueRecovery(),
       getContext: () => {
         const settings = repo.getSettings()
         const isRunning = orchestrator.isRunning()
         return {
           settings,
           sites: repo.getSitesReadonly(),
-          dailyStatus: settings.scheduleEnabled && !isRunning
-            ? repo.getDailyStatus(formatLocalDate())
-            : {},
+          dailyStatus:
+            settings.scheduleEnabled && !isRunning ? repo.getDailyStatus(formatLocalDate()) : {},
           isRunning
         }
       },

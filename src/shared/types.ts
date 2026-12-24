@@ -120,7 +120,14 @@ export interface ChallengeRule {
 export type RecipeStep =
   | { type: 'goto'; url: string; waitCf?: boolean }
   | { type: 'wait'; ms: number }
-  | { type: 'click'; selector?: string; text?: string; optional?: boolean }
+  | {
+      type: 'click'
+      selector?: string
+      text?: string
+      optional?: boolean
+      alternatives?: string[]
+      signedSelector?: string
+    }
   | {
       type: 'extract_text'
       /** CSS selector to read innerText/textContent from (prefers visible match) */
@@ -171,6 +178,7 @@ export interface CheckinRule {
   fetchHeaders?: Record<string, string>
   fetchBody?: string
   responseAssertion?: JsonResponseAssertion
+  statusQuery?: JsonResponseAssertion & { url: string }
   /** Optional header extracted from localStorage, e.g. New-Api-User from user.id */
   extractNewApiUserHeader?: boolean
   successKeywords: string[]
@@ -291,7 +299,16 @@ export interface LearnedFastPath {
 
 export type VerificationLevel = 'balance_verified' | 'action_verified' | 'passive_unverified'
 
-export interface SiteDailyStatus {
+export interface AttemptState {
+  submitted?: boolean
+  retryCount?: number
+  nextRetryAt?: string
+  recoveryReason?: 'network' | 'timeout' | 'identity' | 'rule' | 'manual' | 'uncertain'
+  identityRetried?: boolean
+  scheduledOrigin?: boolean
+}
+
+export interface SiteDailyStatus extends AttemptState {
   siteId: string
   accountId?: string
   accountLabel?: string
@@ -305,7 +322,7 @@ export interface SiteDailyStatus {
   verification?: VerificationLevel
 }
 
-export interface SiteRunResult {
+export interface SiteRunResult extends AttemptState {
   siteId: string
   siteName: string
   accountId?: string
@@ -339,6 +356,7 @@ export interface RunRecord {
     | 'catchup'
     | 'selected'
     | 'recovery'
+    | 'auto_retry'
   date: string
   startedAt: string
   finishedAt?: string
@@ -412,6 +430,8 @@ export interface AppSettings {
   minimizeToTrayOnClose: boolean
   openAtLogin: boolean
   notifyOnComplete: boolean
+  notifyExceptionsOnly?: boolean
+  autoResumeIdentity?: boolean
   notifyOnAttention: boolean
   /** Legacy/soft silent wait seconds before manual escalation */
   cfAutoWaitSeconds: number
@@ -435,13 +455,7 @@ export interface AppSettings {
 }
 
 export type UpdateStatus =
-  | 'idle'
-  | 'checking'
-  | 'up_to_date'
-  | 'available'
-  | 'downloading'
-  | 'downloaded'
-  | 'error'
+  'idle' | 'checking' | 'up_to_date' | 'available' | 'downloading' | 'downloaded' | 'error'
 
 export interface UpdateAssetInfo {
   name: string
@@ -572,10 +586,7 @@ export type EmbeddedBrowserActionType =
   | 'open_external'
 
 export type EmbeddedBrowserSessionActionType =
-  | 'clear_site_cookies'
-  | 'sync_cf_clearance'
-  | 'show_download_in_folder'
-  | 'dismiss_download'
+  'clear_site_cookies' | 'sync_cf_clearance' | 'show_download_in_folder' | 'dismiss_download'
 
 export interface EmbeddedBrowserAutoLoginResult {
   ok: boolean
@@ -619,13 +630,7 @@ export interface EmbeddedBrowserBounds {
 
 export interface LiveProgressEvent {
   type:
-    | 'state'
-    | 'site_status'
-    | 'log'
-    | 'identities'
-    | 'run_finished'
-    | 'embedded_browser'
-    | 'update'
+    'state' | 'site_status' | 'log' | 'identities' | 'run_finished' | 'embedded_browser' | 'update'
   activeRun?: ActiveRunState
   siteId?: string
   status?: SiteRunStatus
@@ -672,6 +677,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   minimizeToTrayOnClose: true,
   openAtLogin: false,
   notifyOnComplete: true,
+  notifyExceptionsOnly: false,
+  autoResumeIdentity: false,
   notifyOnAttention: true,
   cfAutoWaitSeconds: 12,
   cfManualTimeoutSeconds: 180,

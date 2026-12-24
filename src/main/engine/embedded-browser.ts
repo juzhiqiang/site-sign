@@ -208,6 +208,7 @@ export class EmbeddedBrowserManager {
   private startManualPoller(tab: EmbeddedTabRuntime): void {
     if (tab.manualPollTimer || !tab.manualKeywordChecker) return
     const checker = tab.manualKeywordChecker
+    void checker()
     tab.manualPollTimer = setInterval(() => {
       void checker()
     }, 1200)
@@ -575,8 +576,7 @@ export class EmbeddedBrowserManager {
     }
 
     let tab = this.tabs.get(tabId)
-    const needsRecreate =
-      !tab || tab.view.webContents.isDestroyed() || tab.partition !== partition
+    const needsRecreate = !tab || tab.view.webContents.isDestroyed() || tab.partition !== partition
 
     if (needsRecreate) {
       if (tab) this.destroyTabRuntime(tab, true)

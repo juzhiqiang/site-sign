@@ -8,6 +8,7 @@ import {
   createDefaultPreLoginStep,
   createDefaultRecipeStep,
   moveRecipeStep,
+  recordingWarnings,
   parsePreLoginStepsJson,
   parseRecipeStepsJson,
   serializeRecipeSteps,
@@ -42,9 +43,7 @@ export function RecipeStepsEditor({
   }
 
   const makeDefaultStep = (type: RecipeStepType): RecipeStep =>
-    isPreLogin
-      ? createDefaultPreLoginStep(type as PreLoginStepType)
-      : createDefaultRecipeStep(type)
+    isPreLogin ? createDefaultPreLoginStep(type as PreLoginStepType) : createDefaultRecipeStep(type)
 
   const updateStepAt = (index: number, nextStep: RecipeStep): void => {
     commitSteps(steps.map((step, i) => (i === index ? nextStep : step)))
@@ -76,6 +75,11 @@ export function RecipeStepsEditor({
       className="recipe-editor"
       data-testid={isPreLogin ? 'pre-login-steps-editor' : 'recipe-steps-editor'}
     >
+      {recordingWarnings(steps, isPreLogin).map((w) => (
+        <span key={w} className="field-hint">
+          {w}
+        </span>
+      ))}
       <div className="recipe-editor-head">
         <div className="recipe-editor-title">
           <span className="field-label">
@@ -127,18 +131,12 @@ export function RecipeStepsEditor({
             }
             data-testid={isPreLogin ? 'textarea-pre-login-steps-json' : 'textarea-steps-json'}
           />
-          {!parsed.ok && (
-            <span className="field-hint recipe-error-text">{parsed.error}</span>
-          )}
+          {!parsed.ok && <span className="field-hint recipe-error-text">{parsed.error}</span>}
         </div>
       ) : !parsed.ok ? (
         <div className="action-banner danger" role="alert">
           <span>{parsed.error}</span>
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={() => setEditorMode('json')}
-          >
+          <button type="button" className="btn-secondary" onClick={() => setEditorMode('json')}>
             切回 JSON 修复
           </button>
         </div>
@@ -212,9 +210,7 @@ export function RecipeStepsEditor({
                 type="button"
                 className="btn-ghost"
                 onClick={handleInsertTemplate}
-                title={
-                  isPreLogin ? '替换为展开折叠登录区常用步骤' : '替换为口令确认弹窗常用步骤链'
-                }
+                title={isPreLogin ? '替换为展开折叠登录区常用步骤' : '替换为口令确认弹窗常用步骤链'}
               >
                 {isPreLogin ? '展开模板' : '口令模板'}
               </button>

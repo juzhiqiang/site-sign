@@ -191,6 +191,35 @@ export function CheckinActionSection({ form, onPatch }: CheckinActionSectionProp
           />
         </div>
       </div>
+      <details>
+        <summary>只读签到状态查询（可选）</summary>
+        <p className="field-hint">
+          仅用于结果未知时核对。填写同源、无副作用、表示今天已签的 GET 接口。
+        </p>
+        <input
+          className="text-input"
+          aria-label="只读查询地址"
+          value={form.statusUrl}
+          onChange={(e) => onPatch({ statusUrl: e.target.value })}
+          placeholder="/api/status"
+        />
+        <div className="field-row">
+          <input
+            className="text-input"
+            aria-label="今日状态字段"
+            value={form.statusPath}
+            onChange={(e) => onPatch({ statusPath: e.target.value })}
+            placeholder="data.signedToday"
+          />
+          <input
+            className="text-input"
+            aria-label="已签期望值"
+            value={form.statusEquals}
+            onChange={(e) => onPatch({ statusEquals: e.target.value })}
+            placeholder="true"
+          />
+        </div>
+      </details>
       <span id="response-assertion-hint" className="field-hint">
         两项同时填写启用响应断言，字符串需加双引号；两项均留空时不使用断言。
       </span>

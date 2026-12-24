@@ -162,10 +162,22 @@ export function createManualKeywordChecker(params: {
   const payload = JSON.stringify({ successKws, alreadyKws })
   const keywordProbeScript = `(() => {
     const cfg = ${payload};
-    const lower = (document.body?.innerText || '').toLowerCase();
-    const already = cfg.alreadyKws.find((k) => k && lower.includes(k.toLowerCase()));
-    const ok = cfg.successKws.find((k) => k && lower.includes(k.toLowerCase()));
-    return { already, ok };
+    const counts=()=>{
+      const text=(document.body?.innerText||'').toLowerCase()
+      return Object.fromEntries([...cfg.successKws,...cfg.alreadyKws].filter(k=>k.trim()).map(k=>[k,text.split(k.toLowerCase()).length-1]))
+    }
+    if(!window.__siteSignManual){
+      const state={before:null}
+      window.__siteSignManual=state
+      document.addEventListener('click',event=>{
+        if(event.isTrusted)state.before=counts()
+      },true)
+    }
+    const before=window.__siteSignManual.before
+    if(!before)return {}
+    const after=counts()
+    const fresh=k=>after[k]>(before[k]??0)
+    return {already:cfg.alreadyKws.find(fresh),ok:cfg.successKws.find(fresh)}
   })()`
 
   return async (): Promise<boolean> => {
@@ -179,6 +191,7 @@ export function createManualKeywordChecker(params: {
           )
         )
       ).filter((r): r is { already?: string; ok?: string } => Boolean(r))
+      if (detected || wc.isDestroyed()) return detected
       const already = results.find((r) => r.already)?.already
       const ok = results.find((r) => r.ok)?.ok
       if (already) {

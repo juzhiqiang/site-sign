@@ -50,7 +50,7 @@ export async function tryDirectHttpCheckin(params: {
   let submitted = false
 
   const cancelled = (): DirectHttpCheckinResult => {
-    const status = submitted && method === 'POST' ? 'interrupted' : 'cancelled'
+    const status = submitted ? 'interrupted' : 'cancelled'
     const message =
       status === 'interrupted'
         ? 'HTTP 请求已发起后取消，结果未知，请先确认站点状态'
@@ -76,13 +76,32 @@ export async function tryDirectHttpCheckin(params: {
         verification: rawStatus === 'unverified' ? 'passive_unverified' : 'action_verified'
       }
     }
-    const balanceAfter = await readBalanceDirectHttp(
+    let balanceAfter = await readBalanceDirectHttp(
       ses,
       baseUrl,
       verifyRule,
       cachedNewApiUserId,
       signal
     )
+    if (
+      balanceBefore !== undefined &&
+      balanceAfter === balanceBefore &&
+      rawStatus !== 'already_signed' &&
+      (verifyRule.method ?? 'GET') === 'GET'
+    ) {
+      for (const delay of [400, 1100]) {
+        await new Promise((resolve) => setTimeout(resolve, delay))
+        if (signal.aborted) return cancelled()
+        balanceAfter = await readBalanceDirectHttp(
+          ses,
+          baseUrl,
+          verifyRule,
+          cachedNewApiUserId,
+          signal
+        )
+        if (balanceAfter !== balanceBefore) break
+      }
+    }
     const evalRes = computeBalanceDelta(balanceBefore, balanceAfter, verifyRule)
     pushLog('info', 'checking_in', `HTTP 余额验账: ${evalRes.summary}`)
     if (rawStatus === 'unverified') {
@@ -105,7 +124,7 @@ export async function tryDirectHttpCheckin(params: {
     const verification: VerificationLevel =
       rawStatus === 'unverified'
         ? 'passive_unverified'
-        : evalRes.verified && evalRes.snapshot.delta !== undefined
+        : evalRes.verified && (evalRes.snapshot.delta ?? 0) > 0
           ? 'balance_verified'
           : 'action_verified'
     updateStatus(rawStatus, message)
@@ -177,7 +196,10 @@ export async function tryDirectHttpCheckin(params: {
       response.status === 503 ||
       (contentType.includes('text/html') && /just a moment|cloudflare|login/i.test(bodyText))
     ) {
-      if (method === 'GET' || allowFallbackOnAuthOrChallenge) {
+      if (
+        (method === 'GET' || allowFallbackOnAuthOrChallenge) &&
+        [401, 403].includes(response.status)
+      ) {
         pushLog(
           'info',
           'navigating',
@@ -197,7 +219,7 @@ export async function tryDirectHttpCheckin(params: {
     return await finalizeDirect(business.status, `HTTP 直连: ${business.message}`)
   } catch {
     if (signal.aborted) return cancelled()
-    if (submitted && method === 'POST') {
+    if (submitted) {
       return await finalizeDirect('unverified', 'HTTP 直连请求已发起，但响应未知，结果未验证')
     }
     pushLog('info', 'navigating', 'HTTP 直连尚未提交或只读请求异常，降级至隐藏浏览器窗口')

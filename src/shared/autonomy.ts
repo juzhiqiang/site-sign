@@ -91,3 +91,30 @@ export function weeklyReport(sites: SiteConfig[], runs: RunRecord[], today: stri
     earnings: [...profits.values()]
   }
 }
+
+export function notificationSummary(results: SiteRunResult[]) {
+  const counts = new Map<string, number>()
+  for (const r of results) {
+    const label =
+      r.status === 'success' || r.status === 'already_signed'
+        ? '完成'
+        : r.nextRetryAt
+          ? '等待重试'
+          : r.status === 'interrupted'
+            ? '中断'
+            : r.status === 'unverified'
+              ? '待核实'
+              : r.status === 'auth_required'
+                ? '待登录'
+                : r.status === 'failed'
+                  ? '失败'
+                  : r.status === 'cancelled'
+                    ? '取消'
+                    : '待人工'
+    counts.set(label, (counts.get(label) ?? 0) + 1)
+  }
+  return {
+    completed: counts.get('完成') ?? 0,
+    text: [...counts].map(([label, n]) => label + ' ' + n).join('，')
+  }
+}

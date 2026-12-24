@@ -1,3 +1,4 @@
+import { notificationSummary } from '../../src/shared/autonomy'
 import { describe, expect, it } from 'vitest'
 import { weeklyReport } from '../../src/shared/autonomy'
 import type { RunRecord, SiteConfig, SiteRunResult } from '../../src/shared/types'
@@ -61,5 +62,22 @@ describe('weeklyReport', () => {
     )
     site.checkinRule.mode = 'manual'
     expect(weeklyReport([site], [run], '2026-12-24').samples).toBe(0)
+  })
+})
+
+it('counts all final outcomes once', () => {
+  const results = [
+    'success',
+    'already_signed',
+    'interrupted',
+    'need_manual',
+    'cancelled',
+    'unverified',
+    'failed',
+    'auth_required'
+  ].map((status) => ({ status })) as SiteRunResult[]
+  expect(notificationSummary(results)).toEqual({
+    completed: 2,
+    text: '完成 2，中断 1，待人工 1，取消 1，待核实 1，失败 1，待登录 1'
   })
 })

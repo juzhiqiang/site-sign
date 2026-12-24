@@ -89,6 +89,7 @@ function isSafeBaselineField(key: string, value: unknown): boolean {
       'successKeywords',
       'alreadySignedKeywords',
       'failureKeywords',
+      'alternatives',
       'keywords'
     ].includes(key)
   )
@@ -132,25 +133,23 @@ function isSafeTemplateBaseline(baseline: Record<string, unknown>): boolean {
 }
 
 function isTemplateSource(value: unknown): boolean {
-  if (
-    !(
-      isRecord(value) &&
-      typeof value.presetId === 'string' &&
-      Boolean(value.presetId.trim()) &&
-      isNumber(value.version) &&
-      Number.isInteger(value.version) &&
-      (value.version as number) >= 1 &&
-      isRecord(value.baseline) &&
-      ['loginRule', 'checkinRule', 'rules', 'verify', 'challenge'].every((key) =>
-        optional(value.baseline as Record<string, unknown>, key, isRecord)
-      ) &&
-      optional(
-        value.baseline,
-        'steps',
-        (steps) => Array.isArray(steps) && steps.every((step) => isRecord(step) && isText(step.type))
-      )
+  if (!(
+    isRecord(value) &&
+    typeof value.presetId === 'string' &&
+    Boolean(value.presetId.trim()) &&
+    isNumber(value.version) &&
+    Number.isInteger(value.version) &&
+    (value.version as number) >= 1 &&
+    isRecord(value.baseline) &&
+    ['loginRule', 'checkinRule', 'rules', 'verify', 'challenge'].every((key) =>
+      optional(value.baseline as Record<string, unknown>, key, isRecord)
+    ) &&
+    optional(
+      value.baseline,
+      'steps',
+      (steps) => Array.isArray(steps) && steps.every((step) => isRecord(step) && isText(step.type))
     )
-  )
+  ))
     return false
   // The shared allowlist strips secrets, but must not clone object-valued selectors or assertions.
   return isSafeTemplateBaseline(
@@ -317,6 +316,7 @@ export function isStoredRuns(value: unknown): boolean {
       (run) =>
         isRecord(run) &&
         textFields(run, ['id', 'trigger', 'date', 'startedAt']) &&
+        optional(run, 'autoTargets', isTextList) &&
         optional(run, 'finishedAt', isText) &&
         Array.isArray(run.results) &&
         run.results.every(

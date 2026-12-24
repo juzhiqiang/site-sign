@@ -92,7 +92,7 @@ export const RunRecordDetail = memo(function RunRecordDetail({ run }: RunRecordD
 
       {run.results.map((item, resultIdx) => {
         const meta = getSiteStatusMeta(item.status, item.siteFault)
-        const verifyBadge = getVerificationBadge(item.verification)
+        const verifyBadge = getVerificationBadge(item.verification, item.status)
         return (
           <div
             key={`${run.id}-${item.siteId}-${item.accountId ?? resultIdx}`}

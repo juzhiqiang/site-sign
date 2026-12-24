@@ -11,10 +11,18 @@ export interface RecipeStepMeta {
 
 export const RECIPE_STEP_METAS: RecipeStepMeta[] = [
   { type: 'click', label: '点击元素 (click)', summary: '按文本或 CSS 选择器点击按钮/链接' },
-  { type: 'extract_text', label: '提取文本 (extract_text)', summary: '读取弹窗/页面文本并存入变量' },
+  {
+    type: 'extract_text',
+    label: '提取文本 (extract_text)',
+    summary: '读取弹窗/页面文本并存入变量'
+  },
   { type: 'fill', label: '填充输入 (fill)', summary: '向输入框填入文案或 {{copied}} 变量' },
   { type: 'wait', label: '等待延时 (wait)', summary: '等待指定毫秒后再执行下一步' },
-  { type: 'assert_text', label: '断言关键词 (assert_text)', summary: '校验页面是否出现签到成功/已签文案' },
+  {
+    type: 'assert_text',
+    label: '断言关键词 (assert_text)',
+    summary: '校验页面是否出现签到成功/已签文案'
+  },
   { type: 'goto', label: '跳转页面 (goto)', summary: '导航到指定地址并可选等待 CF 通过' },
   { type: 'fetch', label: '页内请求 (fetch)', summary: '在当前页面上下文发送 GET/POST 请求' },
   { type: 'logout', label: '退出会话 (logout)', summary: '退出当前目标站会话以便重登' },
@@ -81,7 +89,12 @@ export function createDefaultRecipeStep(type: RecipeStepType): RecipeStep {
     case 'click':
       return { type: 'click', text: '签到' }
     case 'extract_text':
-      return { type: 'extract_text', selector: '.modal code', saveAs: 'copied', copyToClipboard: true }
+      return {
+        type: 'extract_text',
+        selector: '.modal code',
+        saveAs: 'copied',
+        copyToClipboard: true
+      }
     case 'fill':
       return { type: 'fill', selector: '.modal input', value: '{{copied}}' }
     case 'wait':
@@ -91,7 +104,12 @@ export function createDefaultRecipeStep(type: RecipeStepType): RecipeStep {
     case 'goto':
       return { type: 'goto', url: '/checkin', waitCf: true }
     case 'fetch':
-      return { type: 'fetch', url: '/api/user/checkin', method: 'POST', extractNewApiUserHeader: true }
+      return {
+        type: 'fetch',
+        url: '/api/user/checkin',
+        method: 'POST',
+        extractNewApiUserHeader: true
+      }
     case 'logout':
       return { type: 'logout' }
     case 'login':
@@ -233,4 +251,27 @@ export function validateRecipeSteps(steps: RecipeStep[]): string | null {
     }
   }
   return null
+}
+
+export function recordingWarnings(steps: RecipeStep[], hasConfirmation = false) {
+  const seen = new Set<string>()
+  const warnings: string[] = []
+  for (const [i, step] of steps.entries()) {
+    const label = '第 ' + (i + 1) + ' 步'
+    if (step.type === 'wait') warnings.push(label + ' 固定等待，可尝试改用目标自动等待')
+    if (step.type !== 'click') continue
+    const key = step.selector || step.text
+    if (!key) continue
+    if (/:nth-|[a-f0-9]{8}|_r_|:r\w+:|\d{5,}/i.test(key))
+      warnings.push(label + ' 定位可能随页面变化')
+    if (seen.has(key)) warnings.push(label + ' 重复目标，请检查是否重复提交')
+    seen.add(key)
+  }
+  if (
+    steps.length &&
+    !hasConfirmation &&
+    !steps.some((s) => s.type === 'assert_text' || s.type === 'fetch')
+  )
+    warnings.push('请检查成功提示、今日已签提示或验账规则')
+  return warnings
 }

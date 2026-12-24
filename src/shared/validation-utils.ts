@@ -1,6 +1,11 @@
 import { isHttpOrHttpsUrl } from './site-utils'
 import { isValidScheduleTime } from './date'
-import { DEFAULT_SETTINGS, type AppSettings, type PromptUpsertInput, type SiteUpsertInput } from './types'
+import {
+  DEFAULT_SETTINGS,
+  type AppSettings,
+  type PromptUpsertInput,
+  type SiteUpsertInput
+} from './types'
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -63,6 +68,14 @@ function validateStepsArray(
       enumField(step, 'method', ['GET', 'POST'])
       headers(step.headers)
     }
+    text(step.signedSelector, '已签状态选择器')
+    if (
+      step.alternatives !== undefined &&
+      (!Array.isArray(step.alternatives) ||
+        step.alternatives.length > 8 ||
+        step.alternatives.some((x) => typeof x !== 'string' || !x.trim()))
+    )
+      throw new Error('备用选择器无效')
     booleanFields(step, ['waitCf', 'optional', 'copyToClipboard', 'extractNewApiUserHeader'])
     if (
       step.type === 'wait' &&
@@ -137,6 +150,21 @@ export function validateSiteInput(value: unknown): asserts value is SiteUpsertIn
   headers(value.checkinRule.fetchHeaders)
   booleanFields(value.checkinRule, ['extractNewApiUserHeader'])
   numberField(value.checkinRule, 'settleDelayMs', 0, 60_000)
+  const query = value.checkinRule.statusQuery
+  if (query !== undefined) {
+    if (
+      !isRecord(query) ||
+      typeof query.url !== 'string' ||
+      !query.url.trim() ||
+      typeof query.jsonPath !== 'string' ||
+      !query.jsonPath.trim() ||
+      !['boolean', 'number', 'string'].includes(typeof query.equals)
+    )
+      throw new Error('只读状态断言无效')
+    reference(query.url, '只读状态地址')
+    if (new URL(query.url, String(value.siteUrl)).origin !== new URL(String(value.siteUrl)).origin)
+      throw new Error('状态查询必须与站点同源')
+  }
   const assertion = value.checkinRule.responseAssertion
   if (
     assertion !== undefined &&

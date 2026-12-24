@@ -152,7 +152,7 @@ function SiteTableRowInner({
   )
   const verificationBadge =
     !isRunningThis && (effectiveStatus === 'success' || effectiveStatus === 'already_signed')
-      ? getVerificationBadge(record?.verification)
+      ? getVerificationBadge(record?.verification, record?.status)
       : null
   const isManual = !hasAutoCapableAccount(site)
   const isExcludedFromAuto = !isManual && site.autoCheckin === false

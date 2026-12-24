@@ -440,7 +440,7 @@ export const RECORDER_INJECT_SCRIPT = `(() => {
     const tag = target.tagName.toLowerCase();
     const inputType = tag === 'input' ? (target.getAttribute('type') || 'text').toLowerCase() : '';
     const isTextInput = (tag === 'input' && !['button', 'submit', 'reset', 'checkbox', 'radio'].includes(inputType)) || tag === 'textarea';
-    if (isTextInput) return;
+    if (isTextInput || target.isContentEditable || target.closest('[contenteditable=true]')) return;
     pushRecorded('click', target);
   };
   const onChange = (e) => {
@@ -450,7 +450,10 @@ export const RECORDER_INJECT_SCRIPT = `(() => {
     const inputType = tag === 'input' ? (target.getAttribute('type') || 'text').toLowerCase() : '';
     if (tag === 'input' && ['button', 'submit', 'reset', 'checkbox', 'radio', 'file'].includes(inputType)) return;
     if (tag !== 'input' && tag !== 'textarea' && tag !== 'select') return;
-    const safeVal = inputType === 'password' ? '' : String(target.value || '').slice(0, 200);
+    const hints=[inputType,target.name,target.id,target.autocomplete,target.placeholder,target.getAttribute('aria-label')].join(' ')
+    if(/password|passwd|pwd|otp|captcha|verification|verify|secret|token|code|pin|one-time|cc-|card|cvc|cvv|hidden|密码|密钥|口令|验证码|动态码|安全码/i.test(hints))return
+    if(target.form?.querySelector('input[type="password"]'))return
+    const safeVal = String(target.value || '').slice(0, 200);
     pushRecorded('fill', target, safeVal);
   };
   const cleanup = () => {

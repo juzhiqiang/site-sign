@@ -435,7 +435,12 @@ describe('CheckinOrchestrator pre-flight auth gating', () => {
       authType: 'password',
       enabled: true,
       loginRule: { username: 'alice', password: 'my-secret' },
-      checkinRule: { mode: 'click', buttonText: '立即签到', successKeywords: ['签到成功'], alreadySignedKeywords: [] }
+      checkinRule: {
+        mode: 'click',
+        buttonText: '立即签到',
+        successKeywords: ['签到成功'],
+        alreadySignedKeywords: []
+      }
     })
     expect(okRes.status).toBe('success')
     expect(okRes.logs).toHaveLength(1)
@@ -531,9 +536,7 @@ describe('CheckinOrchestrator pre-flight auth gating', () => {
     const run = await orchestrator.runAll('manual_all')
     expect(run?.results.map((r) => r.siteId)).toEqual([ldSite.id, sameHostPwd.id, ghSite.id])
     expect(maxParallel).toBe(2)
-    expect(
-      overlapped.some((pair) => pair.includes(ghSite.id))
-    ).toBe(true)
+    expect(overlapped.some((pair) => pair.includes(ghSite.id))).toBe(true)
     expect(
       overlapped.some((pair) => pair.includes(ldSite.id) && pair.includes(sameHostPwd.id))
     ).toBe(false)
@@ -582,11 +585,7 @@ describe('CheckinOrchestrator pre-flight auth gating', () => {
       executeAutoSite: vi.fn(async (ctx: SiteExecutionContext): Promise<SiteRunResult> => {
         const now = new Date().toISOString()
         const status =
-          ctx.site.id === ldOk.id
-            ? 'success'
-            : ctx.site.id === ldFail.id
-              ? 'failed'
-              : 'need_manual'
+          ctx.site.id === ldOk.id ? 'success' : ctx.site.id === ldFail.id ? 'failed' : 'need_manual'
         return {
           siteId: ctx.site.id,
           siteName: ctx.site.name,
@@ -655,4 +654,50 @@ describe('CheckinOrchestrator pre-flight auth gating', () => {
     })
     expect(orchestrator.getActiveRun().readyToResumeProviders).toEqual([])
   })
+})
+
+it('persists temporary failures and retries only the due account, never a submitted sibling', async () => {
+  const repo = makeRepo()
+  const site = repo.upsertSite({
+    name: 'test',
+    siteUrl: 'https://example.test',
+    authType: 'password',
+    enabled: true,
+    loginRule: {},
+    checkinRule: { mode: 'click', successKeywords: [], alreadySignedKeywords: [] },
+    accounts: ['a', 'b'].map((label) => ({ label, enabled: true, authType: 'password' }))
+  })
+  const calls: string[] = []
+  const make = () =>
+    new CheckinOrchestrator({
+      repo,
+      identity: {} as IdentityCheckerPort,
+      emit: () => {},
+      runner: {
+        executeAutoSite: async (ctx) => {
+          calls.push(ctx.account!.label)
+          const now = new Date().toISOString()
+          return {
+            siteId: site.id,
+            accountId: ctx.account!.id,
+            siteName: site.name,
+            authType: 'password',
+            startedAt: now,
+            finishedAt: now,
+            status: 'failed',
+            message: 'net::ERR_CONNECTION_RESET',
+            submitted: ctx.account!.label === 'b',
+            durationMs: 1,
+            logs: []
+          }
+        }
+      }
+    })
+  await make().runAll('scheduled')
+  const restarted = make()
+  expect(await restarted.runDueRecovery()).toBeNull()
+  const run = await restarted.runDueRecovery(Date.now() + 31000)
+  expect(run?.results).toHaveLength(1)
+  expect(calls).toEqual(['a', 'b', 'a'])
+  expect(run?.results[0].retryCount).toBe(1)
 })

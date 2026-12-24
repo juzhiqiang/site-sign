@@ -1,4 +1,5 @@
 import { version } from '../../../package.json'
+import { attemptState, requiresReconciliation } from './retry-policy'
 import crypto from 'crypto'
 import { getTaskConflictKeys, runConflictAwarePool } from '../../shared/concurrency-utils'
 import { formatLocalDate } from '../../shared/date'
@@ -95,7 +96,9 @@ export class CheckinOrchestrator {
     this.emit = params.emit
     this.notifier = params.notifier
     this.onAutoOpenManualItem = params.onAutoOpenManualItem
-    this.activeRun.manualQueue = this.repo.getRecoveryState()?.manualQueue ?? []
+    const recovery = this.repo.getRecoveryState()
+    if (recovery && recovery.date !== formatLocalDate()) this.repo.setRecoveryState(undefined)
+    else this.activeRun.manualQueue = recovery?.manualQueue ?? []
   }
 
   getActiveRun(): ActiveRunState {
@@ -297,6 +300,10 @@ export class CheckinOrchestrator {
   async resumeInterrupted(): Promise<RunRecord | null> {
     const recovery = this.repo.getRecoveryState()
     if (!recovery?.targets.length || this.activeRun.running) return null
+    if (recovery.date !== formatLocalDate()) {
+      this.repo.setRecoveryState(undefined)
+      return null
+    }
     const completed = new Set(recovery.completedKeys)
     const priorLedger = this.repo.getDailyStatus(recovery.date)
     const reconcileKeys = new Set(
@@ -485,6 +492,47 @@ export class CheckinOrchestrator {
     }
   }
 
+  async runDueRecovery(now = Date.now()): Promise<RunRecord | null> {
+    if (this.activeRun.running) return null
+    const checkpoint = this.repo.getRecoveryState()
+    if (checkpoint?.targets.length && checkpoint.date === formatLocalDate()) return null
+    const settings = this.repo.getSettings()
+    const today = formatLocalDate()
+    const ledger = this.repo.getDailyStatus(today)
+    const sites = this.repo.getSitesRaw().filter(hasAutoCheckinTarget)
+    const ledgerKeys = new Set<string>()
+    for (const task of this.expandTasks(sites)) {
+      const prev = ledger[task.ledgerKey]
+      if (!prev || prev.date !== today || prev.submitted || prev.updatedAt < task.site.updatedAt)
+        continue
+      if (
+        prev.status === 'failed' &&
+        prev.nextRetryAt &&
+        Date.parse(prev.nextRetryAt) <= now &&
+        (!prev.scheduledOrigin || settings.scheduleEnabled)
+      ) {
+        ledgerKeys.add(task.ledgerKey)
+      }
+      const provider = task.effectiveAuthType
+      if (
+        settings.autoResumeIdentity &&
+        prev.status === 'auth_required' &&
+        prev.recoveryReason === 'identity' &&
+        !prev.identityRetried &&
+        (provider === 'linuxdo' || provider === 'github') &&
+        this.identity.getStates()[provider].status === 'authenticated'
+      ) {
+        ledgerKeys.add(task.ledgerKey)
+      }
+    }
+    if (!ledgerKeys.size) return null
+    return this.runSites(sites, 'auto_retry', {
+      ledgerKeys,
+      resetSkipped: false,
+      resetManualQueue: false
+    })
+  }
+
   async resumeSkipped(provider?: IdentityProvider): Promise<RunRecord | null> {
     this.pruneSkippedProviders()
     const providers: IdentityProvider[] = provider
@@ -507,7 +555,18 @@ export class CheckinOrchestrator {
       }
       return null
     }
+    const ledger = this.repo.getDailyStatus(formatLocalDate())
+    const ledgerKeys = new Set(
+      this.expandTasks(sites)
+        .filter(
+          (task) =>
+            providers.some((p) => p === task.effectiveAuthType) &&
+            ledger[task.ledgerKey]?.status === 'auth_required'
+        )
+        .map((t) => t.ledgerKey)
+    )
     return await this.runSites(sites, 'resume_skipped', {
+      ledgerKeys,
       resetSkipped: false,
       resetManualQueue: false
     })
@@ -689,10 +748,13 @@ export class CheckinOrchestrator {
       trigger === 'scheduled' ||
       trigger === 'catchup' ||
       trigger === 'selected' ||
-      trigger === 'recovery'
+      trigger === 'recovery' ||
+      trigger === 'auto_retry' ||
+      trigger === 'resume_skipped'
     const ledger = this.repo.getDailyStatus(today)
     const tasks = this.expandTasks(sites).filter(
       (task) =>
+        (!['scheduled', 'catchup'].includes(trigger) || !ledger[task.ledgerKey]?.nextRetryAt) &&
         (!options.ledgerKeys || options.ledgerKeys.has(task.ledgerKey)) &&
         (!options.failedOnly ||
           ['failed', 'unverified', 'interrupted', 'cancelled'].includes(
@@ -712,8 +774,7 @@ export class CheckinOrchestrator {
         accountId: task.account?.id,
         phase:
           options.reconcileKeys?.has(task.ledgerKey) ||
-          (trigger !== 'recovery' &&
-            ['unverified', 'interrupted'].includes(ledger[task.ledgerKey]?.status ?? 'idle'))
+          (trigger !== 'recovery' && requiresReconciliation(ledger[task.ledgerKey]))
             ? 'started'
             : 'pending',
         balanceBefore:
@@ -860,6 +921,8 @@ export class CheckinOrchestrator {
           // Strict gating: if dependent provider is unauthenticated, skip without navigating
           if (
             (effectiveAuthType === 'linuxdo' || effectiveAuthType === 'github') &&
+            !requiresReconciliation(todayLedger[ledgerKey]) &&
+            !options.reconcileKeys?.has(ledgerKey) &&
             !providerValidity[effectiveAuthType]
           ) {
             const provider = effectiveAuthType
@@ -894,8 +957,16 @@ export class CheckinOrchestrator {
               ]
             }
 
+            const skipState = attemptState(
+              todayLedger[ledgerKey],
+              skippedRes,
+              trigger,
+              signal.aborted
+            )
+            Object.assign(skippedRes, skipState)
             const dailyStatusPatch = this.repo.setSiteDailyStatusPatch(
               {
+                ...skipState,
                 siteId: site.id,
                 accountId: account?.id,
                 accountLabel: account?.label,
@@ -917,6 +988,13 @@ export class CheckinOrchestrator {
               dailyStatusPatch,
               activeRun: this.getActiveRun()
             })
+            await this.repo.recordTaskCompletedAsync(
+              runId,
+              ledgerKey,
+              today,
+              dailyStatusPatch,
+              this.activeRun.manualQueue
+            )
             return skippedRes
           }
 
@@ -936,13 +1014,14 @@ export class CheckinOrchestrator {
 
           const shouldDeferManual =
             isBatchTrigger &&
-            (settings.deferCfToManualQueue || site.challenge?.deferToManualQueue === true)
+            (trigger === 'auto_retry' ||
+              settings.deferCfToManualQueue ||
+              site.challenge?.deferToManualQueue === true)
 
           let result: SiteRunResult
           const shouldReconcile =
             options.reconcileKeys?.has(ledgerKey) ||
-            (trigger !== 'recovery' &&
-              ['unverified', 'interrupted'].includes(todayLedger[ledgerKey]?.status ?? 'idle'))
+            (trigger !== 'recovery' && requiresReconciliation(todayLedger[ledgerKey]))
           try {
             await this.repo.recordTaskPhaseStartedAsync(runId, ledgerKey)
             result = await this.runner.executeAutoSite({
@@ -1051,8 +1130,11 @@ export class CheckinOrchestrator {
             }
           }
 
+          const state = attemptState(todayLedger[ledgerKey], result, trigger, signal.aborted)
+          Object.assign(result, state)
           if (
             result.status === 'need_manual' ||
+            result.status === 'unverified' ||
             (result.status === 'interrupted' && (shouldReconcile || result.deferredUrl))
           ) {
             const item: ManualQueueItem = {
@@ -1063,6 +1145,7 @@ export class CheckinOrchestrator {
               partition: result.deferredPartition || getPartitionForSite(site, account),
               url: result.deferredUrl || site.checkinUrl || site.siteUrl,
               reason: result.message,
+              stage: state.submitted ? 'after_submit' : 'before_submit',
               queuedAt: result.finishedAt
             }
             const exists = this.activeRun.manualQueue.some(
@@ -1094,6 +1177,7 @@ export class CheckinOrchestrator {
               durationMs: result.durationMs,
               balance: result.balance,
               siteFault: result.siteFault,
+              ...state,
               verification: result.verification
             },
             ledgerKey,
@@ -1128,11 +1212,23 @@ export class CheckinOrchestrator {
         await Promise.allSettled([...providerPromises.values()])
       }
 
-      if (failedProviders.size > 0 && totalSkippedForAuth > 0) {
+      if (signal.aborted) {
+        for (const task of tasks) {
+          const entry = this.repo.getDailyStatus(today)[task.ledgerKey]
+          if (entry?.nextRetryAt || entry?.recoveryReason === 'identity') {
+            this.repo.setSiteDailyStatusPatch(
+              { ...entry, nextRetryAt: undefined, identityRetried: true },
+              task.ledgerKey,
+              { deferFlush: true }
+            )
+          }
+        }
+      }
+      if (!settings.notifyExceptionsOnly && failedProviders.size > 0 && totalSkippedForAuth > 0) {
         this.notifier?.onAuthExpired([...failedProviders], totalSkippedForAuth)
       }
 
-      if (newlyQueuedManual.length > 0) {
+      if (!settings.notifyExceptionsOnly && newlyQueuedManual.length > 0) {
         this.notifier?.onManualQueueSummary?.(newlyQueuedManual)
       }
 
@@ -1140,9 +1236,16 @@ export class CheckinOrchestrator {
         id: runId,
         appVersion: version,
         autoTargets:
-          trigger === 'scheduled' || trigger === 'catchup'
-            ? tasks.filter((t) => t.site.checkinRule.mode !== 'manual').map((t) => t.ledgerKey)
-            : undefined,
+          trigger === 'auto_retry'
+            ? tasks
+                .filter(
+                  (t) =>
+                    ledger[t.ledgerKey]?.scheduledOrigin && t.site.checkinRule.mode !== 'manual'
+                )
+                .map((t) => t.ledgerKey)
+            : trigger === 'scheduled' || trigger === 'catchup'
+              ? tasks.filter((t) => t.site.checkinRule.mode !== 'manual').map((t) => t.ledgerKey)
+              : undefined,
         trigger,
         date: today,
         startedAt,

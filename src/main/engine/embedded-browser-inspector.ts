@@ -332,8 +332,17 @@ export class EmbeddedBrowserInspector {
                   value: ev.value ?? ''
                 }
               : picked.text && picked.text.length <= 24
-                ? { type: 'click', selector: picked.selector, text: picked.text }
-                : { type: 'click', selector: picked.selector }
+                ? {
+                    type: 'click',
+                    alternatives: picked.alternatives.slice(0, 4),
+                    selector: picked.selector,
+                    text: picked.text
+                  }
+                : {
+                    type: 'click',
+                    alternatives: picked.alternatives.slice(0, 4),
+                    selector: picked.selector
+                  }
           this.recordedSteps = appendRecordedStep(this.recordedSteps, step)
           added = true
         }

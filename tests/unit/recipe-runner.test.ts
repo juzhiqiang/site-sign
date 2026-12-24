@@ -37,7 +37,7 @@ function createMockRuntime(overrides?: Partial<RecipeRuntimePort>): {
       calls.push('login')
       return 'ok'
     }),
-    readBodyText: vi.fn(async () => '控制台 签到成功'),
+    readBodyText: vi.fn(async () => (calls.includes('click:确认') ? '控制台 签到成功' : '控制台')),
     log: vi.fn(),
     ...overrides
   }
@@ -100,7 +100,9 @@ describe('Recipe DSL runner', () => {
     'uses final page evidence for %s',
     async (status) => {
       const { runtime } = createMockRuntime({
-        readBodyText: vi.fn(async () => (status === 'success' ? '签到成功' : '今日已签到'))
+        readBodyText: vi
+          .fn(async (): Promise<string> => (status === 'success' ? '签到成功' : '今日已签到'))
+          .mockResolvedValueOnce('')
       })
       const result = await runRecipeSteps([{ type: 'click', text: '签到' }], runtime, {
         successKeywords: ['签到成功'],
@@ -279,5 +281,43 @@ describe('Recipe DSL runner', () => {
     if (!fail.ok) {
       expect(fail.error).toContain('#missing-tab')
     }
+  })
+})
+
+describe('guarded replay', () => {
+  it('waits for a late unique target and rejects static copy', async () => {
+    const click = vi
+      .fn()
+      .mockResolvedValueOnce({ clicked: false })
+      .mockResolvedValue({ clicked: true })
+    const { runtime } = createMockRuntime({ click, readBodyText: async () => '规则说明 签到成功' })
+    const out = await runRecipeSteps([{ type: 'click', selector: '#x' }], runtime, {
+      successKeywords: ['签到成功']
+    })
+    expect(click).toHaveBeenCalledTimes(2)
+    expect(out.status).toBe('unverified')
+  })
+  it('stops ambiguous optional targets and does not try another button', async () => {
+    const { runtime } = createMockRuntime({
+      click: async () => ({ clicked: false, ambiguous: true })
+    })
+    expect(
+      (await runRecipeSteps([{ type: 'click', text: '签到', optional: true }], runtime)).status
+    ).toBe('need_manual')
+  })
+  it('stops before clicking on an explicit signed marker', async () => {
+    const { runtime } = createMockRuntime({
+      extractText: async () => ({ found: true, text: '今日已签' })
+    })
+    expect(
+      (
+        await runRecipeSteps(
+          [{ type: 'click', text: '签到', signedSelector: '#status' }],
+          runtime,
+          { alreadySignedKeywords: ['今日已签'] }
+        )
+      ).status
+    ).toBe('already_signed')
+    expect(runtime.click).not.toHaveBeenCalled()
   })
 })

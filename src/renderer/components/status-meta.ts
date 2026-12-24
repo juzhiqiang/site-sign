@@ -74,6 +74,8 @@ export function getTriggerLabel(trigger: string): string {
       return '启动漏签补跑'
     case 'selected':
       return '选中站点批量执行'
+    case 'auto_retry':
+      return '自动恢复'
     case 'recovery':
       return '未完成目标恢复'
     default:
@@ -82,13 +84,16 @@ export function getTriggerLabel(trigger: string): string {
 }
 
 export function getVerificationBadge(
-  verification?: VerificationLevel
+  verification?: VerificationLevel,
+  status?: string
 ): { label: string; tone: 'verified' | 'unverified' } | null {
   if (verification === 'balance_verified') {
     return { label: '已验账', tone: 'verified' }
   }
   if (verification === 'passive_unverified') {
-    return { label: '未验账', tone: 'unverified' }
+    return { label: '待核实', tone: 'unverified' }
   }
+  if (status === 'already_signed') return { label: '今日已签', tone: 'verified' }
+  if (verification === 'action_verified') return { label: '已确认', tone: 'verified' }
   return null
 }
