@@ -189,7 +189,7 @@ describe('recordManualCompletion', () => {
       })
     }
 
-    const { runRecord } = recordManualCompletion({
+    const params: Parameters<typeof recordManualCompletion>[0] = {
       repo,
       orchestrator: {
         removeFromManualQueue: vi.fn(),
@@ -209,9 +209,13 @@ describe('recordManualCompletion', () => {
       siteId: site.id,
       status: 'success',
       message: '手动确认已完成今日签到'
-    })
-
-    expect(runRecord?.results.map((r) => r.accountId)).toEqual(['acct-1', 'acct-2'])
+    }
+    expect(() => recordManualCompletion(params)).toThrow(/账号/)
+    const { runRecord } = recordManualCompletion({ ...params, accountId: 'acct-1' })
+    expect(runRecord?.results.map((r) => r.accountId)).toEqual(['acct-1'])
+    expect(repo.getDailyStatus(today)[site.id]?.status).not.toBe('success')
+    expect(repo.getDailyStatus(today)[site.id + '::acct-2']).toBeUndefined()
+    recordManualCompletion({ ...params, accountId: 'acct-2' })
     expect(repo.getDailyStatus(today)[`${site.id}::acct-1`].status).toBe('success')
     expect(repo.getDailyStatus(today)[site.id].status).toBe('success')
 

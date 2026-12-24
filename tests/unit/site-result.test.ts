@@ -558,3 +558,117 @@ describe('site response confidence and no duplicate submission', () => {
     expect((await emptyPending).status).toBe('unverified')
   })
 })
+
+it.each([
+  'https://other.test/coins',
+  'https://user:pass@example.test/status',
+  '/api/../checkin#fragment'
+])('never replays an unsafe GET during recovery (%s)', async (url) => {
+  const { ctx, executor } = setup({
+    checkinRule: {
+      mode: 'fetch',
+      fetchMethod: 'GET',
+      fetchUrl: '/checkin',
+      successKeywords: [],
+      alreadySignedKeywords: [],
+      statusQuery: { url, jsonPath: 'data.today', equals: true }
+    },
+    verify: { enabled: true, mode: 'fetch_json', url, extractNewApiUserHeader: true }
+  })
+  ctx.recoveryOnly = true
+  ctx.cachedNewApiUserId = 'local'
+  ctx.recoveryBalanceBefore = 10
+  expect((await executor.executeAutoSite(ctx)).status).toBe('interrupted')
+  expect(mocks.fetch).not.toHaveBeenCalled()
+})
+it.each([false, true])(
+  'checks status before trial and only confirms a new submission (already signed %s)',
+  async (done) => {
+    mocks.fetch
+      .mockResolvedValueOnce(new Response(JSON.stringify({ today: done })))
+      .mockResolvedValueOnce(new Response('{"today":true}'))
+    const { ctx, executor } = setup({
+      trial: { state: 'pending', date: '2026-12-01', steps: [{ type: 'click', text: '签到' }] },
+      checkinRule: {
+        mode: 'steps',
+        successKeywords: [],
+        alreadySignedKeywords: [],
+        statusQuery: { url: '/status', jsonPath: 'today', equals: true }
+      },
+      steps: [{ type: 'click', text: '签到' }]
+    })
+    expect(await executor.executeAutoSite(ctx)).toMatchObject({
+      status: done ? 'already_signed' : 'success',
+      submitted: !done,
+      verification: 'action_verified'
+    })
+    expect(mocks.click).toHaveBeenCalledTimes(done ? 0 : 1)
+  }
+)
+
+it('preserves the original balance through an inconclusive read-only check', async () => {
+  const { ctx, executor } = setup({
+    verify: { enabled: true, mode: 'fetch_json', url: '/balance', jsonPath: 'balance' }
+  })
+  ctx.recoveryOnly = true
+  ctx.recoveryBalanceBefore = 4
+  mocks.fetch.mockResolvedValue(new Response('{"balance":4}'))
+  expect(await executor.executeAutoSite(ctx)).toMatchObject({
+    status: 'interrupted',
+    balance: { before: 4 }
+  })
+  expect(mocks.fetch).toHaveBeenCalledWith(
+    'https://example.test/balance',
+    expect.objectContaining({ method: 'GET', redirect: 'error' })
+  )
+})
+it('waits for delayed credit without another POST after an unknown response', async () => {
+  vi.useFakeTimers()
+  const { ctx, executor } = setup({
+    verify: {
+      enabled: true,
+      mode: 'fetch_json',
+      url: '/balance',
+      jsonPath: 'balance',
+      requirePositiveDelta: true
+    }
+  })
+  mocks.fetch
+    .mockResolvedValueOnce(new Response('{"balance":3}'))
+    .mockRejectedValueOnce(new Error('connection reset'))
+    .mockResolvedValueOnce(new Response('{"balance":3}'))
+    .mockResolvedValueOnce(new Response('{"balance":4}'))
+  const pending = executor.executeAutoSite(ctx)
+  await vi.advanceTimersByTimeAsync(1700)
+  expect(await pending).toMatchObject({
+    status: 'success',
+    balance: { delta: 1 },
+    verification: 'balance_verified'
+  })
+  expect(mocks.fetch.mock.calls.map((args) => args[1].method)).toEqual([
+    'GET',
+    'POST',
+    'GET',
+    'GET'
+  ])
+})
+
+it('retains the pre-submit balance for read-only verification when cancelling a direct request', async () => {
+  const controller = new AbortController()
+  const { ctx, executor } = setup(
+    { verify: { enabled: true, mode: 'fetch_json', url: '/balance', jsonPath: 'balance' } },
+    controller.signal
+  )
+  mocks.fetch
+    .mockResolvedValueOnce(new Response('{"balance":4}'))
+    .mockImplementationOnce(async () => {
+      controller.abort()
+      throw new Error('cancel')
+    })
+  expect(await executor.executeAutoSite(ctx)).toMatchObject({
+    status: 'interrupted',
+    submitted: true,
+    balance: { before: 4 }
+  })
+  expect(mocks.fetch).toHaveBeenCalledTimes(2)
+})

@@ -115,9 +115,9 @@ export function SiteHealthPanel({
             )
           }
         )}
-        <small>
-          定时与漏签补跑按当日最终自动结果计数，排除幂等跳过。历史批次缺名单时按现有配置估算。手动确认与收益覆盖所有站点。
-        </small>
+        <span>
+          两期均有定时或补跑批次时仅比较共同账号，按当日最终自动结果计数，排除幂等跳过。历史批次缺名单时按现有配置估算。手动确认与收益覆盖所有站点。
+        </span>
       </section>
       <div className="health-kpi-grid">
         <div className="health-kpi-card">

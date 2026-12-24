@@ -321,3 +321,40 @@ describe('guarded replay', () => {
     expect(runtime.click).not.toHaveBeenCalled()
   })
 })
+
+it('refreshes evidence and signed markers while waiting for delayed buttons', async () => {
+  const click = vi
+    .fn()
+    .mockResolvedValueOnce({ clicked: false })
+    .mockResolvedValue({ clicked: true })
+  const { runtime } = createMockRuntime({
+    click,
+    extractText: vi
+      .fn()
+      .mockResolvedValueOnce({ found: false })
+      .mockResolvedValue({ found: true, text: '今日已签' })
+  })
+  expect(
+    await runRecipeSteps([{ type: 'click', text: '签到', signedSelector: '#done' }], runtime, {
+      alreadySignedKeywords: ['今日已签']
+    })
+  ).toMatchObject({ status: 'already_signed' })
+  expect(click).toHaveBeenCalledTimes(1)
+})
+it.each([true, false])(
+  'does not accept late static rules or counters as proof (optional %s)',
+  async (optional) => {
+    let count = 0
+    const { runtime } = createMockRuntime({
+      click: vi.fn().mockResolvedValueOnce({ clicked: false }).mockResolvedValue({ clicked: true }),
+      readBodyText: async () => (!optional && count++ === 0 ? '' : '签到成功规则 ' + count)
+    })
+    expect(
+      (
+        await runRecipeSteps([{ type: 'click', text: '签到', optional }], runtime, {
+          successKeywords: ['签到成功']
+        })
+      ).status
+    ).toBe('unverified')
+  }
+)

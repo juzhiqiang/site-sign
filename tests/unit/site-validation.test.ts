@@ -1,3 +1,4 @@
+import { isStoredSites, isDailyStore } from '../../src/main/storage/storage-validators'
 import { describe, expect, it } from 'vitest'
 import { validateSiteInput } from '../../src/shared/validation-utils'
 
@@ -17,6 +18,27 @@ describe('deep runtime site validation', () => {
   }
   it.each([
     { id: 42 },
+    {
+      checkinRule: {
+        ...site.checkinRule,
+        fetchMethod: 'GET',
+        statusQuery: { url: '/checkin?x=1', jsonPath: 'ok', equals: true }
+      }
+    },
+    {
+      checkinRule: {
+        ...site.checkinRule,
+        statusQuery: { url: 'https://a:b@example.test/status', jsonPath: 'ok', equals: true }
+      }
+    },
+    {
+      verify: {
+        enabled: true,
+        mode: 'fetch_json',
+        url: 'https://different.test/account',
+        extractNewApiUserHeader: true
+      }
+    },
     { sessionScope: 'unrestricted' },
     { checkinRule: { ...site.checkinRule, fetchMethod: 'DELETE' } },
     { checkinRule: { ...site.checkinRule, fetchHeaders: { Authorization: 42 } } },
@@ -40,6 +62,26 @@ describe('deep runtime site validation', () => {
     expect(() => validateSiteInput({ ...site, ...patch })).toThrow()
   })
 
+  it('validates the optional durable trial, previous rule, status assertion and retry fields', () => {
+    const stored = { ...site, createdAt: 'date', updatedAt: 'date', id: 's' }
+    expect(isStoredSites([stored])).toBe(true)
+    for (const patch of [
+      { trial: { state: 'pending', steps: [{ type: 'fetch' }] } },
+      { previousRule: { checkinRule: null } },
+      { checkinRule: { ...site.checkinRule, statusQuery: { url: 42 } } }
+    ])
+      expect(isStoredSites([{ ...stored, ...patch }])).toBe(false)
+    const record = {
+      siteId: 's',
+      date: 'date',
+      status: 'failed',
+      message: 'error',
+      updatedAt: 'now'
+    }
+    expect(isDailyStore({ byDate: { date: { s: record } } })).toBe(true)
+    for (const patch of [{ submitted: 'false' }, { nextRetryAt: 'invalid' }, { retryCount: -1 }])
+      expect(isDailyStore({ byDate: { date: { s: { ...record, ...patch } } } })).toBe(false)
+  })
   it('accepts valid loginRule.preLoginSteps', () => {
     expect(() =>
       validateSiteInput({

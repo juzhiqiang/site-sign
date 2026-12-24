@@ -11,12 +11,12 @@ describe('settings-search cross-category matching', () => {
     expect(matchesSettingsQuery('cloudflare hard', '人工确认硬超时 hard 超时 秒 cloudflare')).toBe(
       true
     )
-    expect(matchesSettingsQuery('cookie 危险', '清除登录态 cookies 缓存 退出 登录态 危险 clear')).toBe(
-      true
-    )
-    expect(matchesSettingsQuery('cookie 定时', '清除登录态 cookies 缓存 退出 登录态 危险 clear')).toBe(
-      false
-    )
+    expect(
+      matchesSettingsQuery('cookie 危险', '清除登录态 cookies 缓存 退出 登录态 危险 clear')
+    ).toBe(true)
+    expect(
+      matchesSettingsQuery('cookie 定时', '清除登录态 cookies 缓存 退出 登录态 危险 clear')
+    ).toBe(false)
   })
 
   it('aggregates match counts cleanly across all five categories', () => {
@@ -41,4 +41,8 @@ describe('settings-search cross-category matching', () => {
     expect(retentionCounts.data).toBe(1)
     expect(retentionCounts.tray).toBe(0)
   })
+})
+
+it.each(['身份恢复后自动补跑', '仅异常时通知'])('finds %s in desktop settings', (query) => {
+  expect(countCategoryMatches(query).tray).toBe(1)
 })

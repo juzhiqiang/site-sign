@@ -21,6 +21,19 @@ export function weeklyReport(sites: SiteConfig[], runs: RunRecord[], today: stri
         if (a.enabled && a.authType !== 'manual') legacy.add(s.id + '::' + a.id)
     } else if (s.authType !== 'manual') legacy.add(s.id)
   }
+  const otherDates = buildRecentDateList(today, 14).slice(
+    offset === 0 ? 0 : 7,
+    offset === 0 ? 7 : 14
+  )
+  const roster = (days: string[]) => {
+    const batches = runs.filter(
+      (r) => days.includes(r.date) && ['scheduled', 'catchup'].includes(r.trigger)
+    )
+    return batches.length
+      ? new Set(batches.flatMap((r) => r.autoTargets ?? [...legacy]))
+      : undefined
+  }
+  const other = roster(otherDates)
   const pending = new Set<string>(),
     dispatched = new Set<string>(),
     interventions = new Set<string>(),
@@ -37,7 +50,8 @@ export function weeklyReport(sites: SiteConfig[], runs: RunRecord[], today: stri
     if (scheduled) {
       versions.add(run.appVersion || '版本未知')
       if (!run.autoTargets) incomplete = true
-      for (const k of run.autoTargets ?? []) pending.add(run.date + '|' + k)
+      for (const k of run.autoTargets ?? [])
+        if (!other || other.has(k)) pending.add(run.date + '|' + k)
     }
     for (const r of run.results) {
       const k = r.accountId ? r.siteId + '::' + r.accountId : r.siteId
@@ -59,7 +73,13 @@ export function weeklyReport(sites: SiteConfig[], runs: RunRecord[], today: stri
           profits.set(group, total)
         }
       }
-      if ((!scheduled && !run.autoTargets) || !eligible.has(k)) continue
+      if (
+        (!scheduled && run.trigger !== 'auto_retry') ||
+        (!scheduled && !run.autoTargets) ||
+        !eligible.has(k) ||
+        (other && !other.has(k))
+      )
+        continue
       if (['need_manual', 'cf_manual_required', 'manual_opened'].includes(r.status))
         interventions.add(id)
       const prev = attempts.get(id)

@@ -18,7 +18,7 @@ interface SiteTableRowProps {
   onRunAccount: (siteId: string, accountId: string) => void
   onOpenSite: (siteId: string) => void
   onOpenManualSite: (siteId: string) => void
-  onMarkManualSigned: (siteId: string) => void
+  onMarkManualSigned: (siteId: string, accountId?: string) => void
   onEditSite: (site: SiteConfig) => void
   onDeleteSite: (site: SiteConfig) => void
 }
@@ -151,7 +151,8 @@ function SiteTableRowInner({
     isRunningThis ? undefined : record?.siteFault
   )
   const verificationBadge =
-    !isRunningThis && (effectiveStatus === 'success' || effectiveStatus === 'already_signed')
+    !isRunningThis &&
+    ['success', 'already_signed', 'unverified', 'interrupted'].includes(effectiveStatus ?? '')
       ? getVerificationBadge(record?.verification, record?.status)
       : null
   const isManual = !hasAutoCapableAccount(site)
@@ -266,9 +267,11 @@ function SiteTableRowInner({
               <span
                 className={`verify-inline-note ${verificationBadge.tone}`}
                 title={
-                  verificationBadge.tone === 'verified'
+                  record.verification === 'balance_verified'
                     ? '已通过余额变化确认签到生效'
-                    : '由页面静态文案或访问模式推断，建议开启余额验账'
+                    : verificationBadge.tone === 'verified'
+                      ? '已确认签到结果'
+                      : '缺少可靠的业务确认，请核对今日状态或余额'
                 }
               >
                 {verificationBadge.label}
@@ -291,6 +294,19 @@ function SiteTableRowInner({
                   <span>
                     {acct.label}: {acctMeta.label}
                   </span>
+                  {site.enabled &&
+                    (isManual || acct.authType === 'manual') &&
+                    !['success', 'already_signed'].includes(acctRec?.status ?? '') && (
+                      <button
+                        type="button"
+                        className="btn-ghost account-retry"
+                        disabled={activeRun.running}
+                        aria-label={'标记 ' + acct.label + ' 已签'}
+                        onClick={() => onMarkManualSigned(site.id, acct.id)}
+                      >
+                        标记已签
+                      </button>
+                    )}
                   {site.enabled &&
                     acct.authType !== 'manual' &&
                     acctRec &&
@@ -327,7 +343,7 @@ function SiteTableRowInner({
                 <ExternalLink size={14} strokeWidth={1.85} />
                 <span>打开签到</span>
               </button>
-              {!isDone && (
+              {!site.accounts?.length && !isDone && (
                 <button
                   type="button"
                   className="btn-ghost row-primary-action"

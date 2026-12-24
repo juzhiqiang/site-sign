@@ -1,3 +1,4 @@
+import { requiresReconciliation } from '../engine/retry-policy'
 import { app, ipcMain } from 'electron'
 import { formatLocalDate, getNextScheduledTime } from '../../shared/date'
 import { IPC_CHANNELS } from '../../shared/ipc'
@@ -285,15 +286,18 @@ export function registerIpcHandlers(deps: {
       !current?.submitted &&
       !['success', 'already_signed', 'interrupted', 'unverified'].includes(current?.status ?? '')
     ) {
-      const dailyStatus = repo.setSiteDailyStatus({
-        siteId: site.id,
-        date: today,
-        accountId: selected?.id,
-        accountLabel: selected?.label,
-        status: 'manual_opened',
-        message: '已打开手动签到窗口，完成后可自动识别或点击标记已签',
-        updatedAt: new Date().toISOString()
-      })
+      const dailyStatus = repo.setSiteDailyStatus(
+        {
+          siteId: site.id,
+          date: today,
+          accountId: selected?.id,
+          accountLabel: selected?.label,
+          status: 'manual_opened',
+          message: '已打开手动签到窗口，完成后可自动识别或点击标记已签',
+          updatedAt: new Date().toISOString()
+        },
+        ledgerKey
+      )
       emit({
         type: 'site_status',
         siteId: site.id,
@@ -442,6 +446,7 @@ export function registerIpcHandlers(deps: {
   })
 
   let debugging = false
+  let lastDebug: { scope: string; index: number; updatedAt: string } | undefined
   handle(
     IPC_CHANNELS.DEBUG_CLICK,
     async (
@@ -457,12 +462,35 @@ export function registerIpcHandlers(deps: {
       if (!site || (site.accounts?.length && !accountId)) throw new Error('请指定当前账号')
       const key = accountId ? site.id + '::' + accountId : site.id
       const date = formatLocalDate()
-      const previous = repo.getDailyStatus(date)[key]
+      const scope = JSON.stringify([date, key, tabId, site.updatedAt])
       debugging = true
       try {
-        if (execute && phase === 'steps') {
+        let reserved: string | undefined
+        const result = await embeddedBrowser.debugClick(tabId, site, phase, index, execute, () => {
+          const active = embeddedBrowser.getState()
+          const saved = repo.getSiteByIdRaw(site.id)
+          if (
+            orchestrator.isRunning() ||
+            active.activeTabId !== tabId ||
+            active.accountId !== accountId ||
+            saved?.updatedAt !== site.updatedAt ||
+            date !== formatLocalDate() ||
+            (accountId && !site.accounts?.some((a) => a.enabled && a.id === accountId))
+          )
+            throw new Error('当前账号或配置已改变，请重新检查')
+          if (phase !== 'steps') return
+          const previous = repo.getDailyStatus(date)[key]
           if (previous && ['success', 'already_signed'].includes(previous.status))
             throw new Error('今日已签，只能检查目标')
+          const continuing =
+            lastDebug?.scope === scope &&
+            lastDebug.updatedAt === previous?.updatedAt &&
+            previous.status === 'unverified' &&
+            index > lastDebug.index
+          if (requiresReconciliation(previous) && !continuing)
+            throw new Error('已提交，请先核实结果，不能重复调试')
+          lastDebug = undefined
+          reserved = new Date().toISOString()
           const dailyStatus = repo.setSiteDailyStatus(
             {
               siteId: site.id,
@@ -472,13 +500,14 @@ export function registerIpcHandlers(deps: {
               submitted: true,
               verification: 'passive_unverified',
               message: '单步调试已开始，完成后请核实并标记结果',
-              updatedAt: new Date().toISOString()
+              updatedAt: reserved
             },
             key
           )
           emit({ type: 'site_status', siteId: site.id, dailyStatus })
-        }
-        return await embeddedBrowser.debugClick(tabId, site, phase, index, execute)
+        })
+        if (result.clicked && reserved) lastDebug = { scope, index, updatedAt: reserved }
+        return result
       } finally {
         debugging = false
       }

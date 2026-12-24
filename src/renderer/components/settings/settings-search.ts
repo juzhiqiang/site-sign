@@ -56,6 +56,8 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = [
   { category: 'engine', keywords: '页面无变化空闲升级 idle 超时 秒 cloudflare' },
   { category: 'engine', keywords: '调试模式 始终显示执行窗口 前台 排查 debug' },
   // tray
+  { category: 'tray', keywords: '身份恢复后自动补跑 掉登 OAuth 登录恢复' },
+  { category: 'tray', keywords: '仅异常时通知 静默 异常汇总' },
   { category: 'tray', keywords: '关闭主窗口时最小化到托盘 后台 常驻 托盘 tray' },
   { category: 'tray', keywords: '开机静默自启动 开机 自启 启动 startup login' },
   { category: 'tray', keywords: '掉登与 cloudflare 人工确认提醒 系统通知 通知 提醒' },
@@ -68,7 +70,10 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchItem[] = [
   { category: 'data', keywords: '日志与每日状态保留天数 日志 保留 天数 清理 retention' },
   { category: 'data', keywords: '清除登录态 cookies 缓存 退出 登录态 危险 clear' },
   // update
-  { category: 'update', keywords: '当前版本 检查更新 软件更新 github releases 下载 安装 升级 update' },
+  {
+    category: 'update',
+    keywords: '当前版本 检查更新 软件更新 github releases 下载 安装 升级 update'
+  },
   { category: 'update', keywords: '启动时自动检查 github 新版本 自动检查 更新' }
 ]
 

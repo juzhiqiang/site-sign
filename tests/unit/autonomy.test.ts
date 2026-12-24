@@ -1,3 +1,4 @@
+import { restorePreviousRule } from '../../src/renderer/utils/site-payload-utils'
 import { diagnoseRuns } from '../../src/shared/diagnostics'
 import { notificationSummary } from '../../src/shared/autonomy'
 import { describe, expect, it } from 'vitest'
@@ -100,5 +101,42 @@ it('compares the same account and pinpoints a failed action', () => {
     problem: '目标缺失',
     priorId: 'ok',
     failedId: 'failure'
+  })
+})
+
+it('compares only common scheduled accounts when both periods have dispatch rosters', () => {
+  const row = (date: string, ids: string[]) =>
+    ({
+      date,
+      trigger: 'scheduled',
+      autoTargets: ids,
+      results: ids.map((siteId) => ({ siteId, message: 'ok', status: 'success' }))
+    }) as RunRecord
+  const runs = [row('2026-12-22', ['a', 'b']), row('2026-12-16', ['b', 'c'])]
+  for (const offset of [0, 7]) expect(weeklyReport([], runs, '2026-12-24', offset).samples).toBe(1)
+})
+
+it('drops all newer optional fields when a previous rule is restored from JSON', () => {
+  const site = JSON.parse(
+    JSON.stringify({
+      id: 's',
+      loginRule: {},
+      checkinRule: { mode: 'steps' },
+      steps: [{ type: 'click', selector: '#old' }],
+      verify: { enabled: true },
+      checkinUrl: 'https://example.test/old',
+      previousRule: {
+        checkinRule: { mode: 'click' },
+        steps: undefined,
+        verify: undefined,
+        checkinUrl: undefined
+      }
+    })
+  )
+  expect(restorePreviousRule(site)).toMatchObject({
+    checkinRule: { mode: 'click' },
+    steps: undefined,
+    verify: undefined,
+    checkinUrl: undefined
   })
 })

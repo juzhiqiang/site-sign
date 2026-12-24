@@ -98,23 +98,7 @@ export function recordManualCompletion({
       }
     ]
   } else if (site.accounts && site.accounts.length > 0) {
-    const enabledAccounts = site.accounts.filter((a) => a.enabled)
-    if (enabledAccounts.length > 0) {
-      const existingToday = repo.getDailyStatus(today)
-      const pendingAccounts = enabledAccounts.filter((acct) => {
-        const cur = existingToday[`${site.id}::${acct.id}`]?.status
-        return cur !== 'success' && cur !== 'already_signed'
-      })
-      const chosen = pendingAccounts.length > 0 ? pendingAccounts : enabledAccounts
-      targets = chosen.map((acct) => ({
-        accountId: acct.id,
-        accountLabel: acct.label,
-        authType: acct.authType,
-        ledgerKey: `${site.id}::${acct.id}`
-      }))
-    } else {
-      targets = [{ authType: site.authType, ledgerKey: site.id }]
-    }
+    throw new Error('请明确选择要确认的账号')
   } else {
     targets = [{ authType: site.authType, ledgerKey: site.id }]
   }

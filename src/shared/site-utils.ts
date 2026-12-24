@@ -76,7 +76,9 @@ export function isSiteCompletedToday(
 ): boolean {
   const enabledAccounts = getEnabledAccounts(site)
   if (enabledAccounts.length > 0) {
-    return enabledAccounts.every((acct) => isDoneStatus(dailyStatus[`${site.id}::${acct.id}`]?.status))
+    return enabledAccounts.every((acct) =>
+      isDoneStatus(dailyStatus[`${site.id}::${acct.id}`]?.status)
+    )
   }
   return isDoneStatus(dailyStatus[site.id]?.status)
 }
@@ -124,17 +126,13 @@ export function aggregateSiteDailyStatus(
     })
   )
 
-  const populated = records
-    .map((r) => r.record)
-    .filter((r): r is SiteDailyStatus => Boolean(r))
+  const populated = records.map((r) => r.record).filter((r): r is SiteDailyStatus => Boolean(r))
 
   if (populated.length === 0) {
     return dailyStatus[site.id]
   }
 
-  const latest = populated.reduce((acc, cur) =>
-    cur.updatedAt > acc.updatedAt ? cur : acc
-  )
+  const latest = populated.reduce((acc, cur) => (cur.updatedAt > acc.updatedAt ? cur : acc))
 
   const total = enabledAccounts.length
   const doneCount = records.filter((r) => isDoneStatus(r.record?.status)).length
@@ -174,8 +172,9 @@ export function aggregateSiteDailyStatus(
     status = 'cancelled'
     message = `${doneCount}/${total} 账号已签，其余已取消`
   } else {
-    status = latest.status
-    message = `${doneCount}/${total} 账号已签 · ${latest.message}`
+    const pending = populated.find((r) => !isDoneStatus(r.status))
+    status = pending?.status ?? 'idle'
+    message = `${doneCount}/${total} 账号已签 · ${pending?.message ?? '仍有账号未执行'}`
   }
 
   // Sum balance deltas when units are consistent
@@ -266,7 +265,8 @@ export function countConsecutiveSiteFaultDays(runs: RunRecord[], siteId: string)
     for (const res of run.results) {
       if (res.siteId !== siteId) continue
       const entry = byDate.get(run.date) ?? { hasFault: false, hasHealthy: false }
-      const fault = res.siteFault ?? (res.status === 'failed' ? classifySiteSideFault(res.message) : undefined)
+      const fault =
+        res.siteFault ?? (res.status === 'failed' ? classifySiteSideFault(res.message) : undefined)
       if (fault) {
         entry.hasFault = true
       } else if (res.status === 'success' || res.status === 'already_signed') {
@@ -350,11 +350,7 @@ export function matchesSiteSearch(
   rawQuery: string,
   extraSearchText?: string
 ): boolean {
-  const tokens = rawQuery
-    .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean)
+  const tokens = rawQuery.trim().toLowerCase().split(/\s+/).filter(Boolean)
   if (tokens.length === 0) return true
 
   const haystackParts: string[] = [

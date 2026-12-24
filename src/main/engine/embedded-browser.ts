@@ -100,7 +100,8 @@ export class EmbeddedBrowserManager {
     site: SiteConfig,
     phase: 'steps' | 'preLoginSteps',
     index: number,
-    execute: boolean
+    execute: boolean,
+    beforeDispatch?: () => void
   ) {
     const tab = this.getActiveTab()
     const step = (phase === 'steps' ? site.steps : site.loginRule.preLoginSteps)?.[index]
@@ -122,6 +123,7 @@ export class EmbeddedBrowserManager {
       throw new Error('只能在本站点调试')
     return uniqueTarget(wc, step.selector, step.text, {
       alternatives: step.alternatives,
+      beforeDispatch,
       inspectOnly: !execute
     })
   }

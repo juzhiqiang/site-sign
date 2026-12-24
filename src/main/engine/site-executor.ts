@@ -1,3 +1,4 @@
+import { readOnlyUrl } from '../../shared/readonly-query'
 import { type BrowserWindow, clipboard } from 'electron'
 import { raceWithAbort } from '../../shared/concurrency-utils'
 import { recipeStepsManageAuth } from '../../shared/recipe-utils'
@@ -123,7 +124,7 @@ export class SiteExecutor {
     const startedMs = Date.now()
     const logs: StepLogEntry[] = []
 
-    const effectiveSite: SiteConfig = ctx.account
+    let effectiveSite: SiteConfig = ctx.account
       ? {
           ...ctx.site,
           authType: ctx.account.authType,
@@ -218,21 +219,23 @@ export class SiteExecutor {
     const partition = getPartitionForSite(effectiveSite, ctx.account)
     const targetUrl = effectiveSite.checkinUrl || effectiveSite.siteUrl
 
-    const checkStatus = async (): Promise<SiteRunResult | undefined> => {
+    const balanceRule = effectiveSite.verify
+    if (balanceRule?.enabled && balanceRule.mode === 'fetch_json' && balanceRule.url) {
+      const safe = readOnlyUrl(effectiveSite, balanceRule.url, ctx.learnedFastPath, targetUrl)
+      // Keep required verification enabled: an unsafe endpoint must never turn into a pass.
+      effectiveSite = { ...effectiveSite, verify: { ...balanceRule, url: safe } }
+    }
+
+    let trialWasUnsigned = false
+    const checkStatus = async (beforeTrial = false): Promise<SiteRunResult | undefined> => {
       const query = effectiveSite.checkinRule.statusQuery
       if (!query || runSignal.aborted) return
       try {
-        const url = new URL(query.url, effectiveSite.siteUrl)
-        if (
-          url.origin !== new URL(effectiveSite.siteUrl).origin ||
-          !['http:', 'https:'].includes(url.protocol) ||
-          url.username ||
-          url.password
-        )
-          return
+        const url = readOnlyUrl(effectiveSite, query.url, ctx.learnedFastPath)
+        if (!url) return
         const response = await withRequestDeadline(
           async (signal) => {
-            const res = await getConfiguredBrowserSession(partition).fetch(url.href, {
+            const res = await getConfiguredBrowserSession(partition).fetch(url, {
               method: 'GET',
               redirect: 'error',
               cache: 'no-store',
@@ -243,10 +246,14 @@ export class SiteExecutor {
           runSignal,
           6000
         )
-        if (evaluateCheckinResponse(response, { responseAssertion: query }).status === 'success') {
-          const message = '只读查询已确认今日签到'
-          updateStatus('already_signed', message)
-          return finish('already_signed', message, { verification: 'action_verified' })
+        const result = evaluateCheckinResponse(response, { responseAssertion: query })
+        if (beforeTrial && result.failureKind === 'assertion') trialWasUnsigned = true
+        if (result.status === 'success') {
+          const newlySigned = trialWasUnsigned && submissionStarted && !beforeTrial
+          const status = newlySigned ? 'success' : 'already_signed'
+          const message = newlySigned ? '只读查询已确认今日签到状态变更' : '只读查询已确认今日签到'
+          updateStatus(status, message)
+          return finish(status, message, { verification: 'action_verified' })
         }
       } catch {
         pushLog('warn', 'checking_in', '只读状态查询暂不可用')
@@ -293,6 +300,10 @@ export class SiteExecutor {
       const message = '上次操作已开始但结果未知，未重复提交，请人工确认站点状态'
       updateStatus('interrupted', message)
       return finish('interrupted', message, {
+        balance:
+          ctx.recoveryBalanceBefore === undefined
+            ? undefined
+            : { before: ctx.recoveryBalanceBefore, unit: verify?.unitLabel },
         verification: 'passive_unverified',
         deferredUrl: targetUrl,
         deferredPartition: partition
@@ -699,10 +710,7 @@ export class SiteExecutor {
       )
         submissionStarted = false
 
-      if (
-        effectiveSite.checkinRule.mode === 'steps' ||
-        (effectiveSite.steps && effectiveSite.steps.length > 0)
-      ) {
+      if (effectiveSite.checkinRule.mode === 'steps') {
         if (!effectiveSite.steps?.length) {
           if (!needsLogin) await captureBalanceBefore()
           const message = '未配置 Recipe 步骤及最终断言，结果未验证'
@@ -786,6 +794,16 @@ export class SiteExecutor {
           }
         }
 
+        if (effectiveSite.trial?.state === 'pending' && effectiveSite.checkinRule.statusQuery) {
+          const prior = await checkStatus(true)
+          if (prior) return prior
+          if (
+            !trialWasUnsigned &&
+            !effectiveSite.checkinRule.successKeywords.length &&
+            !effectiveSite.verify?.enabled
+          )
+            return finish('need_manual', '候选签到前无法读取今日状态，请人工确认')
+        }
         await startTransientTextObserver(win)
 
         const recipeRes = await runRecipeSteps(
@@ -858,6 +876,7 @@ export class SiteExecutor {
           // Give an asynchronous click response time to update the balance once.
           await waitForDomMutationOrTimeout(win, 250, signal)
         }
+        businessRejected = recipeRes.failureKind === 'business'
         return await finalizeWithBalance(recipeRes.status, recipeRes.message)
       }
 

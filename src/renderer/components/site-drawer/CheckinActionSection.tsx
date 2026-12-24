@@ -194,7 +194,7 @@ export function CheckinActionSection({ form, onPatch }: CheckinActionSectionProp
       <details>
         <summary>只读签到状态查询（可选）</summary>
         <p className="field-hint">
-          仅用于结果未知时核对。填写同源、无副作用、表示今天已签的 GET 接口。
+          用于待核实结果和候选验证。请填写同源、无副作用、表示今天已签的 GET 接口。
         </p>
         <input
           className="text-input"

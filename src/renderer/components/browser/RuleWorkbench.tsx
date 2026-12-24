@@ -7,7 +7,7 @@ import type {
   SiteUpsertInput,
   RecipeStep
 } from '../../../shared/types'
-import { buildSiteUpsertPayload } from '../../utils/site-payload-utils'
+import { buildSiteUpsertPayload, restorePreviousRule } from '../../utils/site-payload-utils'
 
 type Click = Extract<RecipeStep, { type: 'click' }>
 interface Props {
@@ -132,7 +132,7 @@ export function RuleWorkbench({
   const lock = busy || working
   const warnings = recordingWarnings(
     browser.recordedSteps ?? [],
-    !!(success.trim() || balance || site.verify?.enabled)
+    !!(success.trim() || balance || site.verify?.enabled || rule.statusQuery)
   )
   return (
     <details className="rule-tools" open={repair ? true : undefined} data-testid="rule-workbench">
@@ -380,7 +380,7 @@ export function RuleWorkbench({
             onClick={() =>
               armed === 'restore'
                 ? void run(async () => {
-                    await save({ ...payload(), ...site.previousRule })
+                    await save(restorePreviousRule(site))
                     return '已恢复签到与验账规则'
                   })
                 : setArmed('restore')

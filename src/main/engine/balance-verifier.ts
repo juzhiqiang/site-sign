@@ -84,6 +84,7 @@ export async function readBalanceFromWindow(
   if (rule.mode === 'fetch_json' && rule.url) {
     const res = await executePageContextFetch(win, {
       url: rule.url,
+      readOnly: true,
       method: rule.method ?? 'GET',
       signal,
       timeoutMs,
@@ -160,7 +161,15 @@ export async function readBalanceDirectHttp(
 
   let resolvedUrl: string
   try {
-    resolvedUrl = new URL(rule.url, baseUrl).toString()
+    const url = new URL(rule.url, baseUrl)
+    if (
+      url.origin !== new URL(baseUrl).origin ||
+      !['http:', 'https:'].includes(url.protocol) ||
+      url.username ||
+      url.password
+    )
+      return undefined
+    resolvedUrl = url.href
   } catch {
     return undefined
   }
@@ -177,6 +186,8 @@ export async function readBalanceDirectHttp(
         const res = await ses.fetch(resolvedUrl, {
           method: rule.method ?? 'GET',
           headers,
+          redirect: 'error',
+          cache: 'no-store',
           signal: requestSignal
         })
         if (!res.ok) return undefined

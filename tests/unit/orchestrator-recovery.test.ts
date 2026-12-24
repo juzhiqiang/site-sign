@@ -54,6 +54,23 @@ describe('account-level batch and recovery', () => {
     })
     return { repo, site, execute, orchestrator }
   }
+  it('does not automatically repeat a failed locator until the rule changes', async () => {
+    const { repo, site, execute, orchestrator } = setup()
+    const date = formatLocalDate()
+    repo.setSiteDailyStatus({
+      siteId: site.id,
+      date,
+      updatedAt: new Date().toISOString(),
+      status: 'failed',
+      message: '未找到点击目标',
+      recoveryReason: 'rule',
+      submitted: false
+    })
+    expect(await orchestrator.runAll('catchup')).toBeNull()
+    expect(execute).not.toHaveBeenCalled()
+    await orchestrator.runSingle(site.id)
+    expect(execute).toHaveBeenCalledOnce()
+  })
   it('reserves one next-day trial and requires explicit approval after verified execution', async () => {
     const { repo, site, execute, orchestrator } = setup()
     const manual = repo.upsertSite({

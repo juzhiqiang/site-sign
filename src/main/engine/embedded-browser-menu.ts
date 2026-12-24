@@ -144,6 +144,8 @@ export function attachEmbeddedKeyboardShortcuts(params: {
   })
 }
 
+let manualCheckId = 0
+
 export function createManualKeywordChecker(params: {
   wc: WebContents
   site: SiteConfig
@@ -159,24 +161,38 @@ export function createManualKeywordChecker(params: {
   }
 
   let detected = false
-  const payload = JSON.stringify({ successKws, alreadyKws })
+  const payload = JSON.stringify({
+    successKws,
+    alreadyKws,
+    failureKws: site.checkinRule.failureKeywords ?? [],
+    id: ++manualCheckId
+  })
   const keywordProbeScript = `(() => {
     const cfg = ${payload};
     const counts=()=>{
       const text=(document.body?.innerText||'').toLowerCase()
-      return Object.fromEntries([...cfg.successKws,...cfg.alreadyKws].filter(k=>k.trim()).map(k=>[k,text.split(k.toLowerCase()).length-1]))
+      return Object.fromEntries([...cfg.successKws,...cfg.alreadyKws,...cfg.failureKws].filter(k=>k.trim()).map(k=>[k,text.split(k.toLowerCase()).length-1]))
     }
-    if(!window.__siteSignManual){
-      const state={before:null}
+    if(window.__siteSignManual?.id!==cfg.id){
+      const state={id:cfg.id,before:null,at:0}
+      state.capture=event=>{
+        if(event.isTrusted||navigator.userActivation.isActive){
+          state.before=counts()
+          state.at=Date.now()
+        }
+      }
+      if(window.__siteSignManual?.capture)document.removeEventListener('click',window.__siteSignManual.capture,true)
       window.__siteSignManual=state
-      document.addEventListener('click',event=>{
-        if(event.isTrusted||navigator.userActivation.isActive)state.before=counts()
-      },true)
+      document.addEventListener('click',state.capture,true)
     }
-    const before=window.__siteSignManual.before
-    if(!before)return {}
+    const {before,at}=window.__siteSignManual
+    if(!before||Date.now()-at>15000)return {}
     const after=counts()
     const fresh=k=>after[k]>(before[k]??0)
+    if(cfg.failureKws.some(fresh)){
+      window.__siteSignManual.before=null
+      return {failed:true}
+    }
     return {already:cfg.alreadyKws.find(fresh),ok:cfg.successKws.find(fresh)}
   })()`
 
@@ -187,11 +203,15 @@ export function createManualKeywordChecker(params: {
       const results = (
         await Promise.all(
           frames.map((frame) =>
-            safeExecuteInFrame<{ already?: string; ok?: string }>(frame, keywordProbeScript)
+            safeExecuteInFrame<{ already?: string; ok?: string; failed?: boolean }>(
+              frame,
+              keywordProbeScript
+            )
           )
         )
-      ).filter((r): r is { already?: string; ok?: string } => Boolean(r))
+      ).filter((r): r is { already?: string; ok?: string; failed?: boolean } => Boolean(r))
       if (detected || wc.isDestroyed()) return detected
+      if (results.some((r) => r.failed)) return false
       const already = results.find((r) => r.already)?.already
       const ok = results.find((r) => r.ok)?.ok
       if (already) {

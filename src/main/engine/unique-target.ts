@@ -8,6 +8,7 @@ export interface TargetOptions {
   commonCheckinLabels?: boolean
   excludeTexts?: string[]
   alternatives?: string[]
+  beforeDispatch?: () => void
   inspectOnly?: boolean
   signal?: AbortSignal
 }
@@ -77,6 +78,7 @@ export async function uniqueTarget(
     const index = results.findIndex((r) => r?.count === 1)
     if (options.inspectOnly) return { clicked: false, count, matchedLabel: results[index]?.label }
     if (options.signal?.aborted) throw new Error('CANCELLED')
+    options.beforeDispatch?.()
     // Do not retry if navigation destroys the frame before delivery can be acknowledged.
     const result = await safeExecuteInFrame<Match>(candidates[index], script(true))
     if (!result) throw new Error('点击后页面已切换，结果待核实')

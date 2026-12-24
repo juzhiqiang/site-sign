@@ -1,3 +1,4 @@
+import { readOnlyUrl } from './readonly-query'
 import { isHttpOrHttpsUrl } from './site-utils'
 import { isValidScheduleTime } from './date'
 import {
@@ -168,8 +169,6 @@ export function validateSiteInput(value: unknown): asserts value is SiteUpsertIn
     )
       throw new Error('只读状态断言无效')
     reference(query.url, '只读状态地址')
-    if (new URL(query.url, String(value.siteUrl)).origin !== new URL(String(value.siteUrl)).origin)
-      throw new Error('状态查询必须与站点同源')
   }
   const assertion = value.checkinRule.responseAssertion
   if (
@@ -250,6 +249,16 @@ export function validateSiteInput(value: unknown): asserts value is SiteUpsertIn
     500,
     '动作链'
   )
+  const site = value as unknown as SiteUpsertInput
+  if (
+    site.verify?.enabled &&
+    site.verify.mode === 'fetch_json' &&
+    site.verify.url &&
+    !readOnlyUrl(site, site.verify.url, undefined, site.checkinUrl || site.siteUrl)
+  )
+    throw new Error('余额查询必须与站点同源，且不能指向 GET 签到接口')
+  if (site.checkinRule.statusQuery && !readOnlyUrl(site, site.checkinRule.statusQuery.url))
+    throw new Error('状态查询必须与站点同源，且不能指向 GET 签到接口')
 }
 export function validateSettingsPatch(value: unknown): asserts value is Partial<AppSettings> {
   if (!isRecord(value)) throw new Error('设置必须为对象')

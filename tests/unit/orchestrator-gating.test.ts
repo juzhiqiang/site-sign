@@ -700,4 +700,79 @@ it('persists temporary failures and retries only the due account, never a submit
   expect(run?.results).toHaveLength(1)
   expect(calls).toEqual(['a', 'b', 'a'])
   expect(run?.results[0].retryCount).toBe(1)
+  const today = run!.date
+  const key = site.id + '::' + site.accounts![0].id
+  const prev = repo.getDailyStatus(today)[key]
+  expect(Date.parse(prev.nextRetryAt!) - Date.parse(prev.updatedAt)).toBeCloseTo(120000, -2)
+  repo.setSiteDailyStatus({ ...prev, updatedAt: '2001-01-01T00:00:00Z' }, key)
+  const scheduled = await restarted.runAll('scheduled')
+  expect(scheduled?.results.some((r) => r.accountId === site.accounts![0].id)).toBe(true)
+})
+
+it('resumes once after OAuth recovery and respects disabled scheduling, day rollover and cancellation', async () => {
+  const repo = makeRepo()
+  const site = repo.upsertSite({
+    name: 'OAuth',
+    siteUrl: 'https://example.test',
+    authType: 'linuxdo',
+    enabled: true,
+    loginRule: {},
+    checkinRule: { mode: 'click', successKeywords: [], alreadySignedKeywords: [] }
+  })
+  const executeAutoSite = vi.fn(async (ctx: SiteExecutionContext): Promise<SiteRunResult> => {
+    const now = new Date().toISOString()
+    return {
+      siteId: ctx.site.id,
+      siteName: site.name,
+      authType: site.authType,
+      status: 'auth_required',
+      message: 'expired again',
+      startedAt: now,
+      finishedAt: now,
+      durationMs: 0,
+      logs: []
+    }
+  })
+  let authed = false
+  const state = (provider: IdentityProvider): IdentityState => ({
+    provider,
+    status: authed ? 'authenticated' : 'unauthenticated'
+  })
+  const create = () =>
+    new CheckinOrchestrator({
+      repo,
+      runner: { executeAutoSite },
+      emit: () => {},
+      identity: {
+        getStates: () => ({ linuxdo: state('linuxdo'), github: state('github') }),
+        checkProvider: async (p) => state(p),
+        markUnauthenticated: state
+      }
+    })
+  const batch = await create().runAll('scheduled')
+  const entry = repo.getDailyStatus(batch!.date)[site.id]
+  expect(entry).toMatchObject({ recoveryReason: 'identity', scheduledOrigin: true })
+  authed = true
+  expect(await create().runDueRecovery()).toBeNull()
+  repo.updateSettings({ autoResumeIdentity: true, scheduleEnabled: false })
+  expect(await create().runDueRecovery()).toBeNull()
+  repo.updateSettings({ scheduleEnabled: true })
+  expect((await create().runDueRecovery())?.trigger).toBe('auto_retry')
+  expect(repo.getDailyStatus(batch!.date)[site.id].identityRetried).toBe(true)
+  expect(await create().runDueRecovery()).toBeNull()
+  repo.setSiteDailyStatus({ ...entry, identityRetried: false })
+  const cancelled = create()
+  const pending = cancelled.runDueRecovery()
+  cancelled.cancel()
+  await pending
+  expect(await create().runDueRecovery()).toBeNull()
+  repo.setSiteDailyStatus(entry)
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    vi.setSystemTime(Date.now() + 86400000)
+    expect(await create().runDueRecovery()).toBeNull()
+  } finally {
+    vi.useRealTimers()
+  }
+  expect(executeAutoSite).toHaveBeenCalledTimes(1)
 })

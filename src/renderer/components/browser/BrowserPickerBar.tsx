@@ -99,14 +99,18 @@ export const BrowserPickerBar = memo(function BrowserPickerBar({
                   <span>登录前步骤</span>
                 </button>
               )}
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => onApply('append_step', '追加到动作链')}
-                data-testid="btn-append-recipe-step"
-              >
-                <span>追加动作链</span>
-              </button>
+              {currentSite.checkinRule.mode === 'manual' ? (
+                <span>请在规则工作台录制候选</span>
+              ) : (
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => onApply('append_step', '追加到动作链')}
+                  data-testid="btn-append-recipe-step"
+                >
+                  <span>追加动作链</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="btn-ghost"
@@ -158,9 +162,7 @@ export const BrowserPickerBar = memo(function BrowserPickerBar({
 
       {(activePicked.warning || activePicked.alternatives.length > 0) && (
         <div className="picker-result-sub">
-          {activePicked.warning && (
-            <span className="picker-warning">{activePicked.warning}</span>
-          )}
+          {activePicked.warning && <span className="picker-warning">{activePicked.warning}</span>}
           {activePicked.alternatives.length > 0 && (
             <div className="picker-alts">
               <span className="picker-alt-label">备选:</span>

@@ -191,6 +191,52 @@ function isStoredAccount(value: unknown): boolean {
   )
 }
 
+function isStoredQuery(query: unknown): boolean {
+  return (
+    isRecord(query) &&
+    textFields(query, ['url', 'jsonPath']) &&
+    (isBoolean(query.equals) || isText(query.equals) || isNumber(query.equals))
+  )
+}
+function isStoredTrial(trial: unknown): boolean {
+  return (
+    isRecord(trial) &&
+    isText(trial.date) &&
+    optional(trial, 'accountId', isText) &&
+    ['pending', 'attempted', 'verified'].includes(String(trial.state)) &&
+    Array.isArray(trial.steps) &&
+    trial.steps.length > 0 &&
+    trial.steps.every(
+      (step) =>
+        isRecord(step) &&
+        step.type === 'click' &&
+        optionalTexts(step, ['selector', 'text', 'signedSelector']) &&
+        (isText(step.selector) || isText(step.text)) &&
+        optional(step, 'alternatives', isTextList)
+    )
+  )
+}
+function isAttemptState(value: Record<string, unknown>) {
+  return (
+    ['submitted', 'businessRejected', 'identityRetried', 'scheduledOrigin'].every((key) =>
+      optional(value, key, isBoolean)
+    ) &&
+    optional(
+      value,
+      'nextRetryAt',
+      (v) => typeof v === 'string' && Number.isFinite(Date.parse(v))
+    ) &&
+    optional(
+      value,
+      'retryCount',
+      (v) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
+    ) &&
+    optional(value, 'recoveryReason', (v) =>
+      ['network', 'timeout', 'identity', 'rule', 'manual', 'uncertain'].includes(String(v))
+    )
+  )
+}
+
 function isStoredSite(value: unknown): boolean {
   if (
     !isRecord(value) ||
@@ -203,6 +249,24 @@ function isStoredSite(value: unknown): boolean {
   )
     return false
   return (
+    optional(value, 'trial', isStoredTrial) &&
+    optional(value.checkinRule, 'statusQuery', isStoredQuery) &&
+    optional(
+      value,
+      'previousRule',
+      (prior) =>
+        isRecord(prior) &&
+        isRecord(prior.checkinRule) &&
+        isText(prior.checkinRule.mode) &&
+        optional(prior.checkinRule, 'statusQuery', isStoredQuery) &&
+        optional(prior, 'checkinUrl', (url) => typeof url === 'string' && isHttpOrHttpsUrl(url)) &&
+        optional(
+          prior,
+          'steps',
+          (steps) => Array.isArray(steps) && steps.every((s) => isRecord(s) && isText(s.type))
+        ) &&
+        optional(prior, 'verify', isRecord)
+    ) &&
     optional(value, 'autoCheckin', isBoolean) &&
     optionalTexts(value, ['partition', 'sessionScope', 'notes']) &&
     ['loginUrl', 'checkinUrl'].every((key) =>
@@ -270,6 +334,7 @@ export function isStoredSettings(value: unknown): boolean {
 function isDailyEntry(value: unknown): boolean {
   return (
     isRecord(value) &&
+    isAttemptState(value) &&
     textFields(value, ['siteId', 'date', 'status', 'message', 'updatedAt']) &&
     runStatuses.has(value.status as string) &&
     optionalTexts(value, ['accountId', 'accountLabel', 'verification']) &&
@@ -331,6 +396,7 @@ export function isStoredRuns(value: unknown): boolean {
               'startedAt',
               'finishedAt'
             ]) &&
+            isAttemptState(result) &&
             runStatuses.has(result.status as string) &&
             isNumber(result.durationMs) &&
             optionalTexts(result, ['accountId', 'accountLabel']) &&

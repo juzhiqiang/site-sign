@@ -28,7 +28,9 @@ export function TrayNotificationSection({
   const showComplete = matchesSettingsQuery(searchQuery, '批次完成汇总通知 汇总 通知 notification')
 
   const showTrayCard = showMinimize || showOpenAtLogin
-  const showNotifyCard = showAttention || showComplete
+  const showResume = matchesSettingsQuery(searchQuery, '身份恢复后自动补跑 掉登 OAuth 登录恢复')
+  const showExceptions = matchesSettingsQuery(searchQuery, '仅异常时通知 静默 异常汇总')
+  const showNotifyCard = showAttention || showComplete || showResume || showExceptions
 
   return (
     <div className="settings-pane-stack">
@@ -68,20 +70,24 @@ export function TrayNotificationSection({
             />
           )}
 
-          <SettingToggleRow
-            title="身份恢复后自动补跑"
-            description="仅补跑当天因基础身份掉登跳过的账号，每个账号最多一次。"
-            checked={!!settings.autoResumeIdentity}
-            ariaLabel="身份恢复后自动补跑"
-            onToggle={(v) => void onUpdateSettings({ autoResumeIdentity: v })}
-          />
-          <SettingToggleRow
-            title="仅异常时通知"
-            description="全部完成时静默，异常按批次合并。需要现场验证时仍按上方设置提醒。"
-            checked={!!settings.notifyExceptionsOnly}
-            ariaLabel="仅异常时通知"
-            onToggle={(v) => void onUpdateSettings({ notifyExceptionsOnly: v })}
-          />
+          {showResume && (
+            <SettingToggleRow
+              title="身份恢复后自动补跑"
+              description="仅补跑当天因基础身份掉登跳过的账号，每个账号最多一次。"
+              checked={!!settings.autoResumeIdentity}
+              ariaLabel="身份恢复后自动补跑"
+              onToggle={(v) => void onUpdateSettings({ autoResumeIdentity: v })}
+            />
+          )}
+          {showExceptions && (
+            <SettingToggleRow
+              title="仅异常时通知"
+              description="全部完成时静默，异常按批次合并。需要现场验证时仍按上方设置提醒。"
+              checked={!!settings.notifyExceptionsOnly}
+              ariaLabel="仅异常时通知"
+              onToggle={(v) => void onUpdateSettings({ notifyExceptionsOnly: v })}
+            />
+          )}
           {showComplete && (
             <SettingToggleRow
               title="签到批次完成汇总通知"

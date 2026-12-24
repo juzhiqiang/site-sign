@@ -39,6 +39,7 @@ export async function executePageContextFetch(
     method: 'GET' | 'POST'
     headers?: Record<string, string>
     body?: string
+    readOnly?: boolean
     extractNewApiUserHeader?: boolean
     signal?: AbortSignal
     timeoutMs?: number
@@ -95,7 +96,9 @@ export async function executePageContextFetch(
       }
       try {
         if (controller.signal.aborted) throw new Error('CANCELLED');
+        if(cfg.readOnly && new URL(cfg.url, location.href).origin!==location.origin)throw new Error('跨域余额查询')
         const res = await fetch(cfg.url, {
+          ...(cfg.readOnly?{redirect:'error',cache:'no-store'}:{}),
           method: cfg.method,
           credentials: 'include',
           headers,

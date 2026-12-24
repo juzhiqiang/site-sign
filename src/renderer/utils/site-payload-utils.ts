@@ -6,7 +6,13 @@ import type {
   SiteConfig,
   SiteUpsertInput
 } from '../../shared/types'
-import type { PickedApplyTarget } from '../components/EmbeddedBrowserView'
+export type PickedApplyTarget =
+  | 'checkin_button'
+  | 'oauth_button'
+  | 'logged_in_selector'
+  | 'balance_selector'
+  | 'append_step'
+  | 'append_pre_login_step'
 
 export function buildSiteUpsertPayload(site: SiteConfig): SiteUpsertInput {
   return {
@@ -82,7 +88,7 @@ export function applyPickedElementToSite(
       selector: picked.selector,
       requirePositiveDelta: site.verify?.requirePositiveDelta ?? true
     }
-  } else if (target === 'append_step') {
+  } else if (target === 'append_step' && site.checkinRule.mode !== 'manual') {
     basePayload.checkinRule.mode = 'steps'
     basePayload.steps = [...(basePayload.steps ?? []), picked.suggestedStep]
   } else if (target === 'append_pre_login_step') {
@@ -102,6 +108,7 @@ export function appendRecordedStepsToSite(
   if (recorded.length === 0) return null
   const basePayload = buildSiteUpsertPayload(site)
   if (target === 'steps') {
+    if (site.checkinRule.mode === 'manual') return null
     basePayload.checkinRule.mode = 'steps'
     basePayload.steps = [...(basePayload.steps ?? []), ...recorded]
     return basePayload
@@ -122,4 +129,16 @@ export function appendRecordedStepsToSite(
     ...converted
   ]
   return basePayload
+}
+
+export function restorePreviousRule(site: SiteConfig): SiteUpsertInput {
+  const previous = site.previousRule
+  if (!previous) throw new Error('未找到已确认的旧规则')
+  return {
+    ...buildSiteUpsertPayload(site),
+    checkinRule: previous.checkinRule,
+    checkinUrl: previous.checkinUrl,
+    steps: previous.steps,
+    verify: previous.verify
+  }
 }

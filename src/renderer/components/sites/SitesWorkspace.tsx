@@ -37,7 +37,7 @@ interface SitesWorkspaceProps {
   onToggleSelected: (siteIds: string[], enabled: boolean) => void
   onOpenSite: (siteId: string) => void
   onOpenManualSite: (siteId: string) => void
-  onMarkManualSigned: (siteId: string) => void
+  onMarkManualSigned: (siteId: string, accountId?: string) => void
 }
 
 const FILTERS: Array<{ key: FilterKey; label: string }> = [
@@ -112,9 +112,7 @@ function SitesWorkspaceInner({
   const searchMatchedSites = useMemo(
     () =>
       searchQuery.trim()
-        ? sites.filter((s) =>
-            matchesSiteSearch(s, searchQuery, promptSearchTextBySiteId.get(s.id))
-          )
+        ? sites.filter((s) => matchesSiteSearch(s, searchQuery, promptSearchTextBySiteId.get(s.id)))
         : sites,
     [sites, searchQuery, promptSearchTextBySiteId]
   )
@@ -154,10 +152,7 @@ function SitesWorkspaceInner({
     () => sites.filter((site) => selectedIds.has(site.id)),
     [sites, selectedIds]
   )
-  const selectedSiteIds = useMemo(
-    () => selectedSites.map((site) => site.id),
-    [selectedSites]
-  )
+  const selectedSiteIds = useMemo(() => selectedSites.map((site) => site.id), [selectedSites])
   const visibleSelectedCount = useMemo(
     () => filteredSites.filter((site) => selectedIds.has(site.id)).length,
     [filteredSites, selectedIds]
@@ -229,9 +224,7 @@ function SitesWorkspaceInner({
         <div className="bulk-actions" aria-label="选中站点批量操作">
           <div className="bulk-scope" role="status">
             <strong>已选 {selectedSites.length} 个站点</strong>
-            <span className="bulk-scope-detail">
-              {selectedSites.map((s) => s.name).join('、')}
-            </span>
+            <span className="bulk-scope-detail">{selectedSites.map((s) => s.name).join('、')}</span>
             {selectedSites.length > visibleSelectedCount && (
               <span className="bulk-scope-detail">
                 含 {selectedSites.length - visibleSelectedCount} 个当前筛选隐藏的站点
@@ -273,11 +266,7 @@ function SitesWorkspaceInner({
             >
               停用选中
             </button>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => setSelectedIds(new Set())}
-            >
+            <button type="button" className="btn-ghost" onClick={() => setSelectedIds(new Set())}>
               清空选择
             </button>
           </div>
@@ -367,7 +356,6 @@ function SitesWorkspaceInner({
   )
 }
 
-export const SitesWorkspace = memo(
-  SitesWorkspaceInner,
-  (prev, next) => Boolean(prev.hidden && next.hidden)
+export const SitesWorkspace = memo(SitesWorkspaceInner, (prev, next) =>
+  Boolean(prev.hidden && next.hidden)
 )

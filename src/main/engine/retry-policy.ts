@@ -49,3 +49,32 @@ export function attemptState(
   }
   return state
 }
+
+export function hasPendingRetry(
+  entry: SiteDailyStatus | undefined,
+  updatedAt: string,
+  date: string
+): entry is SiteDailyStatus & { nextRetryAt: string } {
+  return (
+    !!entry &&
+    entry.date === date &&
+    entry.status === 'failed' &&
+    !entry.submitted &&
+    entry.updatedAt >= updatedAt &&
+    !!entry.nextRetryAt &&
+    Number.isFinite(Date.parse(entry.nextRetryAt))
+  )
+}
+
+// Pending retries run in the idle loop. Changed rules may run on the next normal schedule.
+export function holdScheduledTask(
+  entry: SiteDailyStatus | undefined,
+  updatedAt: string,
+  date: string
+) {
+  if (!entry || entry.date !== date || entry.updatedAt < updatedAt || entry.status !== 'failed')
+    return false
+  return (
+    hasPendingRetry(entry, updatedAt, date) || (entry.recoveryReason === 'rule' && !entry.submitted)
+  )
+}

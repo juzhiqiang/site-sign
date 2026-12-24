@@ -377,4 +377,202 @@ test.describe('Maintenance and IPC boundaries', () => {
     expect(snap.sites[0].name).toBe('保留我的修改')
     expect(JSON.stringify(snap)).not.toContain('unsaved-secret')
   })
+
+  test('waits for late alternate targets and transfers duplicates to manual without a click', async () => {
+    let submitted = 0
+    const server = http.createServer((req, res) => {
+      if (req.url === '/submit') {
+        submitted++
+        res.end('ok')
+        return
+      }
+      res.setHeader('Content-Type', 'text/html; charset=utf-8')
+      res.end(`<p>规则说明，签到成功后可查看奖励</p><div id="buttons"></div><div id="msg"></div>
+        <script>setTimeout(()=>{
+          for(let i=0;i<${req.url === '/ambiguous' ? 2 : 1};i++){
+            const btn=document.createElement('button')
+            btn.className='claim'
+            btn.disabled=true
+            btn.innerText='领取'
+            btn.onclick=async()=>{await fetch('/submit',{method:'POST'});setTimeout(()=>document.querySelector('#msg').textContent='签到成功',370)}
+            document.querySelector('#buttons').appendChild(btn)
+            setTimeout(()=>btn.disabled=false,650)
+          }
+        },650)</script>`)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
+    try {
+      const run = (url: string) =>
+        page.evaluate(async (siteUrl) => {
+          const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+          return api.dryRunSite({
+            name: '动态签到',
+            siteUrl,
+            enabled: true,
+            authType: 'password',
+            loginRule: { username: 'local', password: 'example' },
+            checkinRule: {
+              mode: 'steps',
+              successKeywords: ['签到成功'],
+              alreadySignedKeywords: []
+            },
+            steps: [{ type: 'click', selector: '#old', text: '旧按钮', alternatives: ['.claim'] }]
+          })
+        }, url)
+      expect(await run(origin + '/dynamic')).toMatchObject({
+        status: 'success',
+        verification: 'action_verified'
+      })
+      expect(submitted).toBe(1)
+      expect(await run(origin + '/ambiguous')).toMatchObject({
+        status: 'need_manual',
+        submitted: false
+      })
+      expect(submitted).toBe(1)
+    } finally {
+      server.close()
+    }
+  })
+
+  test('continuous queue handles accounts independently and ignores static success text', async () => {
+    const server = http.createServer((_req, res) => {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8')
+      res.end(
+        '<p>规则说明，签到成功后请勿重复签到</p><button id="daily" onclick="this.textContent=&quot;签到失败，请阅读签到成功条件&quot;">每日签到</button>'
+      )
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
+    try {
+      const id = await page.evaluate(async (siteUrl) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        const site = await api.upsertSite({
+          name: '连续处理',
+          siteUrl,
+          enabled: true,
+          authType: 'password',
+          loginRule: {},
+          accounts: ['A', 'B'].map((key) => ({
+            id: key,
+            label: key,
+            authType: 'password',
+            enabled: true,
+            partition: 'persist:local-' + key
+          })),
+          checkinRule: {
+            mode: 'manual',
+            successKeywords: ['签到成功'],
+            alreadySignedKeywords: ['重复签到'],
+            failureKeywords: ['签到失败']
+          }
+        })
+        return site.id
+      }, origin)
+      await page.reload()
+      await page.getByTestId('btn-run-all').click()
+      const state = () =>
+        page.evaluate(async () =>
+          (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi.getSnapshot()
+        )
+      await expect.poll(async () => (await state()).activeRun.manualQueue.length).toBe(2)
+      await page.getByTestId('start-queue').click()
+      const controls = page.getByTestId('queue-controls')
+      await expect(controls).toContainText('连续处理 · A')
+      await expect
+        .poll(() =>
+          app.evaluate(async ({ webContents }) => {
+            const wc = webContents
+              .getAllWebContents()
+              .find((w) => w.getURL().startsWith('http://127.0.0.1:'))
+            return wc?.executeJavaScript('Boolean(window.__siteSignManual)')
+          })
+        )
+        .toBe(true)
+      await app.evaluate(async ({ webContents }) => {
+        const wc = webContents
+          .getAllWebContents()
+          .find((w) => w.getURL().startsWith('http://127.0.0.1:'))
+        await wc!.executeJavaScript("document.querySelector('#daily').click()", true)
+      })
+      await page.waitForTimeout(1500)
+      expect((await state()).dailyStatus[id + '::A'].status).toBe('need_manual')
+      await controls.getByText('稍后处理').click()
+      await expect(controls).toContainText('连续处理 · B')
+      await controls.getByText('上一项').click()
+      await expect(controls).toContainText('连续处理 · A')
+      await controls.getByText('暂停').click()
+      await page.waitForTimeout(1500)
+      expect((await state()).activeRun.manualQueue).toHaveLength(2)
+      await page.getByTestId('btn-browser-mark-signed').click()
+      await expect.poll(async () => (await state()).dailyStatus[id + '::A']?.status).toBe('success')
+      expect((await state()).dailyStatus[id + '::B'].status).toBe('need_manual')
+      await controls.getByText('继续').click()
+      await expect(controls).toContainText('连续处理 · B')
+      await page.getByTestId('btn-browser-mark-signed').click()
+      await expect.poll(async () => (await state()).activeRun.manualQueue.length).toBe(0)
+      await expect(page.getByTestId('site-status-' + id)).toHaveText('已签到')
+    } finally {
+      server.close()
+    }
+  })
+
+  test('reserves a debug action only on dispatch and blocks repeat clicks', async () => {
+    let submits = 0
+    const server = http.createServer((req, res) => {
+      if (req.url === '/hit') submits++
+      res.setHeader('Content-Type', 'text/html; charset=utf-8')
+      res.end(`<button id="do" onclick="fetch('/hit')">确认</button>`)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const siteUrl = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
+    try {
+      const { id, tabId } = await page.evaluate(async (url) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        const site = await api.upsertSite({
+          name: '单步',
+          siteUrl: url,
+          enabled: true,
+          authType: 'password',
+          loginRule: {},
+          checkinRule: { mode: 'steps', successKeywords: [], alreadySignedKeywords: [] },
+          steps: [
+            { type: 'click', selector: '#missing' },
+            { type: 'click', selector: '#do' }
+          ]
+        })
+        const tab = await api.openSiteInBrowser(site.id)
+        return { id: site.id, tabId: tab.activeTabId! }
+      }, siteUrl)
+      const debug = (index: number, execute = true) =>
+        page.evaluate(
+          async (args) =>
+            (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi.debugClick(
+              args.tabId,
+              'steps',
+              args.index,
+              args.execute
+            ),
+          { tabId, index, execute }
+        )
+      await expect
+        .poll(async () => (await debug(1, false).catch(() => ({ count: 0 }))).count)
+        .toBe(1)
+      expect((await debug(0)).clicked).toBe(false)
+      const status = () =>
+        page.evaluate(
+          async (key) =>
+            (await (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi.getSnapshot())
+              .dailyStatus[key],
+          id
+        )
+      expect((await status())?.submitted).toBeFalsy()
+      expect((await debug(1)).clicked).toBe(true)
+      expect((await status()).submitted).toBe(true)
+      await expect(debug(1)).rejects.toThrow(/核实/)
+      await expect.poll(() => submits).toBe(1)
+    } finally {
+      server.close()
+    }
+  })
 })

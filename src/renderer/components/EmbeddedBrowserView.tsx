@@ -50,13 +50,8 @@ import { BrowserRecordingBar } from './browser/BrowserRecordingBar'
 import { BrowserSessionBar } from './browser/BrowserSessionBar'
 import { BrowserTabBar } from './browser/BrowserTabBar'
 
-export type PickedApplyTarget =
-  | 'checkin_button'
-  | 'oauth_button'
-  | 'logged_in_selector'
-  | 'balance_selector'
-  | 'append_step'
-  | 'append_pre_login_step'
+import type { PickedApplyTarget } from '../utils/site-payload-utils'
+export type { PickedApplyTarget } from '../utils/site-payload-utils'
 
 interface EmbeddedBrowserViewProps {
   repair?: import('../../shared/diagnostics').Diagnosis

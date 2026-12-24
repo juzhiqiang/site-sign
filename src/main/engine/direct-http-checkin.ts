@@ -60,6 +60,10 @@ export async function tryDirectHttpCheckin(params: {
     return {
       status,
       message,
+      balance:
+        submitted && balanceBefore !== undefined
+          ? { before: balanceBefore, unit: verifyRule?.unitLabel }
+          : undefined,
       verification: status === 'interrupted' ? 'passive_unverified' : undefined
     }
   }

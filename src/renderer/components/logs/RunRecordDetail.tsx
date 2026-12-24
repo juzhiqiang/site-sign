@@ -109,6 +109,11 @@ export const RunRecordDetail = memo(function RunRecordDetail({ run }: RunRecordD
                     ? ` · 余额变化 ${item.balance.delta > 0 ? '+' : ''}${item.balance.delta}${item.balance.unit ? ` ${item.balance.unit}` : ''}`
                     : ''}
                   {verifyBadge ? ` · ${verifyBadge.label}` : ''}
+                  {item.retryCount ? ' · 当日自动重试 ' + item.retryCount + ' 次' : ''}
+                  {item.nextRetryAt
+                    ? ' · 计划重试 ' + formatLocalTimeWithSeconds(item.nextRetryAt)
+                    : ''}
+                  {item.recoveryReason === 'uncertain' ? ' · 结果待核实，仅只读核对' : ''}
                   {item.siteFault ? ` · ${item.siteFault.label}` : ''}
                 </span>
               </div>

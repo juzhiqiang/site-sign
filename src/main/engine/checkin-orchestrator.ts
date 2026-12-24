@@ -1,5 +1,10 @@
 import { version } from '../../../package.json'
-import { attemptState, requiresReconciliation } from './retry-policy'
+import {
+  attemptState,
+  requiresReconciliation,
+  hasPendingRetry,
+  holdScheduledTask
+} from './retry-policy'
 import crypto from 'crypto'
 import { getTaskConflictKeys, runConflictAwarePool } from '../../shared/concurrency-utils'
 import { formatLocalDate } from '../../shared/date'
@@ -503,13 +508,17 @@ export class CheckinOrchestrator {
     const ledgerKeys = new Set<string>()
     for (const task of this.expandTasks(sites)) {
       const prev = ledger[task.ledgerKey]
-      if (!prev || prev.date !== today || prev.submitted || prev.updatedAt < task.site.updatedAt)
+      if (
+        !prev ||
+        prev.date !== today ||
+        prev.submitted ||
+        prev.updatedAt < task.site.updatedAt ||
+        (prev.scheduledOrigin && !settings.scheduleEnabled)
+      )
         continue
       if (
-        prev.status === 'failed' &&
-        prev.nextRetryAt &&
-        Date.parse(prev.nextRetryAt) <= now &&
-        (!prev.scheduledOrigin || settings.scheduleEnabled)
+        hasPendingRetry(prev, task.site.updatedAt, today) &&
+        Date.parse(prev.nextRetryAt) <= now
       ) {
         ledgerKeys.add(task.ledgerKey)
       }
@@ -754,7 +763,8 @@ export class CheckinOrchestrator {
     const ledger = this.repo.getDailyStatus(today)
     const tasks = this.expandTasks(sites).filter(
       (task) =>
-        (!['scheduled', 'catchup'].includes(trigger) || !ledger[task.ledgerKey]?.nextRetryAt) &&
+        (!['scheduled', 'catchup'].includes(trigger) ||
+          !holdScheduledTask(ledger[task.ledgerKey], task.site.updatedAt, today)) &&
         (!options.ledgerKeys || options.ledgerKeys.has(task.ledgerKey)) &&
         (!options.failedOnly ||
           ['failed', 'unverified', 'interrupted', 'cancelled'].includes(
