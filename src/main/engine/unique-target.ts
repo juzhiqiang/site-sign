@@ -4,6 +4,7 @@ import { SHADOW_DOM_QUERY_HELPER_JS } from './dom-scripts'
 import { getInteractableFrames, safeExecuteInFrame } from './frame-utils'
 
 export interface TargetOptions {
+  allowedOrigin?: string
   strict?: boolean
   commonCheckinLabels?: boolean
   excludeTexts?: string[]
@@ -23,7 +24,17 @@ export async function uniqueTarget(
   text?: string,
   options: TargetOptions = {}
 ) {
-  const frames = getInteractableFrames(wc)
+  const frames = getInteractableFrames(wc).filter((frame) => {
+    if (!options.allowedOrigin) return true
+    try {
+      return (
+        new URL(frame.url).origin === options.allowedOrigin &&
+        new URL(wc.getURL()).origin === options.allowedOrigin
+      )
+    } catch {
+      return false
+    }
+  })
   const primary = parseIframeSelector(selector)
   const rules = [
     ...(selector ? [{ selector }] : []),
@@ -35,6 +46,7 @@ export async function uniqueTarget(
     const parsed = 'selector' in rule ? parseIframeSelector(rule.selector) : primary
     const candidates = orderFramesForSelector(frames, parsed)
     const config = JSON.stringify({
+      allowedOrigin: options.allowedOrigin,
       selector: 'selector' in rule ? parsed.innerSelector : '',
       text: 'text' in rule ? rule.text : '',
       generic: options.commonCheckinLabels && text === '签到' && !('selector' in rule),
@@ -44,6 +56,7 @@ export async function uniqueTarget(
     const script = (commit: boolean) => `(() => {
  ${SHADOW_DOM_QUERY_HELPER_JS}
  const cfg=${config};
+ if(cfg.allowedOrigin && location.origin!==cfg.allowedOrigin)return {count:0}
  const clean=s=>(s||'').trim().replace(/\\s+/g,' ').toLowerCase()
  const label=el=>clean(el.innerText||el.getAttribute('aria-label')||el.value||el.textContent)
  let nodes

@@ -1,3 +1,4 @@
+import { lessonUrl } from '../../shared/guided'
 import { readOnlyUrl } from '../../shared/readonly-query'
 import { type BrowserWindow, clipboard } from 'electron'
 import { raceWithAbort } from '../../shared/concurrency-utils'
@@ -704,6 +705,15 @@ export class SiteExecutor {
 
       let needsLogin = detectNeedsLogin(effectiveSite, page)
       if (
+        effectiveSite.authType === 'session' &&
+        (needsLogin || page.hasPasswordInput || !lessonUrl(page.url, effectiveSite.siteUrl))
+      ) {
+        return finish('need_manual', '请在本站重新登录后完成签到', {
+          deferredUrl: targetUrl,
+          deferredPartition: partition
+        })
+      }
+      if (
         needsLogin &&
         effectiveSite.checkinRule.mode === 'visit' &&
         !effectiveSite.rules?.rewardOnLogin
@@ -725,6 +735,7 @@ export class SiteExecutor {
           !needsLogin &&
           !requiresFreshLogin &&
           effectiveSite.authType !== 'manual' &&
+          effectiveSite.authType !== 'session' &&
           !(effectiveSite.loginRule.loggedInSelector && page.hasLoggedInSelector)
         ) {
           const firstStep = effectiveSite.steps.find((step) => step.type !== 'wait')
@@ -824,6 +835,10 @@ export class SiteExecutor {
               submissionStarted = true
               const result = await clickBySelectorOrText(win, sel, text, {
                 strict: true,
+                allowedOrigin:
+                  effectiveSite.authType === 'session'
+                    ? new URL(effectiveSite.siteUrl).origin
+                    : undefined,
                 alternatives,
                 signal
               })
@@ -1067,6 +1082,10 @@ export class SiteExecutor {
             effectiveSite.checkinRule.buttonText || '签到',
             {
               strict: true,
+              allowedOrigin:
+                effectiveSite.authType === 'session'
+                  ? new URL(effectiveSite.siteUrl).origin
+                  : undefined,
               commonCheckinLabels: true,
               signal,
               excludeTexts: effectiveSite.checkinRule.alreadySignedKeywords

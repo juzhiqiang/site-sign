@@ -55,9 +55,7 @@ function createEmbeddedWindowAdapter(wc: WebContents): BrowserWindow {
   return adapter as unknown as BrowserWindow
 }
 
-function createEmbeddedRunnerAdapter(
-  popupWindows: Set<BrowserWindow>
-): RunnerWindowManager {
+function createEmbeddedRunnerAdapter(popupWindows: Set<BrowserWindow>): RunnerWindowManager {
   const runnerAdapter = {
     async navigate(
       win: BrowserWindow,
@@ -133,8 +131,16 @@ export async function runEmbeddedBrowserAutoLogin(params: {
   signal: AbortSignal
   onProviderSessionInvalidated: (provider: IdentityProvider, reason: string) => void
 }): Promise<EmbeddedBrowserAutoLoginResult> {
-  const { wc, site, account, password, settings, popupWindows, signal, onProviderSessionInvalidated } =
-    params
+  const {
+    wc,
+    site,
+    account,
+    password,
+    settings,
+    popupWindows,
+    signal,
+    onProviderSessionInvalidated
+  } = params
 
   if (wc.isDestroyed()) {
     return { ok: false, status: 'failed', message: '当前内置浏览标签页已关闭' }
@@ -153,11 +159,11 @@ export async function runEmbeddedBrowserAutoLogin(params: {
       }
     : site
 
-  if (effectiveSite.authType === 'manual') {
+  if (effectiveSite.authType === 'manual' || effectiveSite.authType === 'session') {
     return {
       ok: false,
       status: 'failed',
-      message: '当前站点为纯手动模式，未配置自动登录方式'
+      message: '当前站点需要本人登录'
     }
   }
 

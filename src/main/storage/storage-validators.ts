@@ -33,7 +33,7 @@ const optionalTexts = (record: Record<string, unknown>, keys: string[]): boolean
   keys.every((key) => optional(record, key, isText))
 const recordValues = (value: unknown, validate: (entry: unknown) => boolean): boolean =>
   isRecord(value) && Object.values(value).every(validate)
-const authTypes = new Set(['linuxdo', 'github', 'password', 'manual'])
+const authTypes = new Set(['linuxdo', 'github', 'password', 'manual', 'session'])
 const runStatuses = new Set([
   'idle',
   'checking_auth',

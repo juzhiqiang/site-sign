@@ -51,6 +51,8 @@ export function getAuthTypeLabel(authType: AuthType): string {
       return 'Linux.do 登录'
     case 'github':
       return 'GitHub 登录'
+    case 'session':
+      return '保留登录态'
     case 'password':
       return '账号密码'
     case 'manual':

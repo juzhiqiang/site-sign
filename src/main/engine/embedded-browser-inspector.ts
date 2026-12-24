@@ -1,4 +1,5 @@
 import type { WebContents, WebFrameMain } from 'electron'
+import { lessonUrl } from '../../shared/guided'
 import { appendRecordedStep } from '../../shared/embedded-browser-utils'
 import {
   applyIframePrefixToPickedPayload,
@@ -18,7 +19,7 @@ import {
   EMBEDDED_ISOLATED_WORLD_ID,
   PICKER_INJECT_SCRIPT,
   READ_PICKER_STATE_SCRIPT,
-  RECORDER_INJECT_SCRIPT
+  buildRecorderScript
 } from './embedded-browser-scripts'
 import { getInteractableFrames, safeExecuteInFrame, type ExecutableFrame } from './frame-utils'
 
@@ -29,6 +30,7 @@ interface RawRecordedEvent {
 }
 
 export interface InspectorTargetTab {
+  recordOrigin?: string
   webContents: WebContents
   setLastPicked: (picked: PickedElementResult | undefined) => void
 }
@@ -36,6 +38,7 @@ export interface InspectorTargetTab {
 export class EmbeddedBrowserInspector {
   private pickerActive = false
   private recordingActive = false
+  private recordingStartUrl?: string
   private recordingOwner?: WebContents
   private recordedSteps: RecipeStep[] = []
   private interactivePollTimer: NodeJS.Timeout | null = null
@@ -64,11 +67,27 @@ export class EmbeddedBrowserInspector {
     return this.recordingActive
   }
 
+  getRecordingStartUrl(): string | undefined {
+    return this.recordingOwner === this.getActiveTab()?.webContents
+      ? this.recordingStartUrl
+      : undefined
+  }
+
   getRecordedSteps(): RecipeStep[] | undefined {
     if (this.recordingOwner !== this.getActiveTab()?.webContents) return
     return this.recordingActive || this.recordedSteps.length > 0
       ? [...this.recordedSteps]
       : undefined
+  }
+
+  private allowed(tab: InspectorTargetTab, frameUrl: string): boolean {
+    return (
+      !tab.recordOrigin ||
+      Boolean(
+        lessonUrl(tab.webContents.getURL(), tab.recordOrigin) &&
+        lessonUrl(frameUrl, tab.recordOrigin)
+      )
+    )
   }
 
   private wrapWebFrameMain(frame: WebFrameMain, isMainFrame: boolean): ExecutableFrame {
@@ -104,15 +123,22 @@ export class EmbeddedBrowserInspector {
     return await safeExecuteInFrame<T>(frame, code)
   }
 
-  private async runOnAllFrames(wc: WebContents, script: string): Promise<void> {
+  private async runOnAllFrames(
+    wc: WebContents,
+    script: string,
+    scope?: InspectorTargetTab
+  ): Promise<void> {
     if (wc.isDestroyed()) return
-    const frames = getInteractableFrames(wc)
+    const frames = getInteractableFrames(wc).filter((f) => !scope || this.allowed(scope, f.url))
     await Promise.all(frames.map((frame) => this.execInFrame(wc, frame, script)))
   }
 
   async injectActiveOverlays(wc: WebContents): Promise<void> {
-    if (this.pickerActive) await this.runOnAllFrames(wc, PICKER_INJECT_SCRIPT)
-    if (this.recordingActive) await this.runOnAllFrames(wc, RECORDER_INJECT_SCRIPT)
+    const tab = this.getActiveTab()
+    if (tab?.webContents !== wc) return
+    if (this.pickerActive) await this.runOnAllFrames(wc, PICKER_INJECT_SCRIPT, tab)
+    if (this.recordingActive && this.recordingOwner === wc)
+      await this.runOnAllFrames(wc, buildRecorderScript(!!tab.recordOrigin), tab)
   }
 
   async cleanupOnTabSwitch(wc: WebContents): Promise<void> {
@@ -217,11 +243,13 @@ export class EmbeddedBrowserInspector {
       const readState = async (
         frame: ExecutableFrame
       ): Promise<{ payload: RawPickedElementPayload | null; cancelled: boolean } | undefined> =>
-        this.execInFrame<{ payload: RawPickedElementPayload | null; cancelled: boolean }>(
-          wc,
-          frame,
-          READ_PICKER_STATE_SCRIPT
-        )
+        !this.allowed(tab, frame.url)
+          ? Promise.resolve(undefined)
+          : this.execInFrame<{ payload: RawPickedElementPayload | null; cancelled: boolean }>(
+              wc,
+              frame,
+              READ_PICKER_STATE_SCRIPT
+            )
 
       if (sourceFrame && !sourceFrame.isDestroyed() && !sourceFrame.detached) {
         const isMain = Boolean(mainFrame && sourceFrame === mainFrame)
@@ -310,6 +338,7 @@ export class EmbeddedBrowserInspector {
 
       let added = false
       for (const frame of frames) {
+        if (!this.allowed(tab, frame.url)) continue
         const events = await this.execInFrame<RawRecordedEvent[]>(
           wc,
           frame,
@@ -319,7 +348,7 @@ export class EmbeddedBrowserInspector {
         if (!Array.isArray(events) || events.length === 0) continue
 
         for (const ev of events) {
-          if (!ev || !ev.payload) continue
+          if (!ev || !ev.payload || (tab.recordOrigin && ev.action !== 'click')) continue
           const normalizedRaw = !frame.isMainFrame
             ? applyIframePrefixToPickedPayload(
                 ev.payload,
@@ -368,6 +397,7 @@ export class EmbeddedBrowserInspector {
       return
     }
     if (enabled) {
+      if (!this.allowed(tab, tab.webContents.getURL())) throw new Error('请返回本站再拾取')
       if (this.recordingActive) {
         this.recordingActive = false
         await this.runOnAllFrames(tab.webContents, CLEANUP_RECORDER_SCRIPT)
@@ -375,7 +405,7 @@ export class EmbeddedBrowserInspector {
       await this.runOnAllFrames(tab.webContents, CLEAR_HIGHLIGHT_SCRIPT)
       this.pickerActive = true
       tab.setLastPicked(undefined)
-      await this.runOnAllFrames(tab.webContents, PICKER_INJECT_SCRIPT)
+      await this.runOnAllFrames(tab.webContents, PICKER_INJECT_SCRIPT, tab)
       this.updatePoller()
       this.onStateChanged()
     } else {
@@ -397,6 +427,10 @@ export class EmbeddedBrowserInspector {
       return
     }
     if (enabled) {
+      const start = tab.recordOrigin
+        ? lessonUrl(tab.webContents.getURL(), tab.recordOrigin)
+        : undefined
+      if (tab.recordOrigin && !start) throw new Error('请返回本站签到页再开始演示')
       if (this.pickerActive) {
         this.pickerActive = false
         await this.runOnAllFrames(tab.webContents, CLEANUP_PICKER_SCRIPT)
@@ -404,8 +438,9 @@ export class EmbeddedBrowserInspector {
       await this.runOnAllFrames(tab.webContents, CLEAR_HIGHLIGHT_SCRIPT)
       this.recordingActive = true
       if (this.recordingOwner !== tab.webContents) this.recordedSteps = []
+      if (!this.recordedSteps.length) this.recordingStartUrl = start
       this.recordingOwner = tab.webContents
-      await this.runOnAllFrames(tab.webContents, RECORDER_INJECT_SCRIPT)
+      await this.runOnAllFrames(tab.webContents, buildRecorderScript(!!tab.recordOrigin), tab)
       this.updatePoller()
       this.onStateChanged()
     } else {
@@ -431,6 +466,7 @@ export class EmbeddedBrowserInspector {
     this.recordingActive = false
     if (clearSteps) {
       this.recordingOwner = undefined
+      this.recordingStartUrl = undefined
       this.recordedSteps = []
     }
   }

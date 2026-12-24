@@ -91,7 +91,8 @@ export function AccountsSection({ defaultAuthType, accounts, onChange }: Account
 
       {accounts.length === 0 ? (
         <span className="field-hint">
-          默认使用站点级单账号配置；如需同一站点串行跑多个独立分区账号（并自动复用 cf_clearance），可点击添加。
+          默认使用站点级单账号配置；如需同一站点串行跑多个独立分区账号（并自动复用
+          cf_clearance），可点击添加。
         </span>
       ) : (
         <div className="accounts-card-list">
@@ -104,9 +105,7 @@ export function AccountsSection({ defaultAuthType, accounts, onChange }: Account
                     <input
                       type="checkbox"
                       checked={acct.enabled}
-                      onChange={(e) =>
-                        updateAt(idx, (a) => ({ ...a, enabled: e.target.checked }))
-                      }
+                      onChange={(e) => updateAt(idx, (a) => ({ ...a, enabled: e.target.checked }))}
                     />
                     <span>启用</span>
                   </label>
@@ -183,6 +182,7 @@ export function AccountsSection({ defaultAuthType, accounts, onChange }: Account
                   <option value="linuxdo">Linux.do</option>
                   <option value="github">GitHub</option>
                   <option value="password">账密</option>
+                  <option value="session">保留登录态</option>
                 </select>
                 <input
                   className="text-input mono-input"

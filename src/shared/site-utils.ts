@@ -338,6 +338,7 @@ const AUTH_SEARCH_ALIASES: Record<SiteConfig['authType'], string> = {
   linuxdo: 'linuxdo linux.do',
   github: 'github',
   password: 'password 账密 账号密码',
+  session: 'session 会话 引导 演示',
   manual: 'manual 手动 手动签到'
 }
 

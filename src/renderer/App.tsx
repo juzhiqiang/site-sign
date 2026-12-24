@@ -24,6 +24,7 @@ import { ActionBanner } from './components/ActionBanner'
 import { AppSidebar } from './components/AppSidebar'
 import type { PickedApplyTarget } from './components/EmbeddedBrowserView'
 import type { SettingsCategoryId } from './components/settings/settings-search'
+import { GuidedSetup } from './components/sites/GuidedSetup'
 import { SitesWorkspace } from './components/sites/SitesWorkspace'
 import { TopBar, type AppView } from './components/TopBar'
 import { getSiteStatusMeta } from './components/status-meta'
@@ -596,6 +597,13 @@ export function App() {
           </div>
         )}
 
+        {activeView === 'sites' && (
+          <GuidedSetup
+            sites={snapshot.sites}
+            create={store.saveSite}
+            open={handleOpenSiteEmbedded}
+          />
+        )}
         <SitesWorkspace
           hidden={activeView !== 'sites'}
           sites={snapshot.sites}

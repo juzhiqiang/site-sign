@@ -71,6 +71,62 @@ describe('account-level batch and recovery', () => {
     await orchestrator.runSingle(site.id)
     expect(execute).toHaveBeenCalledOnce()
   })
+  it('isolates a guided draft and schedules one next-day attempt before explicit activation', async () => {
+    const { repo, execute, orchestrator } = setup()
+    const draft = repo.upsertSite({
+      name: '演示站',
+      siteUrl: 'https://lesson.test',
+      authType: 'session',
+      enabled: true,
+      autoCheckin: false,
+      loginRule: {},
+      checkinRule: { mode: 'manual', successKeywords: ['已领取'], alreadySignedKeywords: [] }
+    })
+    expect(draft.sessionScope).toBe('isolated')
+    const request = {
+      ...draft,
+      loginRule: {},
+      steps: [{ type: 'click' as const, text: '签到' }],
+      trialRequest: { action: 'stage' as const }
+    }
+    expect(() => repo.upsertSite({ ...request, checkinUrl: 'https://other.test/' })).toThrow()
+    const staged = repo.upsertSite({ ...request, checkinUrl: 'https://lesson.test/claim' })
+    expect(staged.autoCheckin).not.toBe(false)
+    await orchestrator.runAll('scheduled')
+    expect(execute.mock.calls.some(([ctx]) => ctx.site.id === draft.id)).toBe(false)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.now() + 86400000)
+      execute.mockImplementation(async (ctx) => ({
+        siteId: ctx.site.id,
+        siteName: ctx.site.name,
+        authType: ctx.site.authType,
+        submitted: true,
+        status: 'success' as const,
+        verification: 'action_verified' as const,
+        message: 'ok',
+        startedAt: new Date().toISOString(),
+        finishedAt: new Date().toISOString(),
+        durationMs: 1,
+        logs: []
+      }))
+      await orchestrator.runAll('scheduled')
+      const verified = repo.getSitesForRenderer().find((s) => s.id === draft.id)!
+      expect(verified.trial?.state).toBe('verified')
+      expect(verified.autoCheckin).toBe(false)
+      const approved = repo.upsertSite({
+        ...verified,
+        loginRule: {},
+        trialRequest: { action: 'approve' }
+      })
+      expect(approved.checkinRule.mode).toBe('steps')
+      expect(approved.autoCheckin).not.toBe(false)
+      expect(approved.checkinUrl).toBe('https://lesson.test/claim')
+      await repo.flushAsync()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
   it('reserves one next-day trial and requires explicit approval after verified execution', async () => {
     const { repo, site, execute, orchestrator } = setup()
     const manual = repo.upsertSite({

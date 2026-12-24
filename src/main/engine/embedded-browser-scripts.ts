@@ -248,7 +248,7 @@ const SHARED_DOM_SELECTOR_UTILS = `
       id: el.id || undefined,
       role: el.getAttribute('role') || undefined,
       inputType: tag === 'input' ? (el.getAttribute('type') || 'text') : undefined,
-      text: (el.innerText || el.textContent || el.value || el.getAttribute('aria-label') || el.getAttribute('title') || '').replace(/\\s+/g, ' ').trim().slice(0, 80),
+      text: (el.isContentEditable || tag === 'textarea' || tag === 'select' || (tag === 'input' && !['button','submit','reset'].includes(el.type))) ? '' : (el.innerText || el.textContent || el.value || el.getAttribute('aria-label') || el.getAttribute('title') || '').replace(/\\s+/g, ' ').trim().slice(0, 80),
       candidates,
       fallbackPath
     };
@@ -423,7 +423,8 @@ export function buildHighlightSelectorScript(innerSelector: string): string {
   })()`
 }
 
-export const RECORDER_INJECT_SCRIPT = `(() => {
+export function buildRecorderScript(clickOnly: boolean) {
+  return `(() => {
   if (typeof window.__sitesignCleanupRecorder === 'function') {
     window.__sitesignCleanupRecorder();
   }
@@ -444,6 +445,7 @@ export const RECORDER_INJECT_SCRIPT = `(() => {
     pushRecorded('click', target);
   };
   const onChange = (e) => {
+    if (${clickOnly}) return;
     const target = getDeepEventTarget(e);
     if (!target || target.nodeType !== 1) return;
     const tag = target.tagName.toLowerCase();
@@ -465,7 +467,8 @@ export const RECORDER_INJECT_SCRIPT = `(() => {
   window.addEventListener('change', onChange, true);
   window.__sitesignCleanupRecorder = cleanup;
 })();`
-
+}
+export const RECORDER_INJECT_SCRIPT = buildRecorderScript(false)
 export const CLEANUP_RECORDER_SCRIPT = `if (typeof window.__sitesignCleanupRecorder === 'function') window.__sitesignCleanupRecorder();`
 
 export const DRAIN_RECORDED_QUEUE_SCRIPT = `(() => {

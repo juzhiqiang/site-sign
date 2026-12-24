@@ -7,6 +7,7 @@ import type { ActiveRunState, SiteConfig, SiteDailyStatus } from '../../../share
 import { getAuthTypeLabel, getSiteStatusMeta, getVerificationBadge } from '../status-meta'
 
 interface SiteTableRowProps {
+  today: string
   site: SiteConfig
   selected: boolean
   onSelectSite: (siteId: string, selected: boolean) => void
@@ -99,6 +100,7 @@ function areSiteRowPropsEqual(prev: SiteTableRowProps, next: SiteTableRowProps):
     prev.onRunSingle === next.onRunSingle &&
     prev.onRunAccount === next.onRunAccount &&
     prev.onSelectSite === next.onSelectSite &&
+    prev.today === next.today &&
     prev.onOpenSite === next.onOpenSite &&
     prev.onOpenManualSite === next.onOpenManualSite &&
     prev.onMarkManualSigned === next.onMarkManualSigned &&
@@ -108,6 +110,7 @@ function areSiteRowPropsEqual(prev: SiteTableRowProps, next: SiteTableRowProps):
 }
 
 function SiteTableRowInner({
+  today,
   site,
   selected,
   onSelectSite,
@@ -155,6 +158,8 @@ function SiteTableRowInner({
     ['success', 'already_signed', 'unverified', 'interrupted'].includes(effectiveStatus ?? '')
       ? getVerificationBadge(record?.verification, record?.status)
       : null
+  const guided =
+    site.authType === 'session' && !site.accounts?.length && site.checkinRule.mode === 'manual'
   const isManual = !hasAutoCapableAccount(site)
   const isExcludedFromAuto = !isManual && site.autoCheckin === false
   const isDone = effectiveStatus === 'success' || effectiveStatus === 'already_signed'
@@ -332,7 +337,28 @@ function SiteTableRowInner({
       </td>
       <td>
         <div className="row-actions">
-          {isManual ? (
+          {guided ? (
+            <>
+              <button className="btn-ghost row-primary-action" onClick={() => onOpenSite(site.id)}>
+                {site.trial?.state === 'verified'
+                  ? '确认启用'
+                  : site.trial?.state === 'attempted'
+                    ? '重新演示'
+                    : site.trial
+                      ? '待验证'
+                      : '继续演示'}
+              </button>
+              {site.trial?.state === 'pending' && site.trial.date < today && (
+                <button
+                  disabled={activeRun.running}
+                  className="btn-ghost row-primary-action"
+                  onClick={() => onRunSingle(site.id)}
+                >
+                  验证
+                </button>
+              )}
+            </>
+          ) : isManual ? (
             <>
               <button
                 type="button"

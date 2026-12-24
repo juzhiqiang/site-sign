@@ -45,6 +45,7 @@ const FILTERS: Array<{ key: FilterKey; label: string }> = [
   { key: 'linuxdo', label: 'Linux.do' },
   { key: 'github', label: 'GitHub' },
   { key: 'password', label: '账号密码' },
+  { key: 'session', label: '保留登录态' },
   { key: 'manual', label: '手动签到' }
 ]
 
@@ -122,6 +123,7 @@ function SitesWorkspaceInner({
       linuxdo: 0,
       github: 0,
       password: 0,
+      session: 0,
       manual: 0
     }
     for (const s of searchMatchedSites) {
@@ -331,6 +333,7 @@ function SitesWorkspaceInner({
             <tbody>
               {filteredSites.map((site) => (
                 <SiteTableRow
+                  today={today}
                   key={site.id}
                   site={site}
                   selected={selectedIds.has(site.id)}

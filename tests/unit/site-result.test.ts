@@ -672,3 +672,21 @@ it('retains the pre-submit balance for read-only verification when cancelling a 
   })
   expect(mocks.fetch).toHaveBeenCalledTimes(2)
 })
+
+it.each([
+  { url: 'https://example.test/login', hasPasswordInput: true },
+  { url: 'https://other.test/', hasPasswordInput: false }
+])('hands expired or redirected guided sessions to the user without clicking %o', async (page) => {
+  mocks.inspect.mockResolvedValue({ ...page, hasLoggedInSelector: false, bodyText: '' })
+  const { ctx, executor } = setup({
+    authType: 'session',
+    steps: [{ type: 'click', text: '签到' }],
+    checkinRule: { mode: 'steps', successKeywords: [], alreadySignedKeywords: [] }
+  })
+  expect(await executor.executeAutoSite(ctx)).toMatchObject({
+    status: 'need_manual',
+    submitted: false
+  })
+  expect(mocks.click).not.toHaveBeenCalled()
+  expect(mocks.passwordLogin).not.toHaveBeenCalled()
+})

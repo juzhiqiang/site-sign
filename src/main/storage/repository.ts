@@ -1,4 +1,5 @@
 import crypto from 'crypto'
+import { lessonUrl } from '../../shared/guided'
 import { validateResourceEdit } from '../../shared/resources'
 import path from 'path'
 import { redactSecrets } from '../../shared/backup-utils'
@@ -345,7 +346,7 @@ export class AppRepository {
       authType: input.authType,
       enabled: input.enabled,
       autoCheckin: input.autoCheckin === false ? false : undefined,
-      sessionScope,
+      sessionScope: input.authType === 'session' ? 'isolated' : sessionScope,
       partition: input.partition?.trim() || undefined,
       cfAutoWaitSeconds: input.cfAutoWaitSeconds,
       notes: input.notes?.trim() || undefined,
@@ -438,7 +439,20 @@ export class AppRepository {
         record.siteUrl !== existing.siteUrl
       )
         throw new Error('仅支持原半自动站点')
+      const guided = existing.authType === 'session' && !existing.accounts?.length
       if (action === 'stage') {
+        if (guided) {
+          if (
+            record.authType !== 'session' ||
+            record.accounts?.length ||
+            record.partition !== existing.partition
+          )
+            throw new Error('请保持演示账号和会话不变')
+          const start = lessonUrl(record.checkinUrl || record.siteUrl, record.siteUrl)
+          if (!start) throw new Error('请选择本站签到页')
+          record.checkinUrl = start
+          record.autoCheckin = true
+        }
         if (
           record.accounts?.length
             ? !record.accounts.some(
@@ -467,10 +481,14 @@ export class AppRepository {
         Object.assign(record, existing, {
           trial: undefined,
           steps: existing.trial.steps,
+          autoCheckin: guided ? true : existing.autoCheckin,
           updatedAt: record.updatedAt,
           checkinRule: { ...existing.checkinRule, mode: 'steps' }
         })
-      } else record.steps = undefined
+      } else {
+        record.steps = undefined
+        if (guided) record.autoCheckin = false
+      }
     }
     if (existing && existing.siteUrl === record.siteUrl) {
       const { checkinRule, steps, verify, checkinUrl } = existing
@@ -519,7 +537,12 @@ export class AppRepository {
       current.trial.state !== (state === 'attempted' ? 'pending' : 'attempted')
     )
       return
-    const saved = { ...current, trial: { ...current.trial, state } }
+    const saved = {
+      ...current,
+      autoCheckin:
+        current.authType === 'session' && !current.accounts?.length ? false : current.autoCheckin,
+      trial: { ...current.trial, state }
+    }
     const next = this.sites.map((s) => (s === current ? saved : s))
     writeJsonAtomic(this.sitesPath, next, false, true)
     this.sites = next

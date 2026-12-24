@@ -92,6 +92,7 @@ export function BasicInfoSection({
               <option value="linuxdo">依赖 Linux.do 登录</option>
               <option value="github">依赖 GitHub 登录</option>
               <option value="password">账号密码自动登录</option>
+              <option value="session">保留登录态（本人登录）</option>
               <option value="manual">纯手动签到（不自动登录）</option>
             </select>
             {form.authType === 'manual' && (

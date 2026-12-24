@@ -763,6 +763,12 @@ export class CheckinOrchestrator {
     const ledger = this.repo.getDailyStatus(today)
     const tasks = this.expandTasks(sites).filter(
       (task) =>
+        !(
+          task.site.authType === 'session' &&
+          task.site.trial?.state === 'pending' &&
+          task.site.trial.date >= today &&
+          trigger !== 'recovery'
+        ) &&
         (!['scheduled', 'catchup'].includes(trigger) ||
           !holdScheduledTask(ledger[task.ledgerKey], task.site.updatedAt, today)) &&
         (!options.ledgerKeys || options.ledgerKeys.has(task.ledgerKey)) &&

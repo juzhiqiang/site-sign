@@ -1,4 +1,5 @@
 import type { useManualSession } from '../hooks/useManualSession'
+import { GuidedLesson } from './browser/GuidedLesson'
 import { RuleWorkbench } from './browser/RuleWorkbench'
 import {
   useCallback,
@@ -253,12 +254,14 @@ export function EmbeddedBrowserView({
   }, [findBarOpen, onFindInPage])
 
   const currentSite = sites.find((s) => s.id === browser.siteId)
+  const sessionSite = currentSite?.authType === 'session' && !currentSite.accounts?.length
+  const guided = sessionSite && currentSite.checkinRule.mode === 'manual'
   const enabledAccounts = currentSite?.accounts?.filter((a) => a.enabled) ?? []
   const activeAccount = browser.accountId
     ? currentSite?.accounts?.find((a) => a.id === browser.accountId)
     : undefined
   const canAutoLogin = Boolean(
-    currentSite && (activeAccount?.authType ?? currentSite.authType) !== 'manual'
+    currentSite && !['manual', 'session'].includes(activeAccount?.authType ?? currentSite.authType)
   )
   const activeAutoLoginNotice =
     autoLoginFeedback && autoLoginFeedback.tabId === (browser.activeTabId ?? '')
@@ -569,29 +572,33 @@ export function EmbeddedBrowserView({
               </button>
             )}
 
-            <button
-              type="button"
-              className="browser-toggle-btn"
-              aria-pressed={Boolean(browser.pickerActive)}
-              onClick={() => onTogglePicker(!browser.pickerActive)}
-              title="点选页面元素生成稳定 CSS 选择器"
-              data-testid="btn-browser-picker"
-            >
-              <Crosshair size={14} strokeWidth={1.9} aria-hidden="true" />
-              <span>拾取</span>
-            </button>
+            {!guided && (
+              <>
+                <button
+                  type="button"
+                  className="browser-toggle-btn"
+                  aria-pressed={Boolean(browser.pickerActive)}
+                  onClick={() => onTogglePicker(!browser.pickerActive)}
+                  title="点选页面元素生成稳定 CSS 选择器"
+                  data-testid="btn-browser-picker"
+                >
+                  <Crosshair size={14} strokeWidth={1.9} aria-hidden="true" />
+                  <span>拾取</span>
+                </button>
 
-            <button
-              type="button"
-              className={`browser-toggle-btn${browser.recordingActive ? ' is-recording' : ''}`}
-              aria-pressed={Boolean(browser.recordingActive)}
-              onClick={() => onToggleRecording(!browser.recordingActive)}
-              title="连续录制点击与填写操作生成动作链"
-              data-testid="btn-browser-record"
-            >
-              <Circle size={12} strokeWidth={2.2} aria-hidden="true" />
-              <span>录制</span>
-            </button>
+                <button
+                  type="button"
+                  className={`browser-toggle-btn${browser.recordingActive ? ' is-recording' : ''}`}
+                  aria-pressed={Boolean(browser.recordingActive)}
+                  onClick={() => onToggleRecording(!browser.recordingActive)}
+                  title="连续录制点击与填写操作生成动作链"
+                  data-testid="btn-browser-record"
+                >
+                  <Circle size={12} strokeWidth={2.2} aria-hidden="true" />
+                  <span>录制</span>
+                </button>
+              </>
+            )}
 
             <button
               type="button"
@@ -816,7 +823,19 @@ export function EmbeddedBrowserView({
             {q.recording && <span>录制期间暂停切换</span>}
           </div>
         )}
-        {currentSite && (
+        {sessionSite && (
+          <GuidedLesson
+            key={browser.activeTabId}
+            browser={browser}
+            site={currentSite}
+            busy={busy}
+            save={onSaveSite}
+            record={onToggleRecording}
+            pick={onTogglePicker}
+            clear={() => onEditRecording('clear')}
+          />
+        )}
+        {currentSite && !guided && (
           <RuleWorkbench
             repair={repair}
             key={browser.activeTabId}
@@ -831,7 +850,7 @@ export function EmbeddedBrowserView({
             pick={() => onTogglePicker(true)}
           />
         )}
-        {showRecordingBar && (
+        {!guided && showRecordingBar && (
           <BrowserRecordingBar
             recordingActive={Boolean(browser.recordingActive)}
             recordedSteps={recordedSteps}
@@ -842,7 +861,7 @@ export function EmbeddedBrowserView({
           />
         )}
 
-        {activePicked && !browser.pickerActive && (
+        {!guided && activePicked && !browser.pickerActive && (
           <BrowserPickerBar
             baseSelector={browser.lastPicked!.selector}
             activePicked={activePicked}

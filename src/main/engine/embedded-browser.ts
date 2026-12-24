@@ -58,6 +58,8 @@ import {
 } from '../utils/external-protocol'
 
 interface EmbeddedTabRuntime {
+  pickRevision?: number
+  recordOrigin?: string
   tabId: string
   siteId: string
   siteName: string
@@ -123,6 +125,7 @@ export class EmbeddedBrowserManager {
       throw new Error('只能在本站点调试')
     return uniqueTarget(wc, step.selector, step.text, {
       alternatives: step.alternatives,
+      allowedOrigin: tab.recordOrigin,
       beforeDispatch,
       inspectOnly: !execute
     })
@@ -160,7 +163,9 @@ export class EmbeddedBrowserManager {
         if (!active) return undefined
         return {
           webContents: active.view.webContents,
+          recordOrigin: active.recordOrigin,
           setLastPicked: (picked) => {
+            if (picked) active.pickRevision = (active.pickRevision ?? 0) + 1
             active.lastPicked = picked
           }
         }
@@ -217,7 +222,9 @@ export class EmbeddedBrowserManager {
       isManualCheckin: active.isManualCheckin || undefined,
       pickerActive: this.inspector.isPickerActive() || undefined,
       lastPicked: active.lastPicked,
+      pickRevision: active.pickRevision,
       recordingActive: this.inspector.isRecordingActive() || undefined,
+      recordingStartUrl: this.inspector.getRecordingStartUrl(),
       recordedSteps: this.inspector.getRecordedSteps(),
       find: active.find ? { ...active.find } : undefined,
       loadError: active.loadError ? { ...active.loadError } : undefined,
@@ -383,6 +390,8 @@ export class EmbeddedBrowserManager {
     const tab: EmbeddedTabRuntime = {
       tabId: params.tabId,
       siteId: params.site.id,
+      recordOrigin:
+        params.site.authType === 'session' ? new URL(params.site.siteUrl).origin : undefined,
       siteName: params.site.name,
       accountId: params.accountId,
       accountLabel: params.accountLabel,
@@ -627,6 +636,7 @@ export class EmbeddedBrowserManager {
       void tab.view.webContents.loadURL(targetUrl).catch(() => {})
     } else if (tab) {
       tab.siteName = site.name
+      tab.recordOrigin = site.authType === 'session' ? new URL(site.siteUrl).origin : undefined
       tab.accountLabel = accountLabel
       tab.lastUsedAt = ++this.useCounter
       if (options?.isManualCheckin) {

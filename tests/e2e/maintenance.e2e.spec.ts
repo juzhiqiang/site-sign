@@ -663,4 +663,86 @@ test.describe('Maintenance and IPC boundaries', () => {
       server.close()
     }
   })
+
+  test('guided setup records only same-site clicks after login and does not replay the demonstration', async () => {
+    let submissions = 0
+    const server = http.createServer((req, res) => {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8')
+      if (req.url === '/submit') {
+        submissions++
+        res.end('领取完成')
+        return
+      }
+      res.end(`<button id="login" onclick="history.pushState({},'', '/daily?token=PRIVATE'); this.remove()">登录</button>
+<input id="sensitive"><button id="claim" onclick="fetch('/submit').then(r=>r.text()).then(t=>document.querySelector('#result').textContent=t)">领取</button>
+<div id="result"></div><div id="credits">12 积分</div>`)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
+      const act = (code: string) =>
+        app.evaluate(
+          async ({ webContents }, args) => {
+            const target = webContents
+              .getAllWebContents()
+              .find((w) => w.getURL().startsWith(args.origin))
+            if (!target) return false
+            return target.executeJavaScript(args.code, true)
+          },
+          { origin, code }
+        )
+      const snapshot = () =>
+        page.evaluate(async () =>
+          (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi.getSnapshot()
+        )
+      await expect(page.getByTestId('btn-guided-setup')).toBeVisible({ timeout: 1600 })
+      await page.getByTestId('btn-guided-setup').click()
+      await page.getByLabel('接入网址').fill(origin + '/?code=PRIVATE')
+      await page.getByText('创建并打开').click()
+      const start = page.getByRole('button', { name: '开始演示' })
+      await expect(start).toBeEnabled()
+      await expect.poll(() => act("!!document.querySelector('#login')")).toBe(true)
+      await act("document.querySelector('#login').click()")
+      await start.click()
+      await expect(page.getByText('结束演示')).toBeVisible()
+      await act(
+        "const el=document.querySelector('#sensitive');el.click();el.value='INPUT_SECRET';el.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('#claim').click()"
+      )
+      await expect.poll(() => act("document.querySelector('#result').textContent")).toBe('领取完成')
+      await page.getByText('结束演示').click()
+      const save = page.getByRole('button', { name: '保存并等待验证' })
+      await expect(save).toBeDisabled()
+      await page.getByText('拾取成功提示').click()
+      await expect.poll(async () => (await snapshot()).embeddedBrowser.pickerActive).toBe(true)
+      await act("document.querySelector('#result').click()")
+      await expect
+        .poll(async () => (await snapshot()).embeddedBrowser.lastPicked?.text, { timeout: 2000 })
+        .toBe('领取完成')
+      await expect(page.getByLabel('新增成功提示')).toHaveValue('领取完成', { timeout: 2000 })
+      await page.getByText('拾取余额').click()
+      await expect.poll(async () => (await snapshot()).embeddedBrowser.pickerActive).toBe(true)
+      await act("document.querySelector('#credits').click()")
+      await page.getByLabel('验账单位').fill('积分')
+      await save.click()
+      await expect(page.getByText(/次日起.*验证一次/)).toBeVisible()
+      await page.evaluate(async () =>
+        (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi.runAll()
+      )
+      await page.reload()
+      const { sites } = await snapshot()
+      expect(sites).toHaveLength(1)
+      expect(sites[0]).toMatchObject({
+        sessionScope: 'isolated',
+        authType: 'session',
+        checkinUrl: origin + '/daily',
+        trial: { state: 'pending', steps: [{ type: 'click', text: '领取' }] },
+        verify: { enabled: true, mode: 'dom_selector', unitLabel: '积分' },
+        checkinRule: { successKeywords: ['领取完成'] }
+      })
+      expect(JSON.stringify(sites)).not.toMatch(/PRIVATE|INPUT_SECRET/)
+      expect(submissions).toBe(1)
+    } finally {
+      server.close()
+    }
+  })
 })

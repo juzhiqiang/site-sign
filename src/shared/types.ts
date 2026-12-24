@@ -1,4 +1,4 @@
-export type AuthType = 'linuxdo' | 'github' | 'password' | 'manual'
+export type AuthType = 'session' | 'linuxdo' | 'github' | 'password' | 'manual'
 export type IdentityProvider = 'linuxdo' | 'github'
 export type CheckinActionMode = 'click' | 'visit' | 'fetch' | 'steps' | 'manual'
 export type SessionScope = 'shared' | 'isolated'
@@ -642,6 +642,8 @@ export interface EmbeddedBrowserState {
   isManualCheckin?: boolean
   pickerActive?: boolean
   lastPicked?: PickedElementResult
+  pickRevision?: number
+  recordingStartUrl?: string
   recordingActive?: boolean
   recordedSteps?: RecipeStep[]
   find?: EmbeddedBrowserFindState

@@ -11,7 +11,7 @@ import {
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
-const authTypes = ['linuxdo', 'github', 'password', 'manual']
+const authTypes = ['linuxdo', 'github', 'password', 'manual', 'session']
 function text(value: unknown, name: string, required = false): void {
   if (value === undefined && !required) return
   if (typeof value !== 'string' || (required && !value.trim()) || value.length > 100_000)
