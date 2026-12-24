@@ -19,6 +19,9 @@ test.describe('Maintenance and IPC boundaries', () => {
 
   test.beforeEach(async () => {
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sitesign-maintenance-e2e-'))
+    await launch()
+  })
+  async function launch() {
     const env: Record<string, string> = {
       ...Object.fromEntries(
         Object.entries(process.env).filter(
@@ -49,7 +52,7 @@ test.describe('Maintenance and IPC boundaries', () => {
         identityKeepAliveMinutes: 0
       })
     )
-  })
+  }
 
   test.afterEach(async () => {
     if (app) await app.close()
@@ -674,7 +677,7 @@ test.describe('Maintenance and IPC boundaries', () => {
         return
       }
       res.end(`<button id="login" onclick="history.pushState({},'', '/daily?token=PRIVATE'); this.remove()">登录</button>
-<input id="sensitive"><button id="claim" onclick="fetch('/submit').then(r=>r.text()).then(t=>document.querySelector('#result').textContent=t)">领取</button>
+<input id="sensitive"><button id="claim" onclick="fetch('/submit').then(r=>r.text()).then(t=>{document.querySelector('#result').textContent=t;document.querySelector('#credits').textContent='17 积分'})">领取</button>
 <div id="result"></div><div id="credits">12 积分</div>`)
     })
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -741,6 +744,29 @@ test.describe('Maintenance and IPC boundaries', () => {
       })
       expect(JSON.stringify(sites)).not.toMatch(/PRIVATE|INPUT_SECRET/)
       expect(submissions).toBe(1)
+      // Only backdate the trial in this isolated fixture. Relaunch to test persistence.
+      await app.close()
+      const file = path.join(dataDir, 'data', 'sites.json')
+      const records = JSON.parse(fs.readFileSync(file, 'utf8'))
+      records[0].trial.date = '2000-01-01'
+      fs.writeFileSync(file, JSON.stringify(records))
+      await launch()
+      await page.getByRole('button', { name: '验证', exact: true }).click()
+      await expect.poll(async () => (await snapshot()).sites[0].trial?.state).toBe('verified')
+      expect((await snapshot()).sites[0].autoCheckin).toBe(false)
+      await page.evaluate(async () =>
+        (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi.runAll()
+      )
+      expect(submissions).toBe(2)
+      await page.getByText('确认启用', { exact: true }).click()
+      await page
+        .locator('.rule-tools')
+        .getByRole('button', { name: '确认启用', exact: true })
+        .click()
+      await expect.poll(async () => (await snapshot()).sites[0].checkinRule.mode).toBe('steps')
+      await page.getByTestId('tab-resources').click()
+      await expect(page.getByTestId('resource-' + sites[0].id)).toContainText('17 积分')
+      expect(submissions).toBe(2)
     } finally {
       server.close()
     }

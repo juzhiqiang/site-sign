@@ -1635,6 +1635,9 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     await mainPage.getByTestId('btn-dismiss-app-update').click()
     await expect(mainPage.getByTestId('banner-app-update')).toBeHidden()
 
+  })
+
+  test('manages the prompt library, backs up prompts and finds a site by linked content', async () => {
     // 7h. Standalone AI Prompt Vault: create, tag filter, search, one-click copy, and SiteDrawer linked prompt
     await mainPage.getByTestId('tab-prompts').click()
     await expect(mainPage.getByTestId('prompts-view')).toBeVisible()
