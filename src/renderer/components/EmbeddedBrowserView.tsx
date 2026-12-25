@@ -1,4 +1,6 @@
 import type { useManualSession } from '../hooks/useManualSession'
+import type { WorkflowSet } from '../../shared/workflows'
+import { WorkflowEditor } from './browser/WorkflowEditor'
 import { GuidedLesson } from './browser/GuidedLesson'
 import { RuleWorkbench } from './browser/RuleWorkbench'
 import {
@@ -18,6 +20,7 @@ import {
   ChevronRight,
   Circle,
   Code2,
+  Workflow,
   Crosshair,
   Download,
   ExternalLink,
@@ -122,7 +125,9 @@ export function EmbeddedBrowserView({
   onMarkManualSigned,
   onBoundsChange
 }: EmbeddedBrowserViewProps) {
-  const stageRef = useRef<HTMLDivElement>(null)
+  const [workflowOpen, toggleWorkflow] = useState(false)
+  const [drafts, setDrafts] = useState(() => new Map<string, WorkflowSet>())
+  const [stageNode, setStageNode] = useState<HTMLDivElement | null>(null)
   const findInputRef = useRef<HTMLInputElement>(null)
   const [urlDraft, setUrlDraft] = useState<{ base: string; value: string } | null>(null)
   const urlInput = urlDraft && urlDraft.base === browser.url ? urlDraft.value : browser.url
@@ -165,7 +170,7 @@ export function EmbeddedBrowserView({
 
   // Sync native WebContentsView bounds with the stage DOM box
   useEffect(() => {
-    const stage = stageRef.current
+    const stage = stageNode
     if (!stage) return
 
     let rafId = 0
@@ -192,7 +197,7 @@ export function EmbeddedBrowserView({
       observer.disconnect()
       window.removeEventListener('resize', syncBounds)
     }
-  }, [onBoundsChange])
+  }, [onBoundsChange, stageNode])
 
   // Focus find input whenever Ctrl+F or button opens the find bar
   useEffect(() => {
@@ -256,11 +261,43 @@ export function EmbeddedBrowserView({
 
   const currentSite = sites.find((s) => s.id === browser.siteId)
   const sessionSite = currentSite?.authType === 'session' && !currentSite.accounts?.length
-  const guided = sessionSite && currentSite.checkinRule.mode === 'manual'
+  const guided =
+    currentSite?.workflows?.mode !== 'custom' &&
+    sessionSite &&
+    currentSite.checkinRule.mode === 'manual'
   const enabledAccounts = currentSite?.accounts?.filter((a) => a.enabled) ?? []
   const activeAccount = browser.accountId
     ? currentSite?.accounts?.find((a) => a.id === browser.accountId)
     : undefined
+  const chooseAccount = !!currentSite?.accounts?.length && !activeAccount
+  const stage = (
+    <div
+      ref={setStageNode}
+      className="embedded-browser-stage"
+      data-testid="embedded-browser-stage"
+    />
+  )
+  const activeFlows = (activeAccount ?? currentSite)?.workflows
+  const custom = activeFlows?.mode === 'custom'
+  const runSaved = async (flow: 'login' | 'balance') => {
+    const tabId = browser.activeTabId
+    if (!tabId) return
+    setAutoLoginFeedback({
+      tabId,
+      ok: true,
+      message: flow === 'login' ? '正在运行登录流程' : '正在运行余额流程'
+    })
+    try {
+      const result = await window.siteSignApi.runSavedWorkflow(tabId, flow)
+      setAutoLoginFeedback({ tabId, ok: result.status === 'completed', message: result.message })
+    } catch (e) {
+      setAutoLoginFeedback({
+        tabId,
+        ok: false,
+        message: e instanceof Error ? e.message : '流程运行失败'
+      })
+    }
+  }
   const canAutoLogin = Boolean(
     currentSite && !['manual', 'session'].includes(activeAccount?.authType ?? currentSite.authType)
   )
@@ -272,8 +309,8 @@ export function EmbeddedBrowserView({
     ? dailyStatus[formatLedgerKey(browser.siteId, browser.accountId)]?.status
     : undefined
   const isManualPending =
-    (currentSite?.authType === 'manual' ||
-      currentSite?.checkinRule.mode === 'manual' ||
+    ((!custom &&
+      (currentSite?.authType === 'manual' || currentSite?.checkinRule.mode === 'manual')) ||
       ['unverified', 'interrupted', 'need_manual', 'manual_opened'].includes(
         currentStatus ?? ''
       )) &&
@@ -554,7 +591,46 @@ export function EmbeddedBrowserView({
               </button>
             )}
 
-            {canAutoLogin && (
+            {currentSite && (
+              <button
+                type="button"
+                className="browser-toggle-btn"
+                disabled={
+                  browser.recordingActive || browser.autoLoginRunning || (busy && workflowOpen)
+                }
+                aria-pressed={workflowOpen}
+                onClick={() => {
+                  if (browser.pickerActive || browser.lastPicked) onTogglePicker(false)
+                  toggleWorkflow(!workflowOpen)
+                }}
+                data-testid="workflow-toggle"
+                title="标记并编辑当前账号的自动化流程"
+              >
+                <Workflow size={15} />
+                <span>流程</span>
+              </button>
+            )}
+            {!workflowOpen &&
+              custom &&
+              (['login', 'balance'] as const).map(
+                (flow) =>
+                  activeFlows[flow].some((s) => !s.disabled) && (
+                    <button
+                      type="button"
+                      key={flow}
+                      disabled={
+                        busy || browser.recordingActive || browser.pickerActive || browser.loading
+                      }
+                      className="browser-toggle-btn"
+                      title="运行当前账号已保存的自定义流程"
+                      data-testid={flow === 'login' ? 'workflow-sign-in' : 'workflow-query'}
+                      onClick={() => void runSaved(flow)}
+                    >
+                      {flow === 'login' ? '运行登录' : '查余额'}
+                    </button>
+                  )
+              )}
+            {!workflowOpen && !custom && canAutoLogin && (
               <button
                 type="button"
                 className="browser-toggle-btn"
@@ -581,7 +657,7 @@ export function EmbeddedBrowserView({
               </button>
             )}
 
-            {!guided && (
+            {!workflowOpen && !guided && (
               <>
                 <button
                   type="button"
@@ -690,7 +766,7 @@ export function EmbeddedBrowserView({
           </div>
         )}
 
-        {activeAutoLoginNotice && (
+        {!workflowOpen && activeAutoLoginNotice && (
           <div
             className={activeAutoLoginNotice.ok ? 'browser-info-bar' : 'browser-error-bar'}
             role="status"
@@ -832,7 +908,7 @@ export function EmbeddedBrowserView({
             {q.recording && <span>录制期间暂停切换</span>}
           </div>
         )}
-        {sessionSite && (
+        {!workflowOpen && sessionSite && (
           <GuidedLesson
             key={browser.activeTabId}
             browser={browser}
@@ -844,7 +920,7 @@ export function EmbeddedBrowserView({
             clear={() => onEditRecording('clear')}
           />
         )}
-        {currentSite && !guided && (
+        {!workflowOpen && currentSite && !guided && (
           <RuleWorkbench
             repair={repair}
             key={browser.activeTabId}
@@ -859,7 +935,7 @@ export function EmbeddedBrowserView({
             pick={() => onTogglePicker(true)}
           />
         )}
-        {!guided && showRecordingBar && (
+        {!workflowOpen && !guided && showRecordingBar && (
           <BrowserRecordingBar
             recordingActive={Boolean(browser.recordingActive)}
             recordedSteps={recordedSteps}
@@ -870,7 +946,7 @@ export function EmbeddedBrowserView({
           />
         )}
 
-        {!guided && activePicked && !browser.pickerActive && (
+        {!workflowOpen && !guided && activePicked && !browser.pickerActive && (
           <BrowserPickerBar
             baseSelector={browser.lastPicked!.selector}
             activePicked={activePicked}
@@ -884,11 +960,32 @@ export function EmbeddedBrowserView({
           />
         )}
 
-        <div
-          ref={stageRef}
-          className="embedded-browser-stage"
-          data-testid="embedded-browser-stage"
-        />
+        {workflowOpen && chooseAccount && (
+          <div className="browser-info-bar">请从上方账号列表选择要编辑的账号。</div>
+        )}
+        {workflowOpen && currentSite && !chooseAccount && browser.activeTabId ? (
+          <WorkflowEditor
+            key={browser.activeTabId}
+            drafts={drafts}
+            onDraft={(key, value) =>
+              setDrafts((prev) => {
+                const next = new Map(prev)
+                if (value) next.set(key, value)
+                else next.delete(key)
+                return next
+              })
+            }
+            browser={browser}
+            site={currentSite}
+            sites={sites}
+            busy={busy}
+            pick={onTogglePicker}
+          >
+            {stage}
+          </WorkflowEditor>
+        ) : (
+          stage
+        )}
       </div>
     </main>
   )

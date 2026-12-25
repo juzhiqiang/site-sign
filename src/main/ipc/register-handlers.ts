@@ -1,3 +1,6 @@
+import { validateWorkflows, type WorkflowSet, type WorkflowRun } from '../../shared/workflows'
+import { runWorkflow } from '../engine/workflow-runner'
+import { workflowPage } from '../engine/workflow-page'
 import { requiresReconciliation } from '../engine/retry-policy'
 import { balanceQuery } from '../../shared/resources'
 import { getPartitionForSite } from '../../shared/session-utils'
@@ -509,7 +512,133 @@ export function registerIpcHandlers(deps: {
     await embeddedBrowser.close()
   })
 
+  const workflowContext = (tabId: string) => {
+    const { siteId } = embeddedBrowser.getState()
+    const site = siteId && repo.getSiteByIdRaw(siteId)
+    if (!site) throw Error('请先选择站点')
+    return { site, ...embeddedBrowser.workflowTarget(site, tabId) }
+  }
+  handle(IPC_CHANNELS.SAVE_WORKFLOWS, (_e, tabId: string, set: WorkflowSet) => {
+    if (orchestrator.isRunning()) throw Error('请等待当前执行结束')
+    const { site, account } = workflowContext(tabId)
+    const changedSite = repo.saveWorkflows(site.id, account?.id, set)
+    emit({ type: 'state', changedSite })
+    onTrayRefresh()
+  })
   let debugging = false
+  handle(
+    IPC_CHANNELS.RUN_WORKFLOW,
+    async (_e, tabId: string, draft: WorkflowSet | null, run: WorkflowRun) => {
+      if (debugging) throw Error('请等待调试结束')
+      const { site, account, wc, guard } = workflowContext(tabId)
+      const set = draft ?? (account ?? site).workflows
+      if (!set || (!draft && set.mode !== 'custom')) throw Error('请先保存并启用自定义流程')
+      validateWorkflows(set, site.siteUrl, false)
+      const accountId = account?.id
+      const key = formatLedgerKey(site.id, accountId)
+      const date = formatLocalDate()
+      if (account?.enabled === false) throw Error('请先启用该账号')
+      return await orchestrator.withWorkflowDebug(site, async (signal) => {
+        const check = () => {
+          guard()
+          if (
+            date !== formatLocalDate() ||
+            repo.getSitesReadonly().find((s) => s.id === site.id)?.updatedAt !== site.updatedAt
+          )
+            throw Error('配置或日期已改变，请重新测试')
+        }
+        const password =
+          (account ?? site).authType === 'password'
+            ? await repo.decryptSitePasswordAsync(site.id, accountId)
+            : undefined
+        check()
+        let reserved: string | undefined
+        const result = await runWorkflow(set, run, {
+          signal,
+          unit: (account ?? site).resource?.unit ?? site.verify?.unitLabel,
+          perform: workflowPage({
+            wc,
+            signal,
+            siteUrl: site.siteUrl,
+            guard: check,
+            password,
+            username: account ? account.username : site.loginRule.username
+          }),
+          onTrace: (message) =>
+            emit({
+              type: 'log',
+              siteId: site.id,
+              log: {
+                timestamp: new Date().toISOString(),
+                level: 'info',
+                phase: 'checking_in',
+                message
+              }
+            }),
+          onSubmit: () => {
+            check()
+            const prior = repo.getDailyStatus(date)[key]
+            if (prior && ['success', 'already_signed'].includes(prior.status))
+              throw Error('今日已签，已阻止重复提交')
+            if (requiresReconciliation(prior)) throw Error('已提交，请核实结果后标记')
+            reserved = new Date().toISOString()
+            const dailyStatusPatch = repo.setSiteDailyStatusPatch(
+              {
+                siteId: site.id,
+                accountId,
+                date,
+                status: 'unverified',
+                submitted: true,
+                updatedAt: reserved,
+                verification: 'passive_unverified',
+                message: '流程测试已提交，请核实签到结果'
+              },
+              key
+            )
+            emit({ type: 'site_status', siteId: site.id, dailyStatusPatch })
+          }
+        })
+        if (
+          reserved &&
+          repo.getDailyStatus(date)[key]?.updatedAt === reserved &&
+          (result.status === 'success' || result.status === 'already_signed')
+        ) {
+          const dailyStatusPatch = repo.setSiteDailyStatusPatch(
+            {
+              siteId: site.id,
+              accountId,
+              date,
+              status: result.status,
+              submitted: true,
+              updatedAt: new Date().toISOString(),
+              message: '流程测试 · ' + result.message,
+              balance: result.balance,
+              verification: 'action_verified'
+            },
+            key
+          )
+          emit({ type: 'site_status', siteId: site.id, dailyStatusPatch })
+        }
+        if (!draft && result.status === 'completed') {
+          check()
+          if (run.flow === 'balance') {
+            const amount = result.balance?.after
+            if (amount === undefined) throw Error('查余额流程中没有读到余额')
+            const { label, unit, expiresOn, low } = (account ?? site).resource ?? {}
+            const changedSite = repo.editResource(
+              site.id,
+              accountId,
+              { label, unit, expiresOn, low, amount },
+              'query'
+            )
+            emit({ type: 'state', changedSite })
+            result.message = '余额 ' + amount + (result.balance?.unit ?? '') + ' · 已更新资源中心'
+          } else result.message = '登录流程已执行完成'
+        }
+        return result
+      })
+    }
+  )
   let lastDebug: { scope: string; index: number; updatedAt: string } | undefined
   handle(
     IPC_CHANNELS.DEBUG_CLICK,

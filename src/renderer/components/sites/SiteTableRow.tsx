@@ -3,6 +3,7 @@ import { AlertTriangle, Check, ExternalLink, Pencil, Play, Trash2 } from 'lucide
 import { formatLocalTimeWithSeconds } from '../../../shared/date'
 import type { SiteHealthSummary } from '../../../shared/health-utils'
 import {
+  canAutomate,
   aggregateSiteDailyStatus,
   formatLedgerKey,
   hasAutoCapableAccount
@@ -163,7 +164,10 @@ function SiteTableRowInner({
       ? getVerificationBadge(record?.verification, record?.status)
       : null
   const guided =
-    site.authType === 'session' && !site.accounts?.length && site.checkinRule.mode === 'manual'
+    site.workflows?.mode !== 'custom' &&
+    site.authType === 'session' &&
+    !site.accounts?.length &&
+    site.checkinRule.mode === 'manual'
   const isManual = !hasAutoCapableAccount(site)
   const isExcludedFromAuto = !isManual && site.autoCheckin === false
   const isDone = effectiveStatus === 'success' || effectiveStatus === 'already_signed'
@@ -244,9 +248,13 @@ function SiteTableRowInner({
         {site.authType === 'password' && site.loginRule.username && (
           <span className="auth-sub">{site.loginRule.username}</span>
         )}
-        {site.authType !== 'manual' && (
+        {!isManual && (
           <span className="auth-sub">
-            {getCheckinModeSummary(site)}
+            {site.workflows?.mode === 'custom'
+              ? '自定义流程'
+              : site.accounts?.some((a) => a.workflows?.mode === 'custom')
+                ? '按账号编排'
+                : getCheckinModeSummary(site)}
             {site.rules?.requireFreshLogin ? ' · 退登重进' : ''}
             {site.accounts && site.accounts.length > 0 ? ` · ${site.accounts.length} 账号` : ''}
           </span>
@@ -304,7 +312,7 @@ function SiteTableRowInner({
                     {acct.label}: {acctMeta.label}
                   </span>
                   {site.enabled &&
-                    (isManual || acct.authType === 'manual') &&
+                    (isManual || !canAutomate(acct)) &&
                     !['success', 'already_signed'].includes(acctRec?.status ?? '') && (
                       <button
                         type="button"
@@ -317,7 +325,7 @@ function SiteTableRowInner({
                       </button>
                     )}
                   {site.enabled &&
-                    acct.authType !== 'manual' &&
+                    canAutomate(acct) &&
                     acctRec &&
                     ['failed', 'unverified', 'interrupted', 'cancelled'].includes(
                       acctRec.status

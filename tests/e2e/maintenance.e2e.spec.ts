@@ -667,6 +667,297 @@ test.describe('Maintenance and IPC boundaries', () => {
     }
   })
 
+  test('account workflow editor marks without clicking, debugs, copies and runs the chosen account', async () => {
+    let submitted = 0
+    const server = http.createServer((req, res) => {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8')
+      if (req.url === '/collect') {
+        submitted++
+        res.end('完成')
+        return
+      }
+      res.end(`<button id="login" onclick="this.hidden=true;document.querySelector('#profile').hidden=false">登录</button>
+ <span hidden id="profile">已登录</span>
+ <div id="credits">0 积分</div>
+ <button id="collect" onclick="if(!document.querySelector('#profile').hidden)fetch('/collect').then(r=>r.text()).then(t=>{document.querySelector('#credits').innerText='3 积分';document.querySelector('#result').innerText=t})">签到</button>
+ <div id="result">尚未签到</div>`)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
+      const id = await page.evaluate(async (siteUrl) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        return (
+          await api.upsertSite({
+            name: '账号流程站',
+            siteUrl,
+            enabled: true,
+            authType: 'manual',
+            loginRule: {},
+            checkinRule: { mode: 'manual', successKeywords: [], alreadySignedKeywords: [] },
+            accounts: ['a', 'b'].map((key) => ({
+              id: key,
+              label: key,
+              enabled: true,
+              authType: 'manual'
+            }))
+          })
+        ).id
+      }, origin)
+      const snapshot = () =>
+        page.evaluate(() =>
+          (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi.getSnapshot()
+        )
+      await page.reload()
+      await page.getByTestId('tab-resources').click()
+      await page
+        .getByTestId('resource-' + id + '::a')
+        .getByText('打开')
+        .click()
+      const open = page.getByTestId('workflow-toggle')
+      await expect(open).toBeVisible({ timeout: 3500 })
+      await open.click()
+      const act = (selector: string) =>
+        app.evaluate(
+          async ({ webContents }, args) => {
+            const wc = webContents
+              .getAllWebContents()
+              .find((w) => w.getURL().startsWith(args.origin))
+            return wc?.executeJavaScript(
+              'document.querySelector(' + JSON.stringify(args.selector) + ').click()',
+              true
+            )
+          },
+          { selector, origin }
+        )
+      const pick = async (selector: string, action: string) => {
+        await page.getByTestId('workflow-pick').click()
+        await expect.poll(async () => (await snapshot()).embeddedBrowser.pickerActive).toBe(true)
+        await act(selector)
+        await expect(page.getByTestId('workflow-output')).toContainText('已标记')
+        const picked = await page.getByLabel('目标元素', { exact: true }).inputValue()
+        const same = await app.evaluate(
+          async ({ webContents }, args) => {
+            const wc = webContents
+              .getAllWebContents()
+              .find((w) => w.getURL().startsWith(args.origin))
+            return wc?.executeJavaScript(
+              'document.querySelector(' +
+                JSON.stringify(args.selector) +
+                ')===document.querySelector(' +
+                JSON.stringify(args.picked) +
+                ')'
+            )
+          },
+          { origin, selector, picked }
+        )
+        expect(same).toBe(true)
+        await page.getByLabel('步骤操作').selectOption(action)
+      }
+      const call = async (flow: string) => {
+        await page.getByTestId('workflow-add').click()
+        await page.getByLabel('步骤操作').selectOption('call')
+        await page.getByLabel('调用哪个流程').selectOption(flow)
+      }
+      await page.getByTestId('workflow-login').click()
+      await pick('#login', 'click')
+      await page.getByTestId('workflow-one').click()
+      const output = page.getByTestId('workflow-output')
+      await expect(output).toContainText('测试完成')
+      await page.getByTestId('workflow-balance').click()
+      await pick('#credits', 'balance')
+      await page.getByTestId('workflow-all').click()
+      await expect(output).toContainText('余额 0')
+      await page.getByTestId('workflow-checkin').click()
+      await pick('#profile', 'branch')
+      await call('login')
+      await call('balance')
+      await pick('#collect', 'submit')
+      expect(submitted).toBe(0)
+      await pick('#result', 'success')
+      await page.getByLabel('包含文字').fill('完成')
+      await call('balance')
+      await page.getByTestId('workflow-node-0').click()
+      await page.getByLabel('满足时前往', { exact: true }).selectOption({ index: 2 })
+      await page.getByLabel('自动化模式').selectOption('custom')
+      await page.getByTestId('workflow-save').click()
+      await expect(output).toContainText('已保存')
+      await expect
+        .poll(async () => (await snapshot()).sites[0].accounts?.[0].workflows?.mode)
+        .toBe('custom')
+      for (const width of [1200, 960]) {
+        await app.evaluate(
+          ({ BrowserWindow }, w) =>
+            BrowserWindow.getAllWindows()
+              .find((win) => win.webContents.getURL().includes('index.html'))
+              ?.setContentSize(w, w === 960 ? 640 : 780),
+          width
+        )
+        await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width)
+        const layout = await page.getByTestId('workflow-editor').evaluate((el) => ({
+          overflow: el.scrollWidth - el.clientWidth,
+          stage: el.querySelector('.embedded-browser-stage')!.getBoundingClientRect().width,
+          tiny: Array.from(
+            el.querySelectorAll<HTMLElement>('input,select,button,label,span,p')
+          ).filter((n) => n.offsetWidth && parseFloat(getComputedStyle(n).fontSize) < 13).length
+        }))
+        expect(layout.overflow).toBeLessThanOrEqual(0)
+        expect(layout.tiny).toBe(0)
+        await expect(page.getByTestId('workflow-one')).toBeInViewport({ ratio: 1, timeout: 1000 })
+        await expect
+          .poll(
+            async () =>
+              page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight),
+            { timeout: 1000 }
+          )
+          .toBeLessThanOrEqual(0)
+        expect(layout.stage).toBeGreaterThan(350)
+        await page.screenshot({ path: test.info().outputPath('workflow-' + width + '.png') })
+        await page.getByTestId('btn-theme-toggle').click()
+      }
+      await open.click()
+      await page.getByTestId('workflow-query').click({ timeout: 2200 })
+      await expect
+        .poll(async () => (await snapshot()).sites[0].accounts?.[0].resource?.observation?.value)
+        .toBe(0)
+      expect((await snapshot()).dailyStatus[id + '::a']).toBeUndefined()
+      await open.click()
+      await page.getByTestId('select-browser-account').selectOption('b')
+      await expect(page.getByLabel('自动化模式')).toHaveValue('builtin')
+      await page.getByLabel('复制来源账号').selectOption({ index: 1 })
+      await page.getByTestId('workflow-copy').click()
+      await page.getByLabel('步骤名称').fill('账号 B 的判断')
+      await page.getByTestId('workflow-save').click()
+      await expect(output).toContainText('已保存')
+      const accounts = (await snapshot()).sites[0].accounts!
+      expect(accounts[1].workflows?.mode).toBe('builtin')
+      expect(accounts[0].workflows?.checkin[0].name).not.toEqual(
+        accounts[1].workflows?.checkin[0].name
+      )
+      await page.evaluate(() =>
+        (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi.runAll()
+      )
+      await expect
+        .poll(async () => (await snapshot()).dailyStatus[id + '::a']?.status)
+        .toBe('success')
+      const final = await snapshot()
+      expect(final.dailyStatus[id + '::a'].balance).toMatchObject({ before: 0, after: 3, delta: 3 })
+      expect(final.dailyStatus[id + '::b']).toBeUndefined()
+      expect(submitted).toBe(1)
+    } finally {
+      server.close()
+    }
+  })
+
+  test('workflow uses local account references, cancels waits and reserves a real submission once', async () => {
+    let count = 0
+    const server = http.createServer((req, res) => {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8')
+      if (req.url === '/claim') {
+        count++
+        res.end('ok')
+        return
+      }
+      res.end(`<input id="username" autocomplete="username"><input id="pw" type="password">
+       <button id="login" onclick="if(document.getElementById('username').value==='alice'&&document.getElementById('pw').value==='LOCAL_TEST_ONLY')document.getElementById('ready').hidden=false">登录</button>
+       <span id="ready" hidden>已登录</span><button id="claim" onclick="fetch('/claim')">确认签到</button>`)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const url = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
+      const site = await page.evaluate(
+        async (siteUrl) =>
+          (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi.upsertSite({
+            name: '本地登录',
+            siteUrl,
+            enabled: true,
+            authType: 'password',
+            loginRule: { username: 'alice', password: 'LOCAL_TEST_ONLY' },
+            checkinRule: { mode: 'click', successKeywords: [], alreadySignedKeywords: [] }
+          }),
+        url
+      )
+      await page.reload()
+      await page.getByTestId('btn-open-site-' + site.id).click()
+      await expect(page.getByTestId('workflow-toggle')).toBeVisible()
+      await expect
+        .poll(() =>
+          page.evaluate(async () => {
+            const browser = (
+              await (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi.getSnapshot()
+            ).embeddedBrowser
+            return browser.visible && !browser.loading
+          })
+        )
+        .toBe(true)
+      const credentialFlows: import('../../src/shared/workflows').WorkflowSet = {
+        mode: 'custom',
+        login: [
+          { id: 'user', name: '用户名', action: 'username', selector: '#username' },
+          { id: 'pass', name: '密码', action: 'password', selector: '#pw' },
+          { id: 'login', name: '登录', action: 'click', selector: '#login' },
+          { id: 'ok', name: '确认登录', action: 'visible', selector: '#ready', timeout: 1000 }
+        ],
+        checkin: [
+          { id: 'submit', name: '提交签到', action: 'submit', selector: '#claim' },
+          { id: 'yes', name: '确认结果', action: 'success', selector: '#missing', timeout: 200 }
+        ],
+        balance: [
+          { id: 'wait', name: '手工确认', action: 'manual', selector: '#pending', timeout: 30000 }
+        ]
+      }
+      const currentTab = await page.evaluate(async (set) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        const tabId = (await api.getSnapshot()).embeddedBrowser.activeTabId!
+        await api.saveWorkflows(tabId, set)
+        return tabId
+      }, credentialFlows)
+      await page.getByTestId('workflow-sign-in').click()
+      await expect(page.getByTestId('browser-auto-login-feedback')).toContainText(
+        '登录流程已执行完成',
+        { timeout: 4000 }
+      )
+      const safe = await page.evaluate(async () => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        return JSON.stringify([(await api.getSnapshot()).sites, await api.exportBackup()])
+      })
+      expect(safe).not.toMatch(/LOCAL_TEST_ONLY|encryptedPassword/i)
+      expect(fs.readFileSync(path.join(dataDir, 'data', 'sites.json'), 'utf8')).not.toContain(
+        'LOCAL_TEST_ONLY'
+      )
+      await page.getByTestId('workflow-toggle').click()
+      await page.getByTestId('workflow-balance').click()
+      await page.getByTestId('workflow-from').click()
+      await page.getByRole('button', { name: '停止测试' }).click()
+      await expect(page.getByTestId('workflow-output')).toContainText('已停止流程')
+      const submit = () =>
+        page.evaluate(
+          ({ tab, set }) =>
+            (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi.testWorkflow(tab, set, {
+              flow: 'checkin'
+            }),
+          { tab: currentTab, set: credentialFlows }
+        )
+      const first = await submit()
+      expect(first.status).toBe('interrupted')
+      expect(first.message).toContain('确认结果')
+      expect((await submit()).message).toContain('已提交')
+      expect(count).toBe(1)
+      await expect(
+        page.evaluate(
+          ({ tab, set }) =>
+            (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi.saveWorkflows(tab, {
+              ...set,
+              login: [{ id: 'url', action: 'goto', name: '测试', url: 'file:///invalid' }]
+            }),
+          { tab: currentTab, set: credentialFlows }
+        )
+      ).rejects.toThrow(/仅允许本站/)
+    } finally {
+      server.close()
+    }
+  })
+
   test('guided setup records only same-site clicks after login and does not replay the demonstration', async () => {
     let submissions = 0
     const server = http.createServer((req, res) => {

@@ -1,0 +1,474 @@
+import { useRef, useState, useEffect, useEffectEvent, type ReactNode } from 'react'
+import {
+  ArrowDown,
+  Check,
+  Copy,
+  Crosshair,
+  GitBranch,
+  GripVertical,
+  Play,
+  Plus,
+  Square
+} from 'lucide-react'
+import {
+  actionNames,
+  emptyWorkflows,
+  flowNames,
+  flows,
+  validateWorkflows,
+  type FlowName,
+  type WorkflowSet,
+  type WorkflowStep,
+  type WorkflowAction
+} from '../../../shared/workflows'
+import type { EmbeddedBrowserState, SiteConfig, PickedElementResult } from '../../../shared/types'
+import { changeAction, WorkflowProperties } from './WorkflowProperties'
+import '../../styles/workflows.css'
+
+interface Props {
+  browser: EmbeddedBrowserState
+  site: SiteConfig
+  sites: SiteConfig[]
+  pick: (enabled: boolean) => void
+  busy: boolean
+  children: ReactNode
+  onDraft: (key: string, value?: WorkflowSet) => void
+  drafts: Map<string, WorkflowSet>
+}
+function suggestedAction(p: PickedElementResult, flow: FlowName): WorkflowAction {
+  if (p.inputType === 'password') return 'password'
+  if (p.inputType === 'checkbox') return 'check'
+  if (p.tagName === 'select') return 'select'
+  if (p.tagName === 'input' && !['button', 'submit'].includes(p.inputType ?? '')) return 'username'
+  if (flow === 'balance' && !['button', 'a'].includes(p.tagName)) return 'balance'
+  return 'click'
+}
+function nodeDetail(step: WorkflowStep) {
+  if (step.disabled) return '已停用'
+  if (step.flow) return flowNames[step.flow]
+  if (step.action === 'wait') return step.ms + ' 毫秒'
+  if (step.name !== actionNames[step.action]) return actionNames[step.action]
+  if (step.action === 'goto') return step.url
+  if (step.action === 'password' || step.action === 'username') return '当前账号'
+  if (step.action === 'submit') return '每日一次'
+  return step.selector
+}
+function sourceOptions(sites: SiteConfig[], current: string) {
+  return sites.flatMap((site) =>
+    (site.accounts?.length ? site.accounts : [undefined]).flatMap((account) => {
+      const id = JSON.stringify([site.id, account?.id])
+      const set = (account ?? site).workflows
+      if (!set || id === current) return []
+      return [{ id, label: site.name + (account ? ' · ' + account.label : ''), set }]
+    })
+  )
+}
+export function WorkflowEditor({
+  site,
+  sites,
+  browser,
+  pick,
+  busy,
+  children,
+  drafts,
+  onDraft
+}: Props) {
+  const tab = browser.activeTabId!
+  const owner = site.accounts?.find((a) => a.id === browser.accountId) ?? site
+  const key = JSON.stringify([site.id, browser.accountId])
+  const sources = sourceOptions(sites, key)
+  const draftKey = JSON.stringify([key, site.siteUrl])
+  const set = drafts.get(draftKey) ?? owner.workflows ?? emptyWorkflows()
+  const [flow, choose] = useState<FlowName>('checkin')
+  const [selection, select] = useState<string>()
+  const [sourceId, setSourceId] = useState('')
+  const [copyOne, setCopyOne] = useState(false)
+  const [message, notify] = useState('')
+  const [trace, setTrace] = useState<string[]>([])
+  const [testing, setTesting] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const pending = useRef<{ revision: number; id?: string } | undefined>(undefined)
+  const list = set[flow]
+  const index = Math.max(
+    0,
+    list.findIndex((s) => s.id === selection)
+  )
+  const selected = list[index]
+  const picking = !!browser.pickerActive
+  const locked = picking || busy || testing || saving
+  const currentUrl = (() => {
+    try {
+      const url = new URL(browser.url)
+      if (url.origin === new URL(site.siteUrl).origin) return url.pathname
+    } catch {
+      return '/'
+    }
+    return '/'
+  })()
+  const reset = () => {
+    notify('')
+    setTrace([])
+    setFailed(false)
+  }
+  const edit = (value: WorkflowSet) => {
+    onDraft(draftKey, value)
+    reset()
+  }
+  const update = (steps: WorkflowStep[]) => edit({ ...set, [flow]: steps })
+  const add = (step: WorkflowStep) => {
+    update([...list, step])
+    select(step.id)
+  }
+  const beginPick = (id?: string) => {
+    pending.current = { revision: browser.pickRevision ?? 0, id }
+    pick(true)
+  }
+  const applyPick = useEffectEvent(() => {
+    const request = pending.current
+    const p = browser.lastPicked
+    if (!request || !p || picking || (browser.pickRevision ?? 0) <= request.revision) return
+    pending.current = undefined
+    if (request.id) {
+      update(list.map((s) => (s.id === request.id ? { ...s, selector: p.selector } : s)))
+    } else {
+      const action = suggestedAction(p, flow)
+      add({ ...changeAction(action, flow, currentUrl), selector: p.selector })
+    }
+    notify('已标记，未触发网页操作')
+  })
+  useEffect(() => {
+    if (browser.pickRevision && browser.lastPicked && !picking) applyPick()
+  }, [browser.pickRevision, browser.lastPicked, picking])
+  useEffect(
+    () => () => {
+      if (pending.current) void window.siteSignApi.setEmbeddedBrowserPicker(false).catch(() => {})
+    },
+    []
+  )
+  function move(from: number, to: number) {
+    if (from === to || !list[from] || !list[to]) return
+    const steps = list.slice()
+    const [s] = steps.splice(from, 1)
+    steps.splice(to, 0, s)
+    update(steps)
+    select(s.id)
+  }
+  function remove() {
+    const steps = list
+      .filter((s) => s !== selected)
+      .map((s) => ({
+        ...s,
+        to: s.to === selected.id ? undefined : s.to,
+        ...(s.otherwise === selected.id ? { otherwise: undefined } : {})
+      }))
+    update(steps)
+    select((steps[index] ?? steps.at(-1))?.id)
+  }
+  const error = (e: unknown) => {
+    setFailed(true)
+    notify(
+      e instanceof Error
+        ? e.message.replace(/^Error invoking remote method .*?Error: /, '')
+        : '操作失败'
+    )
+  }
+  const save = async () => {
+    reset()
+    try {
+      validateWorkflows(set, site.siteUrl)
+      setSaving(true)
+      await window.siteSignApi.saveWorkflows(tab, set)
+      onDraft(draftKey)
+      notify(
+        '已保存 · ' +
+          (set.mode === 'custom' ? '自定义自动化' : '内置自动化') +
+          (site.autoCheckin === false ? ' · 本站定时签到已关闭' : '')
+      )
+    } catch (e) {
+      error(e)
+    } finally {
+      setSaving(false)
+    }
+  }
+  const test = async (mode: 'one' | 'from' | 'all') => {
+    reset()
+    const stop = window.siteSignApi.onProgress((e) => {
+      if (e.type === 'log' && e.siteId === site.id && e.log) {
+        const text = e.log.message
+        setTrace((t) => [...t, text])
+        notify(text)
+      }
+    })
+    try {
+      validateWorkflows(set, site.siteUrl, false)
+      setTesting(true)
+      const r = await window.siteSignApi.testWorkflow(tab, set, {
+        flow,
+        startId: mode === 'all' ? undefined : selected?.id,
+        single: mode === 'one'
+      })
+      setTrace(r.trace)
+      setFailed(['failed', 'interrupted', 'unverified'].includes(r.status))
+      notify(
+        r.message +
+          (r.balance?.delta !== undefined
+            ? ' · 余额变化 ' + r.balance.delta
+            : r.balance?.after !== undefined
+              ? ' · 余额 ' + r.balance.after
+              : '')
+      )
+    } catch (e) {
+      error(e)
+    } finally {
+      stop()
+      setTesting(false)
+    }
+  }
+  function copySource() {
+    const source = sources.find((s) => s.id === sourceId)
+    if (!source) return
+    const copy = structuredClone(source.set)
+    edit(copyOne ? { ...set, [flow]: copy[flow] } : { ...copy, mode: set.mode })
+    select(undefined)
+    notify('已复制到草稿，请核对步骤后保存')
+  }
+  const connect = (label: string, id?: string) => {
+    const target = id ? list.find((s) => s.id === id) : undefined
+    const title = target
+      ? list.indexOf(target) + 1 + ' · ' + (target.flow ? flowNames[target.flow] : target.name)
+      : id
+        ? '请重新连接'
+        : '下一步'
+    return (
+      <button type="button" disabled={!target || locked} onClick={() => select(id)} title={title}>
+        {label} → {title}
+      </button>
+    )
+  }
+  return (
+    <div className="wf-editor" data-testid="workflow-editor">
+      <div className="wf-bar">
+        <div className="wf-tabs">
+          {flows.map((f) => (
+            <button
+              key={f}
+              disabled={locked}
+              aria-pressed={flow === f}
+              data-testid={'workflow-' + f}
+              onClick={() => {
+                choose(f)
+                select(undefined)
+                reset()
+              }}
+            >
+              {flowNames[f]} <span>{set[f].length}</span>
+            </button>
+          ))}
+        </div>
+        <span className="wf-owner">
+          {browser.accountLabel ?? site.name}
+          {drafts.has(draftKey) ? ' · 未保存' : ''}
+        </span>
+        <select
+          disabled={locked}
+          aria-label="自动化模式"
+          value={set.mode}
+          onChange={(e) =>
+            edit({ ...set, mode: e.target.value === 'custom' ? 'custom' : 'builtin' })
+          }
+        >
+          <option value="builtin">内置自动化</option>
+          <option value="custom">自定义自动化</option>
+        </select>
+        <button
+          className="btn-primary"
+          disabled={locked}
+          data-testid="workflow-save"
+          onClick={() => void save()}
+        >
+          <Check size={15} />
+          保存流程
+        </button>
+      </div>
+      <div className="wf-columns">
+        <div className="wf-list">
+          <div className="wf-row">
+            <button
+              className="btn-secondary"
+              disabled={locked || browser.loading}
+              data-testid="workflow-pick"
+              onClick={() => beginPick()}
+            >
+              <Crosshair size={14} />
+              标记元素
+            </button>
+            <button
+              className="btn-ghost"
+              disabled={locked}
+              data-testid="workflow-add"
+              onClick={() => add(changeAction('wait', flow, currentUrl))}
+            >
+              <Plus size={14} />
+              加步骤
+            </button>
+          </div>
+          <div className="wf-nodes">
+            {!list.length && (
+              <div className="wf-empty">
+                <strong>{flowNames[flow]}流程</strong>
+                <p>
+                  点「标记元素」，再选择网页上的目标。导航、等待和调用流程可通过「加步骤」添加。
+                </p>
+              </div>
+            )}
+            {list.map((s, i) => (
+              <div
+                key={s.id}
+                className="wf-item"
+                draggable={!locked}
+                onDragStart={(e) => e.dataTransfer.setData('text/plain', String(i))}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  if (!locked) move(Number(e.dataTransfer.getData('text/plain')), i)
+                }}
+              >
+                <button
+                  className="wf-node"
+                  data-testid={'workflow-node-' + i}
+                  disabled={locked}
+                  aria-pressed={s === selected}
+                  title={s.name}
+                  onClick={() => select(s.id)}
+                >
+                  <GripVertical size={14} />
+                  <span>{String(i + 1).padStart(2, '0')}</span>
+                  <span className="wf-node-label">
+                    <strong>{s.name || '待命名'}</strong>
+                    {nodeDetail(s) && <span>{nodeDetail(s)}</span>}
+                  </span>
+                  {s.action === 'branch' ? <GitBranch size={15} /> : <ArrowDown size={13} />}
+                </button>
+                {s.action === 'branch' ? (
+                  <div className="wf-edges">
+                    {connect('是', s.to)}
+                    {connect('否', s.otherwise)}
+                  </div>
+                ) : (
+                  s.to && <div className="wf-edges">{connect('转到', s.to)}</div>
+                )}
+              </div>
+            ))}
+          </div>
+          {sources.length > 0 && (
+            <div className="wf-copy">
+              <select
+                disabled={locked}
+                aria-label="复制来源账号"
+                value={sourceId}
+                onChange={(e) => setSourceId(e.target.value)}
+              >
+                <option value="">从其他账号复制</option>
+                {sources.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+              {sourceId && (
+                <div className="wf-row">
+                  <label className="wf-enable">
+                    <input
+                      type="checkbox"
+                      checked={copyOne}
+                      onChange={(e) => setCopyOne(e.target.checked)}
+                    />
+                    仅当前流程
+                  </label>
+                  <button
+                    className="btn-secondary"
+                    disabled={locked}
+                    data-testid="workflow-copy"
+                    onClick={copySource}
+                  >
+                    <Copy size={14} />
+                    复制
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+        {children}
+        <fieldset className="wf-properties" disabled={locked}>
+          <WorkflowProperties
+            key={selected?.id}
+            list={list}
+            index={index}
+            flow={flow}
+            url={currentUrl}
+            patch={(step) => update(list.map((s) => (s.id === step.id ? step : s)))}
+            move={move}
+            remove={remove}
+            repick={() => beginPick(selected.id)}
+          />
+        </fieldset>
+      </div>
+      <div className="wf-debug">
+        <div className="wf-row">
+          {testing ? (
+            <button className="btn-secondary" onClick={() => void window.siteSignApi.cancelRun()}>
+              <Square size={13} />
+              停止测试
+            </button>
+          ) : (
+            <>
+              <button
+                className="btn-secondary"
+                data-testid="workflow-one"
+                disabled={locked || !selected || selected.disabled}
+                onClick={() => void test('one')}
+              >
+                单步测试
+              </button>
+              <button
+                className="btn-ghost"
+                data-testid="workflow-from"
+                disabled={locked || !selected || selected.disabled}
+                onClick={() => void test('from')}
+              >
+                从此步测试
+              </button>
+              <button
+                className="btn-ghost"
+                data-testid="workflow-all"
+                disabled={locked || !list.length}
+                onClick={() => void test('all')}
+              >
+                <Play size={14} />
+                完整测试
+              </button>
+            </>
+          )}
+          <span className="wf-warning">测试会实际操作网页</span>
+        </div>
+        <div
+          className={failed ? 'wf-error' : 'wf-result'}
+          data-testid="workflow-output"
+          role="status"
+        >
+          {message || '在当前页面测试，正式签到从站点首页或首步网址开始'}
+          {trace.length > 0 && (
+            <details>
+              <summary>执行记录 ({trace.length})</summary>
+              {trace.map((line, i) => (
+                <div key={i}>{line}</div>
+              ))}
+            </details>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

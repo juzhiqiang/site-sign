@@ -1,7 +1,9 @@
+import { flows } from '../../shared/workflows'
 import { validateResourceEdit } from '../../shared/resources'
 import { IPC_CHANNELS } from '../../shared/ipc'
 import { isHttpOrHttpsUrl } from '../../shared/site-utils'
 import {
+  isRecord,
   validatePromptInput,
   validateSettingsPatch,
   validateSiteInput
@@ -22,6 +24,30 @@ export function validateIpcArguments(channel: string, args: unknown[]): void {
   }
   const ids = (v: unknown): boolean => Array.isArray(v) && v.length <= 2000 && v.every(id)
   switch (channel) {
+    case IPC_CHANNELS.SAVE_WORKFLOWS:
+    case IPC_CHANNELS.RUN_WORKFLOW: {
+      if (
+        !id(first) ||
+        (!isRecord(second) && !(channel === IPC_CHANNELS.RUN_WORKFLOW && second === null))
+      )
+        fail()
+      if (channel === IPC_CHANNELS.SAVE_WORKFLOWS) {
+        if (args.length !== 2) fail()
+        break
+      }
+      const run = args[2]
+      if (
+        args.length !== 3 ||
+        !isRecord(run) ||
+        !flows.some((flow) => flow === run.flow) ||
+        (run.startId !== undefined && !id(run.startId)) ||
+        (run.single !== undefined && !bool(run.single)) ||
+        (second === null && (run.flow === 'checkin' || run.single || run.startId !== undefined)) ||
+        (run.single && !run.startId)
+      )
+        fail()
+      break
+    }
     case IPC_CHANNELS.SAVE_PICKED_BALANCE:
       if (
         args.length !== 3 ||

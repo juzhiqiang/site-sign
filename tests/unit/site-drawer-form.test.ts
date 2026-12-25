@@ -173,6 +173,18 @@ describe('site-drawer form-model', () => {
     }
   })
 
+  it('retains batch exclusion on manual sites that can run custom workflows', () => {
+    const form = buildInitialFormState(null)
+    Object.assign(form, {
+      name: '自定义',
+      siteUrl: 'https://demo.test',
+      authType: 'manual',
+      autoCheckin: false
+    })
+    const res = validateAndBuildSitePayload(form, null)
+    expect(res.ok && res.payload.autoCheckin).toBe(false)
+    expect(res.ok).toBe(true)
+  })
   it('validates and round-trips loginRule.preLoginSteps across OAuth and password forms', () => {
     const form = buildInitialFormState(null)
     form.name = '折叠登录站'

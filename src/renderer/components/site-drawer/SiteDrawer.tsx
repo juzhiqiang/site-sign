@@ -296,6 +296,10 @@ function SiteDrawerForm({
 
       <div className="drawer-body">
         <BasicInfoSection
+          hasCustomWorkflow={
+            editingSite?.workflows?.mode === 'custom' ||
+            !!editingSite?.accounts?.some((a) => a.workflows?.mode === 'custom')
+          }
           form={form}
           isEditing={Boolean(editingSite)}
           onPresetChange={handlePresetChange}

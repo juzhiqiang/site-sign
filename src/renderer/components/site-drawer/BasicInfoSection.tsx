@@ -4,6 +4,7 @@ import type { DrawerFormState } from './form-model'
 
 interface BasicInfoSectionProps {
   form: DrawerFormState
+  hasCustomWorkflow: boolean
   isEditing: boolean
   onPresetChange: (presetId: string) => void
   onPatch: (patch: Partial<DrawerFormState>) => void
@@ -12,6 +13,7 @@ interface BasicInfoSectionProps {
 export function BasicInfoSection({
   form,
   isEditing,
+  hasCustomWorkflow,
   onPresetChange,
   onPatch
 }: BasicInfoSectionProps) {
@@ -95,7 +97,7 @@ export function BasicInfoSection({
               <option value="session">保留登录态（本人登录）</option>
               <option value="manual">纯手动签到（不自动登录）</option>
             </select>
-            {form.authType === 'manual' && (
+            {form.authType === 'manual' && !hasCustomWorkflow && (
               <span className="field-hint">
                 如需先由程序自动登录再手动签到，请选上方登录方式并在「触发方式」中选「自动登录后手动签到」。
               </span>
@@ -150,7 +152,7 @@ export function BasicInfoSection({
           )}
         </div>
 
-        {form.authType !== 'manual' && (
+        {(form.authType !== 'manual' || hasCustomWorkflow) && (
           <div className="field">
             <label className="checkbox-row">
               <input

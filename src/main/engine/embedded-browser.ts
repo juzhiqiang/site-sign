@@ -98,6 +98,31 @@ const DEFAULT_STATE: EmbeddedBrowserState = {
 }
 
 export class EmbeddedBrowserManager {
+  workflowTarget(site: SiteConfig, tabId: string) {
+    const tab = this.getActiveTab()
+    if (!tab || tab.tabId !== tabId || tab.siteId !== site.id) throw Error('请重新选择当前标签页')
+    const account = site.accounts?.find((a) => a.id === tab.accountId)
+    if (
+      (site.accounts?.length ? !account : tab.accountId !== undefined) ||
+      tab.partition !== getPartitionForSite(site, account)
+    )
+      throw Error('请先选择具体账号')
+    const wc = tab.view.webContents
+    const guard = () => {
+      if (
+        this.getActiveTab() !== tab ||
+        !this.visible ||
+        wc.isDestroyed() ||
+        this.autoLoginAbort ||
+        this.inspector.isRecordingActive() ||
+        this.inspector.isPickerActive()
+      )
+        throw Error('页面已切换或正在操作，请重新测试')
+    }
+    guard()
+    return { wc, account, guard }
+  }
+
   async readPickedBalance(site: SiteConfig, tabId: string, revision: number, selector: string) {
     const tab = this.getActiveTab()
     const picked = tab?.lastPicked

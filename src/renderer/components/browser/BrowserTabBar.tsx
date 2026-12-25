@@ -94,7 +94,7 @@ export const BrowserTabBar = memo(function BrowserTabBar({
           </select>
         )}
 
-        {currentSite && enabledAccounts.length > 1 && (
+        {currentSite && enabledAccounts.length > 0 && (
           <select
             className="browser-site-select browser-account-select"
             value={accountId ?? ''}

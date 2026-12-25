@@ -1,3 +1,4 @@
+import type { WorkflowSet, WorkflowRun, WorkflowReport } from './workflows'
 import type {
   AppSettings,
   AppSnapshot,
@@ -24,6 +25,8 @@ import type {
 } from './types'
 
 export const IPC_CHANNELS = {
+  SAVE_WORKFLOWS: 'sitesign:save-workflows',
+  RUN_WORKFLOW: 'sitesign:run-workflow',
   GET_SNAPSHOT: 'sitesign:get-snapshot',
   SAVE_PICKED_BALANCE: 'sitesign:save-picked-balance',
   EDIT_RESOURCE: 'sitesign:edit-resource',
@@ -90,6 +93,9 @@ export const IPC_CHANNELS = {
 } as const
 
 export interface SiteSignApi {
+  saveWorkflows(tabId: string, workflows: WorkflowSet): Promise<void>
+  runSavedWorkflow(tabId: string, flow: 'login' | 'balance'): Promise<WorkflowReport>
+  testWorkflow(tabId: string, workflows: WorkflowSet, run: WorkflowRun): Promise<WorkflowReport>
   getSnapshot(): Promise<AppSnapshot>
   savePickedBalance(
     tabId: string,

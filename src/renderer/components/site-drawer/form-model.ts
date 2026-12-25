@@ -464,7 +464,7 @@ export function validateAndBuildSitePayload(
     checkinUrl: form.checkinUrl.trim() || undefined,
     authType: form.authType,
     enabled: form.enabled,
-    autoCheckin: form.authType === 'manual' ? undefined : form.autoCheckin,
+    autoCheckin: form.autoCheckin,
     sessionScope:
       form.authType === 'linuxdo' || form.authType === 'github' ? 'shared' : form.sessionScope,
     partition: form.sitePartition.trim() || undefined,

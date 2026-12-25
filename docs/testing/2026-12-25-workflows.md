@@ -1,0 +1,14 @@
+# 账号流程验收矩阵
+
+| 场景 | 预期 | 验证位置 |
+| --- | --- | --- |
+| 默认账号及多个子账号 | 按账号独立保存、重启还原、复制后互不影响，导出不含流程和密码 | repository.test.ts、maintenance.e2e.spec.ts |
+| 分支、调用、禁用、重试 | 按条件跳转，调用后继续，不重复提交 | workflows.test.ts |
+| 地址、参数与跳转 | 拒绝危险协议、非同源地址、密码常量、悬空跳转及循环调用 | workflows.test.ts、maintenance.e2e.spec.ts |
+| 调度和取消 | 自定义账号纳入定时任务和完成判定，手动账号保持原行为，调试互斥可取消 | orchestrator-recovery.test.ts、site-drawer-form.test.ts |
+| 真实窗口的主动标记 | 点击不触发实际领取，目标唯一定位，单步登录、查余额、复制、批量执行后只提交一次 | maintenance.e2e.spec.ts 的 account workflow editor |
+| 余额与资源 | 读到 0 后单独查余额不产生签到，正常执行得到 0 至 3 的变化 | maintenance.e2e.spec.ts 的 account workflow editor |
+| 登录引用与未知结果 | 本地测试账号填写、快照和备份不含密码、从中途测试并取消、提交后结果不明阻止第二次提交 | maintenance.e2e.spec.ts 的 workflow uses local account references |
+| 布局与外观 | 1200×780、960×640、深浅主题，调试按钮留在窗口内，正文不小于 13px，网页可用宽度充足 | maintenance.e2e.spec.ts、app.e2e.spec.ts |
+
+运行 `pnpm run verify` 后执行 `pnpm run test:e2e`。定向复测可执行 `pnpm run test:e2e --grep workflow`。使用独立测试目录及本机模拟站，无需个人凭据。
