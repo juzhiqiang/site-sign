@@ -98,6 +98,27 @@ const DEFAULT_STATE: EmbeddedBrowserState = {
 }
 
 export class EmbeddedBrowserManager {
+  private assertWorkflowTab(tab: EmbeddedTabRuntime): void {
+    if (this.getActiveTab() !== tab || tab.view.webContents.isDestroyed())
+      throw Error('请重新选择当前标签页')
+  }
+
+  private assertVisibleTab(tab: EmbeddedTabRuntime): void {
+    if (
+      this.getActiveTab() !== tab ||
+      !this.visible ||
+      tab.view.webContents.isDestroyed() ||
+      !tab.view.getVisible()
+    )
+      throw Error('请等待当前标签页可见后再调试')
+  }
+
+  assertWorkflowVisible(tabId: string): void {
+    const tab = this.getActiveTab()
+    if (!tab || tab.tabId !== tabId) throw Error('请重新选择当前标签页')
+    this.assertVisibleTab(tab)
+  }
+
   workflowTarget(site: SiteConfig, tabId: string) {
     const tab = this.getActiveTab()
     if (!tab || tab.tabId !== tabId || tab.siteId !== site.id) throw Error('请重新选择当前标签页')
@@ -109,10 +130,8 @@ export class EmbeddedBrowserManager {
       throw Error('请先选择具体账号')
     const wc = tab.view.webContents
     const guard = () => {
+      this.assertWorkflowTab(tab)
       if (
-        this.getActiveTab() !== tab ||
-        !this.visible ||
-        wc.isDestroyed() ||
         this.autoLoginAbort ||
         this.inspector.isRecordingActive() ||
         this.inspector.isPickerActive()
@@ -182,6 +201,7 @@ export class EmbeddedBrowserManager {
       tab.loading
     )
       throw new Error('请确认当前标签页、加载状态和点击步骤')
+    this.assertVisibleTab(tab)
     const wc = tab.view.webContents
     const origin = new URL(wc.getURL()).origin
     if (
@@ -193,7 +213,10 @@ export class EmbeddedBrowserManager {
     return uniqueTarget(wc, step.selector, step.text, {
       alternatives: step.alternatives,
       allowedOrigin: tab.recordOrigin,
-      beforeDispatch,
+      beforeDispatch: () => {
+        this.assertVisibleTab(tab)
+        beforeDispatch?.()
+      },
       inspectOnly: !execute
     })
   }

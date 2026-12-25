@@ -531,6 +531,7 @@ export function registerIpcHandlers(deps: {
     async (_e, tabId: string, draft: WorkflowSet | null, run: WorkflowRun) => {
       if (debugging) throw Error('请等待调试结束')
       const { site, account, wc, guard } = workflowContext(tabId)
+      embeddedBrowser.assertWorkflowVisible(tabId)
       const set = draft ?? (account ?? site).workflows
       if (!set || (!draft && set.mode !== 'custom')) throw Error('请先保存并启用自定义流程')
       validateWorkflows(set, site.siteUrl, false)
@@ -540,6 +541,7 @@ export function registerIpcHandlers(deps: {
       if (account?.enabled === false) throw Error('请先启用该账号')
       return await orchestrator.withWorkflowDebug(site, async (signal) => {
         const check = () => {
+          embeddedBrowser.assertWorkflowVisible(tabId)
           guard()
           if (
             date !== formatLocalDate() ||

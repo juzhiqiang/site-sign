@@ -10,6 +10,7 @@
 | 余额与资源 | 读到 0 后单独查余额不产生签到，正常执行得到 0 至 3 的变化 | maintenance.e2e.spec.ts 的 account workflow editor |
 | 登录引用与未知结果 | 本地测试账号填写、快照和备份不含密码、从中途测试并取消、提交后结果不明阻止第二次提交 | maintenance.e2e.spec.ts 的 workflow uses local account references |
 | 明确失败与结果未知 | 明确失败写入失败原因，当日定时不自动重派；未知结果继续阻止重复调试 | workflows.test.ts、orchestrator-recovery.test.ts、maintenance.e2e.spec.ts |
+| 调试视图就绪 | 隐藏页面不可进行单步调试，显示后可检查并只提交一次 | maintenance.e2e.spec.ts 的 reserves a debug action |
 | 布局与外观 | 1200×780、960×640、深浅主题，调试按钮留在窗口内，正文不小于 13px，网页可用宽度充足 | maintenance.e2e.spec.ts、app.e2e.spec.ts |
 
 运行 `pnpm run verify` 后执行 `pnpm run test:e2e`。定向复测可执行 `pnpm run test:e2e --grep workflow`。使用独立测试目录及本机模拟站，无需个人凭据。

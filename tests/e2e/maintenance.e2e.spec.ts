@@ -561,6 +561,17 @@ test.describe('Maintenance and IPC boundaries', () => {
       await expect
         .poll(async () => (await debug(1, false).catch(() => ({ count: 0 }))).count)
         .toBe(1)
+      const showTab = (visible: boolean) =>
+        page.evaluate(
+          (show) =>
+            (
+              window as unknown as { siteSignApi: SiteSignApi }
+            ).siteSignApi.setEmbeddedBrowserVisible(show),
+          visible
+        )
+      await showTab(false)
+      await expect(debug(1, false)).rejects.toThrow(/可见/)
+      await showTab(true)
       expect((await debug(0)).clicked).toBe(false)
       const status = () =>
         page.evaluate(
