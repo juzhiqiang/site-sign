@@ -740,6 +740,7 @@ export class SiteExecutor {
           }
         )
         const status = result.status === 'completed' ? 'unverified' : result.status
+        businessRejected = result.submitted && status === 'failed'
         const verified = status === 'success' || status === 'already_signed'
         updateStatus(status, result.message)
         return finish(status, result.message, {

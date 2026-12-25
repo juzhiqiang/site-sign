@@ -8,6 +8,8 @@ import {
 } from '../../shared/workflows'
 import { computeBalanceDelta } from './balance-verifier'
 
+class DeclaredFailure extends Error {}
+
 interface Observation {
   matched?: boolean
   amount?: number
@@ -101,7 +103,7 @@ export async function runWorkflow(
         await execute(s.flow, [...stack, flow])
         position = current
       } else if (s.action === 'end') return
-      else if (s.action === 'fail') throw Error('命中失败分支')
+      else if (s.action === 'fail') throw new DeclaredFailure('命中失败分支')
       else {
         const observation = await perform(s)
         if (s.action === 'branch') {
@@ -145,7 +147,7 @@ export async function runWorkflow(
   } catch (error) {
     if (port.signal?.aborted) return report(submitted ? 'interrupted' : 'cancelled', '已停止流程')
     return report(
-      submitted ? 'interrupted' : 'failed',
+      submitted && !(error instanceof DeclaredFailure) ? 'interrupted' : 'failed',
       position + ' · ' + (error instanceof Error ? error.message : '执行失败')
     )
   }

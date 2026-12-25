@@ -938,11 +938,29 @@ test.describe('Maintenance and IPC boundaries', () => {
             }),
           { tab: currentTab, set: credentialFlows }
         )
+      const rejected = await page.evaluate(
+        async (args) => {
+          const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+          const result = await api.testWorkflow(
+            args.tab,
+            {
+              ...args.set,
+              checkin: [args.set.checkin[0], { id: 'rejected', name: '领取失败', action: 'fail' }]
+            },
+            { flow: 'checkin' }
+          )
+          return { result, entry: (await api.getSnapshot()).dailyStatus[args.id] }
+        },
+        { tab: currentTab, set: credentialFlows, id: site.id }
+      )
+      expect(rejected.result.status).toBe('failed')
+      expect(rejected.entry).toMatchObject({ status: 'failed', businessRejected: true })
+      await expect.poll(() => count).toBe(1)
       const first = await submit()
       expect(first.status).toBe('interrupted')
       expect(first.message).toContain('确认结果')
       expect((await submit()).message).toContain('已提交')
-      expect(count).toBe(1)
+      expect(count).toBe(2)
       await expect(
         page.evaluate(
           ({ tab, set }) =>

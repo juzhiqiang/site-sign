@@ -95,6 +95,29 @@ describe('account-level batch and recovery', () => {
     expect(record?.autoTargets).toEqual([formatLedgerKey(site.id, 'b')])
     await repo.flushAsync()
   })
+  it('holds a declared workflow rejection for scheduled runs while allowing an explicit retry', async () => {
+    const { orchestrator, site, repo, execute } = setup()
+    repo.saveWorkflows(site.id, undefined, {
+      mode: 'custom',
+      login: [],
+      balance: [],
+      checkin: [{ id: 'ok', action: 'success', selector: '#ok', name: '确认' }]
+    })
+    repo.setSiteDailyStatus({
+      date: formatLocalDate(),
+      siteId: site.id,
+      status: 'failed',
+      message: '拒绝领取',
+      submitted: true,
+      businessRejected: true,
+      updatedAt: new Date().toISOString()
+    })
+    expect(await orchestrator.runAll('scheduled')).toBeNull()
+    expect(execute).not.toHaveBeenCalled()
+    await orchestrator.runSingle(site.id)
+    expect(execute.mock.calls[0][0].recoveryOnly).toBe(false)
+    await repo.flushAsync()
+  })
   it('does not automatically repeat a failed locator until the rule changes', async () => {
     const { repo, site, execute, orchestrator } = setup()
     const date = formatLocalDate()

@@ -800,7 +800,11 @@ export class CheckinOrchestrator {
           trigger !== 'recovery'
         ) &&
         (!['scheduled', 'catchup'].includes(trigger) ||
-          !holdScheduledTask(ledger[task.ledgerKey], task.site.updatedAt, today)) &&
+          (!holdScheduledTask(ledger[task.ledgerKey], task.site.updatedAt, today) &&
+            !(
+              (task.account ?? task.site).workflows?.mode === 'custom' &&
+              ledger[task.ledgerKey]?.businessRejected
+            ))) &&
         (!options.ledgerKeys || options.ledgerKeys.has(task.ledgerKey)) &&
         (!options.failedOnly ||
           ['failed', 'unverified', 'interrupted', 'cancelled'].includes(

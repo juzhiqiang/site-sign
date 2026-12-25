@@ -601,7 +601,9 @@ export function registerIpcHandlers(deps: {
         if (
           reserved &&
           repo.getDailyStatus(date)[key]?.updatedAt === reserved &&
-          (result.status === 'success' || result.status === 'already_signed')
+          (result.status === 'success' ||
+            result.status === 'already_signed' ||
+            result.status === 'failed')
         ) {
           const dailyStatusPatch = repo.setSiteDailyStatusPatch(
             {
@@ -613,7 +615,8 @@ export function registerIpcHandlers(deps: {
               updatedAt: new Date().toISOString(),
               message: '流程测试 · ' + result.message,
               balance: result.balance,
-              verification: 'action_verified'
+              businessRejected: result.status === 'failed',
+              verification: result.status === 'failed' ? undefined : 'action_verified'
             },
             key
           )

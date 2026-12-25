@@ -62,6 +62,22 @@ describe('account workflows', () => {
       expect(baseline).toHaveBeenCalledWith(0)
     }
   })
+  it('distinguishes a user-declared rejection from an interrupted submission', async () => {
+    const set = flows()
+    set.checkin.splice(4, 0, step('拒绝领取', 'fail'))
+    const result = await runWorkflow(
+      set,
+      { flow: 'checkin', startId: 'sign' },
+      {
+        perform: async (_, dispatch) => {
+          dispatch()
+          return {}
+        }
+      }
+    )
+    expect(result).toMatchObject({ status: 'failed', submitted: true })
+    expect(result.message).toContain('拒绝领取')
+  })
   it('never converts a missing proof into success or repeats a dispatched action', async () => {
     const set = flows()
     set.checkin[3].retries = 2
