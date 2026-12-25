@@ -1,0 +1,103 @@
+import { describe, it, expect, vi } from 'vitest'
+import { validateWorkflows, type WorkflowSet, type WorkflowStep } from '../../src/shared/workflows'
+import { runWorkflow } from '../../src/main/engine/workflow-runner'
+
+const step = (
+  id: string,
+  action: WorkflowStep['action'],
+  extra: Partial<WorkflowStep> = {}
+): WorkflowStep => ({ id, action, name: id, ...extra })
+const flows = (): WorkflowSet => ({
+  mode: 'custom',
+  login: [step('login', 'click', { selector: '#login' })],
+  balance: [step('read', 'balance', { selector: '#amount' })],
+  checkin: [
+    step('logged', 'branch', { selector: '#profile', to: 'before', otherwise: 'sign-in' }),
+    step('sign-in', 'call', { flow: 'login' }),
+    step('before', 'call', { flow: 'balance' }),
+    step('sign', 'submit', { selector: '#sign' }),
+    step('confirm', 'success', { selector: '#ok', text: '成功' }),
+    step('after', 'call', { flow: 'balance' })
+  ]
+})
+describe('account workflows', () => {
+  it('rejects unsafe navigation, secret literals, dangling jumps and indirect cycles', () => {
+    const check = (s: WorkflowStep) =>
+      validateWorkflows({ ...flows(), login: [s] }, 'https://demo.test')
+    for (const url of [
+      'javascript:alert(1)',
+      'file:///C:/',
+      '//other.test/',
+      'https://user:pw@demo.test/'
+    ])
+      expect(() => check(step('x', 'goto', { url }))).toThrow()
+    expect(() => check(step('x', 'password', { selector: '#pw', text: 'secret' }))).toThrow()
+    expect(() => check(step('x', 'click', { selector: '#btn', to: 'missing' }))).toThrow()
+    expect(() => check(step('x', 'call', { flow: 'checkin' }))).toThrow()
+    expect(() => check(step('x', 'wait', { ms: 100 }))).not.toThrow()
+  })
+  it('runs login only when needed, passes through both balance calls and reports a zero baseline', async () => {
+    for (const logged of [true, false]) {
+      const actions: string[] = []
+      const baseline = vi.fn()
+      const values = [0, 2.5]
+      const result = await runWorkflow(
+        flows(),
+        { flow: 'checkin' },
+        {
+          perform: async (s, dispatch) => {
+            actions.push(s.id)
+            if (s.action === 'submit') dispatch()
+            return { matched: logged, amount: s.action === 'balance' ? values.shift() : undefined }
+          },
+          onBaseline: baseline
+        }
+      )
+      expect(actions.includes('login')).toBe(!logged)
+      expect(result).toMatchObject({
+        status: 'success',
+        submitted: true,
+        balance: { before: 0, after: 2.5, delta: 2.5 }
+      })
+      expect(baseline).toHaveBeenCalledWith(0)
+    }
+  })
+  it('never converts a missing proof into success or repeats a dispatched action', async () => {
+    const set = flows()
+    set.checkin[3].retries = 2
+    const perform = vi.fn(async (s: WorkflowStep, dispatch: () => void) => {
+      if (s.action === 'submit') {
+        dispatch()
+        throw Error('页面已切换')
+      }
+      return {}
+    })
+    const result = await runWorkflow(set, { flow: 'checkin', startId: 'sign' }, { perform })
+    expect(result.status).toBe('interrupted')
+    expect(result.message).toContain('sign')
+    expect(perform).toHaveBeenCalledTimes(1)
+    const single = await runWorkflow(
+      set,
+      { flow: 'checkin', startId: 'sign', single: true },
+      {
+        perform: async (_s, dispatch) => {
+          dispatch()
+          return {}
+        }
+      }
+    )
+    expect(single.status).toBe('unverified')
+  })
+  it('tracks disabled steps, retries before dispatch and terminates on an already signed marker', async () => {
+    const set = flows()
+    set.checkin = [
+      step('skip', 'fail', { disabled: true }),
+      step('done', 'signed', { selector: '#done', retries: 1 }),
+      ...set.checkin
+    ]
+    const perform = vi.fn().mockRejectedValueOnce(new Error('未出现')).mockResolvedValue({})
+    const result = await runWorkflow(set, { flow: 'checkin' }, { perform })
+    expect(result.status).toBe('already_signed')
+    expect(perform).toHaveBeenCalledTimes(2)
+  })
+})

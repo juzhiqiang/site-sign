@@ -1,3 +1,4 @@
+import { validStoredWorkflows } from '../../shared/workflows'
 import { isResourceProfile } from '../../shared/resources'
 import { parseBackup } from '../../shared/backup-utils'
 import { isHttpOrHttpsUrl } from '../../shared/site-utils'
@@ -252,6 +253,7 @@ function isStoredSite(value: unknown): boolean {
     return false
   return (
     optional(value, 'resource', isResourceProfile) &&
+    optional(value, 'workflows', (w) => validStoredWorkflows(w, value.siteUrl as string)) &&
     optional(value, 'trial', isStoredTrial) &&
     optional(value.checkinRule, 'statusQuery', isStoredQuery) &&
     optional(
@@ -307,7 +309,13 @@ function isStoredSite(value: unknown): boolean {
     optional(
       value,
       'accounts',
-      (accounts) => Array.isArray(accounts) && accounts.every(isStoredAccount)
+      (accounts) =>
+        Array.isArray(accounts) &&
+        accounts.every(
+          (a) =>
+            isStoredAccount(a) &&
+            optional(a, 'workflows', (w) => validStoredWorkflows(w, value.siteUrl as string))
+        )
     ) &&
     ['rules', 'verify', 'challenge'].every((key) => optional(value, key, isRecord)) &&
     optional(

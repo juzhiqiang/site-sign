@@ -1,5 +1,6 @@
 import crypto from 'crypto'
 import { lessonUrl } from '../../shared/guided'
+import { validateWorkflows, type WorkflowSet } from '../../shared/workflows'
 import { validateResourceEdit } from '../../shared/resources'
 import path from 'path'
 import { redactSecrets } from '../../shared/backup-utils'
@@ -294,6 +295,7 @@ export class AppRepository {
             }
             return {
               id: acctId,
+              workflows: existing?.siteUrl === trimmedSiteUrl ? prev?.workflows : undefined,
               resource:
                 existing?.siteUrl === trimmedSiteUrl &&
                 prev?.username === (a.username?.trim() || undefined)
@@ -313,6 +315,10 @@ export class AppRepository {
 
     return {
       id: existing?.id ?? crypto.randomUUID(),
+      workflows:
+        existing?.siteUrl === trimmedSiteUrl && !input.accounts?.length
+          ? existing.workflows
+          : undefined,
       resource:
         existing?.siteUrl === trimmedSiteUrl &&
         existing.loginRule.username === restLoginRule.username &&
@@ -361,6 +367,23 @@ export class AppRepository {
       createdAt: existing?.createdAt ?? now,
       updatedAt: now
     }
+  }
+
+  saveWorkflows(siteId: string, accountId: string | undefined, input: WorkflowSet): SiteConfig {
+    const site = this.sites.find((s) => s.id === siteId)
+    if (!site) throw Error('站点不存在')
+    const account = site.accounts?.find((a) => a.id === accountId)
+    if (site.accounts?.length ? !account : accountId !== undefined) throw Error('请指定当前账号')
+    validateWorkflows(input, site.siteUrl)
+    const workflows = structuredClone(input)
+    const record = account
+      ? { ...site, accounts: site.accounts!.map((a) => (a === account ? { ...a, workflows } : a)) }
+      : { ...site, workflows }
+    record.updatedAt = new Date().toISOString()
+    const next = this.sites.map((s) => (s === site ? record : s))
+    writeJsonAtomic(this.sitesPath, next, false, true)
+    this.sites = next
+    return this.sanitizeSiteForRenderer(record)
   }
 
   editResource(

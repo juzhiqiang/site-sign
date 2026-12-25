@@ -109,6 +109,12 @@ export async function readBalanceFromWindow(
   return undefined
 }
 
+export function parseSingleAmount(text: string, divisor?: number) {
+  const numbers = text.match(/-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?/g)
+  const raw = numbers?.length === 1 ? parseNumericText(numbers[0]) : undefined
+  return raw === undefined ? undefined : normalizeBalanceValue(raw, divisor)
+}
+
 // Count across all eligible frames, including open shadow roots, just like the picker.
 export async function readDomBalance(
   wc: WebContents,
@@ -138,9 +144,7 @@ export async function readDomBalance(
     matches += result.count
     if (matches > 1) return { matches }
     if (result.count === 1 && result.text) {
-      const numbers = result.text.match(/-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?/g)
-      const raw = numbers?.length === 1 ? parseNumericText(numbers[0]) : undefined
-      if (raw !== undefined) amount = normalizeBalanceValue(raw, divisor)
+      amount = parseSingleAmount(result.text, divisor)
     }
   }
   return { matches, amount }

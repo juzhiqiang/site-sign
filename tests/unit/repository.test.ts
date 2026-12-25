@@ -26,6 +26,60 @@ afterEach(() => {
 })
 
 describe('AppRepository', () => {
+  it('persists independent local workflows and includes custom manual accounts in scheduling', async () => {
+    const { isSiteAutoCompletedToday, hasAutoCheckinTarget, formatLedgerKey } =
+      await import('../../src/shared/site-utils')
+    const dir = makeTempDir()
+    const repo = new AppRepository(dir, mockCipher)
+    const input = {
+      name: '测试站',
+      siteUrl: 'https://demo.test',
+      authType: 'manual',
+      enabled: true,
+      loginRule: {},
+      checkinRule: { mode: 'manual', successKeywords: [], alreadySignedKeywords: [] },
+      accounts: ['a', 'b'].map((id) => ({
+        id,
+        label: id,
+        authType: 'manual' as const,
+        enabled: true
+      }))
+    } satisfies import('../../src/shared/types').SiteUpsertInput
+    const site = repo.upsertSite(input)
+    const set = {
+      mode: 'custom',
+      login: [],
+      balance: [],
+      checkin: [{ id: 'a', action: 'success', selector: '#ok', name: '确认结果' }]
+    } satisfies import('../../src/shared/workflows').WorkflowSet
+    expect(() => repo.saveWorkflows(site.id, undefined, set)).toThrow()
+    const saved = repo.saveWorkflows(site.id, 'a', set)
+    expect(hasAutoCheckinTarget(saved)).toBe(true)
+    expect(isSiteAutoCompletedToday(saved, {})).toBe(false)
+    expect(saved.accounts?.[1].workflows).toBeUndefined()
+    repo.saveWorkflows(site.id, 'b', set)
+    set.checkin[0].name = '新名称'
+    repo.saveWorkflows(site.id, 'b', set)
+    repo.upsertSite({ ...input, id: site.id, name: '改名' })
+    const reloaded = new AppRepository(dir, mockCipher).getSitesForRenderer()[0]
+    expect(reloaded.accounts?.map((a) => a.workflows?.checkin[0].name)).toEqual([
+      '确认结果',
+      '新名称'
+    ])
+    expect(
+      isSiteAutoCompletedToday(reloaded, {
+        [formatLedgerKey(site.id, 'b')]: {
+          siteId: site.id,
+          date: '2026-12-25',
+          updatedAt: '',
+          message: '',
+          status: 'success'
+        }
+      })
+    ).toBe(false)
+    expect(repo.exportSitesJson()).not.toContain('workflows')
+  })
+
   it('encrypts password on disk, strips ciphertext for renderer, and preserves password when omitted on update', async () => {
     const dir = makeTempDir()
     const repo = new AppRepository(dir, mockCipher)

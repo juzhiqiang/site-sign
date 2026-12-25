@@ -1,5 +1,5 @@
 import { buildRecentDateList } from './health-utils'
-import { formatLedgerKey, isIdempotentSkip } from './site-utils'
+import { formatLedgerKey, isIdempotentSkip, isAutomatedCheckin } from './site-utils'
 import type { RunRecord, SiteConfig, SiteRunResult } from './types'
 
 export function issueFor(r: Pick<SiteRunResult, 'message' | 'status'>): string {
@@ -16,11 +16,11 @@ export function weeklyReport(sites: SiteConfig[], runs: RunRecord[], today: stri
   const dates = buildRecentDateList(today, 7 + offset).slice(0, 7)
   const legacy = new Set<string>()
   for (const s of sites) {
-    if (!s.enabled || s.autoCheckin === false || s.checkinRule.mode === 'manual') continue
+    if (!s.enabled || s.autoCheckin === false) continue
     if (s.accounts?.length) {
       for (const a of s.accounts)
-        if (a.enabled && a.authType !== 'manual') legacy.add(formatLedgerKey(s.id, a.id))
-    } else if (s.authType !== 'manual') legacy.add(s.id)
+        if (a.enabled && isAutomatedCheckin(s, a)) legacy.add(formatLedgerKey(s.id, a.id))
+    } else if (isAutomatedCheckin(s)) legacy.add(s.id)
   }
   const otherDates = buildRecentDateList(today, 14).slice(
     offset === 0 ? 0 : 7,

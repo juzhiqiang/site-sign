@@ -4,6 +4,7 @@ import path from 'path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AppRepository } from '../../src/main/storage/repository'
 import { CheckinOrchestrator } from '../../src/main/engine/checkin-orchestrator'
+import { formatLedgerKey } from '../../src/shared/site-utils'
 import { formatLocalDate } from '../../src/shared/date'
 import type { IdentityProvider, IdentityState } from '../../src/shared/types'
 const dirs: string[] = []
@@ -54,6 +55,46 @@ describe('account-level batch and recovery', () => {
     })
     return { repo, site, execute, orchestrator }
   }
+  it('locks the scheduler throughout workflow testing and releases on cancellation', async () => {
+    const { orchestrator, site, execute } = setup()
+    const run = orchestrator.withWorkflowDebug(
+      site,
+      async (signal) =>
+        new Promise<string>((resolve) => signal.addEventListener('abort', () => resolve('stopped')))
+    )
+    expect(orchestrator.isRunning()).toBe(true)
+    await expect(orchestrator.runAll('scheduled')).resolves.toBeNull()
+    expect(execute).not.toHaveBeenCalled()
+    orchestrator.cancel()
+    await expect(run).resolves.toBe('stopped')
+    expect(orchestrator.isRunning()).toBe(false)
+  })
+  it('schedules manual accounts only when custom workflows are enabled', async () => {
+    const { orchestrator, site, repo, execute } = setup()
+    const input = {
+      ...site,
+      loginRule: {},
+      authType: 'manual' as const,
+      checkinRule: { ...site.checkinRule, mode: 'manual' as const },
+      accounts: ['a', 'b'].map((id) => ({
+        id,
+        label: id,
+        enabled: true,
+        authType: 'manual' as const
+      }))
+    }
+    repo.upsertSite(input)
+    repo.saveWorkflows(site.id, 'b', {
+      mode: 'custom',
+      login: [],
+      balance: [],
+      checkin: [{ id: 'a', action: 'success', selector: '#ok', name: '确认结果' }]
+    })
+    const record = await orchestrator.runAll('scheduled')
+    expect(execute.mock.calls.map(([ctx]) => ctx.account.id)).toEqual(['b'])
+    expect(record?.autoTargets).toEqual([formatLedgerKey(site.id, 'b')])
+    await repo.flushAsync()
+  })
   it('does not automatically repeat a failed locator until the rule changes', async () => {
     const { repo, site, execute, orchestrator } = setup()
     const date = formatLocalDate()

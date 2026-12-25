@@ -1,3 +1,4 @@
+import type { WorkflowSet } from './workflows'
 export type AuthType = 'session' | 'linuxdo' | 'github' | 'password' | 'manual'
 export type IdentityProvider = 'linuxdo' | 'github'
 export type CheckinActionMode = 'click' | 'visit' | 'fetch' | 'steps' | 'manual'
@@ -56,6 +57,7 @@ export interface ResourceProfile extends Omit<ResourceEdit, 'amount'> {
 }
 
 export interface SiteAccount {
+  workflows?: WorkflowSet
   resource?: ResourceProfile
   id: string
   label: string
@@ -74,7 +76,7 @@ export interface SiteAccount {
 
 export type SiteAccountInput = Omit<
   SiteAccount,
-  'resource' | 'id' | 'encryptedPassword' | 'hasPassword'
+  'workflows' | 'resource' | 'id' | 'encryptedPassword' | 'hasPassword'
 > & {
   id?: string
   password?: string
@@ -212,6 +214,7 @@ export interface CheckinTrial {
   steps: Extract<RecipeStep, { type: 'click' }>[]
 }
 export interface SiteConfig {
+  workflows?: WorkflowSet
   resource?: ResourceProfile
   trial?: CheckinTrial
   previousRule?: Pick<SiteConfig, 'checkinRule' | 'steps' | 'verify' | 'checkinUrl'>

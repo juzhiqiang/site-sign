@@ -1,3 +1,5 @@
+import { runWorkflow } from './workflow-runner'
+import { workflowPage } from './workflow-page'
 import { lessonUrl } from '../../shared/guided'
 import { readOnlyUrl } from '../../shared/readonly-query'
 import { clipboard } from 'electron'
@@ -221,6 +223,8 @@ export class SiteExecutor {
     const partition = getPartitionForSite(effectiveSite, ctx.account)
     const targetUrl = effectiveSite.checkinUrl || effectiveSite.siteUrl
 
+    const workflows = (ctx.account ?? ctx.site).workflows
+    const custom = workflows?.mode === 'custom'
     const balanceRule = effectiveSite.verify
     if (balanceRule?.enabled && balanceRule.mode === 'fetch_json' && balanceRule.url) {
       const safe = readOnlyUrl(effectiveSite, balanceRule.url, ctx.learnedFastPath, targetUrl)
@@ -263,6 +267,12 @@ export class SiteExecutor {
       return
     }
     if (ctx.recoveryOnly) {
+      if (custom)
+        return finish('interrupted', '上次自定义流程结果未知，请人工核实，未重复执行', {
+          verification: 'passive_unverified',
+          deferredUrl: effectiveSite.siteUrl,
+          deferredPartition: partition
+        })
       const checked = await checkStatus()
       if (checked) return checked
       const verify = effectiveSite.verify
@@ -331,6 +341,7 @@ export class SiteExecutor {
       !effectiveSite.verify?.enabled ||
       (effectiveSite.verify.mode === 'fetch_json' && Boolean(effectiveSite.verify.url))
     if (
+      !custom &&
       effectiveSite.rules?.directHttpEnabled &&
       effectiveSite.checkinRule.mode === 'fetch' &&
       effectiveSite.checkinRule.fetchUrl &&
@@ -364,6 +375,7 @@ export class SiteExecutor {
     // Learned HTTP-First Fast-Path for click-mode sites (skips BrowserWindow completely when valid)
     const learnedFp = ctx.learnedFastPath
     if (
+      !custom &&
       learnedFp &&
       effectiveSite.checkinRule.mode === 'click' &&
       !effectiveSite.rules?.requireFreshLogin &&
@@ -689,6 +701,58 @@ export class SiteExecutor {
     }
 
     const executeInWindow = async (): Promise<SiteRunResult> => {
+      if (custom) {
+        const wc = win.webContents
+        if (workflows.checkin.find((s) => !s.disabled)?.action !== 'goto') {
+          updateStatus('navigating', '打开自定义流程起始页')
+          await this.runner.navigate(win, effectiveSite.siteUrl, undefined, signal)
+        }
+        const perform = workflowPage({
+          wc,
+          siteUrl: effectiveSite.siteUrl,
+          signal,
+          username: ctx.account ? ctx.account.username : effectiveSite.loginRule.username,
+          password: ctx.password,
+          show: () => {
+            win.show()
+            win.focus()
+          }
+        })
+        const result = await runWorkflow(
+          workflows,
+          { flow: 'checkin' },
+          {
+            signal,
+            unit: (ctx.account ?? ctx.site).resource?.unit ?? ctx.site.verify?.unitLabel,
+            onTrace: (message) => updateStatus('checking_in', message),
+            onSubmit: () => {
+              submissionStarted = true
+            },
+            onBaseline: ctx.onBalanceBaseline,
+            perform: async (step, dispatch, variables) => {
+              stallBudgetMs = Math.max(
+                BROWSER_STALL_TIMEOUT_MS,
+                (step.ms ?? step.timeout ?? (step.action === 'manual' ? 120000 : 30000)) + 5000
+              )
+              refreshStallTimer()
+              return await perform(step, dispatch, variables)
+            }
+          }
+        )
+        const status = result.status === 'completed' ? 'unverified' : result.status
+        const verified = status === 'success' || status === 'already_signed'
+        updateStatus(status, result.message)
+        return finish(status, result.message, {
+          balance: result.balance,
+          verification: verified
+            ? status === 'success' && result.submitted && (result.balance?.delta ?? 0) > 0
+              ? 'balance_verified'
+              : 'action_verified'
+            : 'passive_unverified',
+          deferredUrl: verified ? undefined : effectiveSite.siteUrl,
+          deferredPartition: partition
+        })
+      }
       updateStatus('navigating', `正在访问 ${targetUrl}`)
       submissionStarted =
         effectiveSite.checkinRule.mode === 'visit' || !!effectiveSite.rules?.rewardOnLogin
@@ -1417,6 +1481,7 @@ export class SiteExecutor {
     }
 
     const collectDiagnostics = async (): Promise<void> => {
+      if (custom) return
       if (
         outcome.status === 'success' &&
         effectiveSite.checkinRule.mode === 'click' &&

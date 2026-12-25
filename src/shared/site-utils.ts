@@ -63,11 +63,21 @@ export function isSiteAutoCheckinEnabled(site: Pick<SiteConfig, 'autoCheckin'>):
   return site.autoCheckin !== false
 }
 
+export function canAutomate(owner: SiteConfig | SiteAccount) {
+  return owner.workflows?.mode === 'custom' || owner.authType !== 'manual'
+}
+export function isAutomatedCheckin(site: SiteConfig, account?: SiteAccount) {
+  const owner = account ?? site
+  return (
+    owner.workflows?.mode === 'custom' ||
+    (owner.authType !== 'manual' && site.checkinRule.mode !== 'manual')
+  )
+}
 export function hasAutoCapableAccount(site: SiteConfig): boolean {
   if (site.accounts && site.accounts.length > 0) {
-    return site.accounts.some((a) => a.enabled && a.authType !== 'manual')
+    return site.accounts.some((a) => a.enabled && canAutomate(a))
   }
-  return site.authType !== 'manual'
+  return canAutomate(site)
 }
 
 export function hasAutoCheckinTarget(site: SiteConfig): boolean {
@@ -121,14 +131,14 @@ export function isSiteAutoCompletedToday(
   site: SiteConfig,
   dailyStatus: Record<string, SiteDailyStatus>
 ): boolean {
-  const enabledAutoAccounts = getEnabledAccounts(site).filter((a) => a.authType !== 'manual')
+  const enabledAutoAccounts = getEnabledAccounts(site).filter(canAutomate)
   if (site.accounts && site.accounts.length > 0) {
     if (enabledAutoAccounts.length === 0) return true
     return enabledAutoAccounts.every((acct) =>
       isDoneStatus(dailyStatus[formatLedgerKey(site.id, acct.id)]?.status)
     )
   }
-  if (site.authType === 'manual') return true
+  if (!canAutomate(site)) return true
   return isDoneStatus(dailyStatus[site.id]?.status)
 }
 

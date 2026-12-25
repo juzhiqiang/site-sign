@@ -25,6 +25,9 @@ import type {
 } from '../../shared/types'
 import { getPartitionForSite } from '../../shared/session-utils'
 import {
+  canAutomate,
+  isAutomatedCheckin,
+  hasAutoCapableAccount,
   countConsecutiveSiteFaultDays,
   formatLedgerKey,
   hasAutoCheckinTarget
@@ -295,7 +298,7 @@ export class CheckinOrchestrator {
     if (
       !site?.enabled ||
       !site.accounts?.some(
-        (account) => account.id === accountId && account.enabled && account.authType !== 'manual'
+        (account) => account.id === accountId && account.enabled && canAutomate(account)
       )
     )
       throw new Error('账号不存在、已停用或需要手动签到')
@@ -359,10 +362,7 @@ export class CheckinOrchestrator {
   async runSingle(siteId: string): Promise<RunRecord | null> {
     const site = this.repo.getSiteByIdRaw(siteId)
     if (!site) return null
-    const hasAutoAccount =
-      site.accounts && site.accounts.length > 0
-        ? site.accounts.some((a) => a.enabled && a.authType !== 'manual')
-        : site.authType !== 'manual'
+    const hasAutoAccount = hasAutoCapableAccount(site)
     if (!hasAutoAccount) return null
     return await this.runSites([site], 'manual_single', {
       resetSkipped: false,
@@ -374,6 +374,34 @@ export class CheckinOrchestrator {
    * Dry-run a site configuration in a visible runner window without mutating
    * sites.json, daily-status.json, or runs.json.
    */
+  async withWorkflowDebug<T>(
+    site: SiteConfig,
+    execute: (signal: AbortSignal) => Promise<T>
+  ): Promise<T> {
+    if (this.isRunning()) throw Error('请等待当前任务完成')
+    const controller = new AbortController()
+    this.abortController = controller
+    const previous = this.activeRun
+    this.activeRun = {
+      ...previous,
+      running: true,
+      cancelling: false,
+      runId: 'workflow-' + crypto.randomUUID(),
+      currentSiteId: site.id,
+      currentSiteName: '流程测试 · ' + site.name,
+      currentStatus: 'checking_in'
+    }
+    try {
+      this.emit({ type: 'state', activeRun: this.getActiveRun() })
+      return await execute(controller.signal)
+    } finally {
+      this.activeRun = previous
+      this.abortController = null
+      this.emit({ type: 'state', activeRun: this.getActiveRun() })
+      this.notifyIdleWaiters()
+    }
+  }
+
   async dryRunSite(input: SiteUpsertInput): Promise<SiteRunResult> {
     const startedAt = new Date().toISOString()
     const siteId = input.id?.trim() || 'dry-run-temp'
@@ -649,6 +677,7 @@ export class CheckinOrchestrator {
 
   private isTaskHttpFastPathEligible(task: ExecutionTask): boolean {
     const { site, ledgerKey } = task
+    if ((task.account ?? site).workflows?.mode === 'custom') return false
     if (site.rules?.requireFreshLogin || site.rules?.rewardOnLogin) return false
     const directVerifyCompatible =
       !site.verify?.enabled || (site.verify.mode === 'fetch_json' && Boolean(site.verify.url))
@@ -705,7 +734,7 @@ export class CheckinOrchestrator {
     const tasks: ExecutionTask[] = []
     for (const site of sites) {
       if (site.accounts && site.accounts.length > 0) {
-        const activeAccounts = site.accounts.filter((a) => a.enabled && a.authType !== 'manual')
+        const activeAccounts = site.accounts.filter((a) => a.enabled && canAutomate(a))
         const allPartitions = activeAccounts.map((a) => getPartitionForSite(site, a))
         for (const account of activeAccounts) {
           const ownPartition = getPartitionForSite(site, account)
@@ -718,7 +747,7 @@ export class CheckinOrchestrator {
             otherAccountPartitions: allPartitions.filter((p) => p !== ownPartition)
           })
         }
-      } else if (site.authType !== 'manual') {
+      } else if (canAutomate(site)) {
         tasks.push({
           site,
           effectiveAuthType: site.authType,
@@ -764,6 +793,7 @@ export class CheckinOrchestrator {
     const tasks = this.expandTasks(sites).filter(
       (task) =>
         !(
+          (task.account ?? task.site).workflows?.mode !== 'custom' &&
           task.site.authType === 'session' &&
           task.site.trial?.state === 'pending' &&
           task.site.trial.date >= today &&
@@ -1049,6 +1079,7 @@ export class CheckinOrchestrator {
                 trigger
               ) &&
               !signal.aborted &&
+              (account ?? site).workflows?.mode !== 'custom' &&
               site.checkinRule.mode === 'manual' &&
               site.trial?.state === 'pending' &&
               site.trial.date < today &&
@@ -1298,11 +1329,11 @@ export class CheckinOrchestrator {
             ? tasks
                 .filter(
                   (t) =>
-                    ledger[t.ledgerKey]?.scheduledOrigin && t.site.checkinRule.mode !== 'manual'
+                    ledger[t.ledgerKey]?.scheduledOrigin && isAutomatedCheckin(t.site, t.account)
                 )
                 .map((t) => t.ledgerKey)
             : trigger === 'scheduled' || trigger === 'catchup'
-              ? tasks.filter((t) => t.site.checkinRule.mode !== 'manual').map((t) => t.ledgerKey)
+              ? tasks.filter((t) => isAutomatedCheckin(t.site, t.account)).map((t) => t.ledgerKey)
               : undefined,
         trigger,
         date: today,
