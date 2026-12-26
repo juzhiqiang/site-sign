@@ -112,8 +112,10 @@ export function workflowPage(ctx: PageContext): WorkflowPort['perform'] {
       origin,
       parsed.innerSelector,
       `
- const text=el.matches('input,textarea,select')||el.isContentEditable?'':(el.innerText||el.textContent||'').trim()
- return {count:1,text:text.slice(0,2048)}`
+ const text=el instanceof HTMLInputElement ? el.value : (el.innerText||el.textContent||'').trim()
+ const label=el.getAttribute('aria-label')||el.getAttribute('title')||''
+ const state=[text,label].filter(Boolean).join(' ').slice(0,2048)
+ return {count:1,text:state,disabled:el.matches(':disabled,[aria-disabled=true]')}`
     )
     do {
       guard()
@@ -153,7 +155,8 @@ export function workflowPage(ctx: PageContext): WorkflowPort['perform'] {
           if (results.every(Boolean) && !wc.isLoadingMainFrame()) {
             if (s.action === 'branch') return { matched }
             if (s.action === 'gone' && !matched) return {}
-            if (['visible', 'manual', 'success', 'signed'].includes(s.action) && matched) return {}
+            if (['visible', 'manual'].includes(s.action) && matched) return {}
+            if (['success', 'signed'].includes(s.action) && !!s.text?.trim() && matched) return {}
             if (s.action === 'extract' && text) return { text }
             if (s.action === 'balance' && text) {
               const amount = text.length <= 256 ? parseSingleAmount(text) : undefined

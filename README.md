@@ -9,7 +9,7 @@
   - 批量执行前自动预检所需 OAuth 平台登录态；若已掉登则跳过依赖站点、不浪费请求，并在重新登录后支持一键补跑。
   - 支持后台静默身份保活与系统休眠唤醒恢复。
 - **多模式执行引擎与闭环校验**
-  - 支持 `click`（原生输入事件 + DOM 降级 + 瞬态 Toast 观察）、`fetch`（页内上下文请求 / New-API `New-Api-User` 提取 / HTTP 直连快路径自动降级）、`visit`、`steps`（支持 `extract_text` 与 `{{var}}` 插值的 Recipe DSL）以及 `manual`。
+  - 支持 `click`（原生输入事件 + DOM 降级 + 瞬态 Toast 观察）、`fetch`（页内上下文请求 / New-API `New-Api-User` 提取 / HTTP 直连快路径自动降级）、`visit`、`steps`（支持 `extract_text`、`{{var}}` 插值及调用当前账号登录/签到/查余额流程的 Recipe DSL）以及 `manual`。
   - 支持同站多账号分区串行执行（`accounts[]`）、退登重进（`requireFreshLogin`）、登录即奖励（`rewardOnLogin`）以及 `balance-delta` 余额差验账。
 - **Cloudflare 三段式应对**
   - 响应头 `cf-mitigated` 追踪、Closed Shadow DOM Turnstile subframe 检测、Soft / Hard / Idle 三段超时。

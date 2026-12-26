@@ -26,7 +26,12 @@ export const RECIPE_STEP_METAS: RecipeStepMeta[] = [
   { type: 'goto', label: '跳转页面 (goto)', summary: '导航到指定地址并可选等待 CF 通过' },
   { type: 'fetch', label: '页内请求 (fetch)', summary: '在当前页面上下文发送 GET/POST 请求' },
   { type: 'logout', label: '退出会话 (logout)', summary: '退出当前目标站会话以便重登' },
-  { type: 'login', label: '执行登录 (login)', summary: '按站点认证模式触发自动登录' }
+  { type: 'login', label: '执行登录 (login)', summary: '按站点认证模式触发自动登录' },
+  {
+    type: 'run_workflow',
+    label: '调用账号流程 (run_workflow)',
+    summary: '执行当前账号配置的登录、签到或查余额流程'
+  }
 ]
 
 const PRE_LOGIN_TYPE_ORDER: PreLoginStepType[] = ['click', 'wait', 'fill', 'extract_text', 'goto']
@@ -114,6 +119,8 @@ export function createDefaultRecipeStep(type: RecipeStepType): RecipeStep {
       return { type: 'logout' }
     case 'login':
       return { type: 'login' }
+    case 'run_workflow':
+      return { type: 'run_workflow', flow: 'checkin' }
   }
 }
 
@@ -236,6 +243,10 @@ export function validateRecipeSteps(steps: RecipeStep[]): string | null {
         break
       case 'fill':
         if (!step.selector?.trim()) return `第 ${n} 步 (fill) 必须填写输入框 CSS 选择器`
+        break
+      case 'run_workflow':
+        if (!['login', 'checkin', 'balance'].includes(step.flow))
+          return `第 ${n} 步 (run_workflow) 流程类型无效`
         break
       case 'fetch':
         if (!step.url?.trim()) return `第 ${n} 步 (fetch) 必须填写请求接口路径或 URL`

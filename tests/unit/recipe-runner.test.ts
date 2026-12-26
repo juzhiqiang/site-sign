@@ -96,6 +96,46 @@ describe('Recipe DSL runner', () => {
     )
   })
 
+  it('runs the configured account workflow as part of the recipe and stops on unverified result', async () => {
+    const { runtime, calls } = createMockRuntime({
+      runWorkflow: vi.fn(async () => ({
+        status: 'unverified' as const,
+        message: '未命中成功标识',
+        submitted: true,
+        trace: []
+      }))
+    })
+    const result = await runRecipeSteps(
+      [
+        { type: 'run_workflow', flow: 'checkin' },
+        { type: 'wait', ms: 10 }
+      ],
+      runtime
+    )
+    expect(result.status).toBe('unverified')
+    expect(runtime.runWorkflow).toHaveBeenCalledWith('checkin')
+    expect(calls).not.toContain('wait:10')
+  })
+  it('continues after a completed non-checkin workflow and confirms successful checkin workflows', async () => {
+    const { runtime, calls } = createMockRuntime({
+      runWorkflow: vi.fn(async (flow) => ({
+        status: flow === 'checkin' ? ('success' as const) : ('completed' as const),
+        message: flow + '完成',
+        submitted: flow === 'checkin',
+        trace: []
+      }))
+    })
+    const result = await runRecipeSteps(
+      [
+        { type: 'run_workflow', flow: 'login' },
+        { type: 'run_workflow', flow: 'checkin' },
+        { type: 'wait', ms: 5 }
+      ],
+      runtime
+    )
+    expect(result.status).toBe('success')
+    expect(calls).toContain('wait:5')
+  })
   it.each(['success', 'already_signed'] as const)(
     'uses final page evidence for %s',
     async (status) => {

@@ -921,6 +921,44 @@ export class SiteExecutor {
             },
             logout: () => performLogout(),
             login: () => performActiveLogin(),
+            runWorkflow: async (flow) => {
+              if (!workflows) throw new Error('当前账号没有可调用的流程配置')
+              const account = ctx.account ?? ctx.site
+              const workflowPerform = workflowPage({
+                wc: win.webContents,
+                siteUrl: effectiveSite.siteUrl,
+                signal,
+                username: ctx.account ? ctx.account.username : effectiveSite.loginRule.username,
+                password: ctx.password,
+                show: () => {
+                  win.show()
+                  win.focus()
+                }
+              })
+              return runWorkflow(
+                workflows,
+                { flow },
+                {
+                  signal,
+                  unit: account.resource?.unit ?? ctx.site.verify?.unitLabel,
+                  onTrace: (message) =>
+                    updateStatus(flow === 'login' ? 'logging_in' : 'checking_in', message),
+                  onSubmit: () => {
+                    submissionStarted = true
+                  },
+                  onBaseline: ctx.onBalanceBaseline,
+                  perform: async (step, dispatch, variables) => {
+                    stallBudgetMs = Math.max(
+                      BROWSER_STALL_TIMEOUT_MS,
+                      (step.ms ?? step.timeout ?? (step.action === 'manual' ? 120000 : 30000)) +
+                        5000
+                    )
+                    refreshStallTimer()
+                    return workflowPerform(step, dispatch, variables)
+                  }
+                }
+              )
+            },
             readBodyText: async () => {
               const inspected = await inspectPage(win, {
                 successKeywords: [],
