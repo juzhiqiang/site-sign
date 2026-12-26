@@ -169,6 +169,7 @@ export type RecipeStep =
     }
   | { type: 'logout' }
   | { type: 'login' }
+  | { type: 'run_workflow'; flow: 'login' | 'checkin' | 'balance' }
   | { type: 'assert_text'; keywords: string[] }
 
 /** Allowed UI steps executed before OAuth/password login (excludes recursive login/logout/check-in steps) */

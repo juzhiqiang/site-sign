@@ -341,6 +341,22 @@ export const RecipeStepCard = memo(function RecipeStepCard({
       {step.type === 'login' && (
         <span className="field-hint">按站点配置的认证模式自动执行一次 OAuth 或账号密码登录。</span>
       )}
+
+      {step.type === 'run_workflow' && (
+        <div className="field-row">
+          <select
+            className="select-input"
+            aria-label="调用的账号流程"
+            value={step.flow}
+            onChange={(e) => onUpdate(index, { ...step, flow: e.target.value as typeof step.flow })}
+          >
+            <option value="login">登录流程</option>
+            <option value="checkin">签到流程</option>
+            <option value="balance">查余额流程</option>
+          </select>
+          <span className="field-hint">使用当前账号配置的流程，结果未验证时会停止后续动作。</span>
+        </div>
+      )}
     </div>
   )
 })

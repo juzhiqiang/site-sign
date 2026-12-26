@@ -1,3 +1,4 @@
+import type { WorkflowReport, FlowName } from '../../shared/workflows'
 import type {
   JsonResponseAssertion,
   PreLoginStep,
@@ -34,6 +35,7 @@ export interface RecipeRuntimePort {
   }): Promise<{ ok: boolean; status: number; bodyText: string; error?: string }>
   logout(): Promise<void>
   login(): Promise<'ok' | 'provider_auth_required' | string>
+  runWorkflow?(flow: FlowName): Promise<WorkflowReport>
   readBodyText(): Promise<string>
   log(level: StepLogEntry['level'], phase: SiteRunStatus, message: string): void
 }
@@ -285,6 +287,38 @@ export async function runRecipeSteps(
         }
         lastMessage = '已完成登录步骤'
         break
+      }
+      case 'run_workflow': {
+        if (!runtime.runWorkflow) {
+          return { status: 'failed', message: `${label} 当前运行环境不支持调用账号流程` }
+        }
+        runtime.log('info', 'checking_in', `${label} 调用账号${step.flow}流程`)
+        const result = await runtime.runWorkflow(step.flow)
+        if (result.status === 'success') {
+          confirmed = true
+          lastMessage = result.message
+          break
+        }
+        if (result.status === 'already_signed') {
+          return {
+            status: 'already_signed',
+            message: result.message,
+            verification: 'action_verified'
+          }
+        }
+        if (result.status === 'completed' && step.flow !== 'checkin') {
+          lastMessage = result.message
+          break
+        }
+        if (result.status === 'cancelled') throw new Error('CANCELLED')
+        if (result.status === 'unverified' || result.status === 'interrupted') {
+          return {
+            status: 'unverified',
+            message: result.message,
+            verification: 'passive_unverified'
+          }
+        }
+        return { status: 'failed', message: result.message }
       }
       case 'assert_text': {
         const text = `${await feedback(step.keywords)}\n${lastFetchBody}`.toLowerCase()
