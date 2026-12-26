@@ -26,6 +26,18 @@
   gap: 10px;
   border-bottom: 1px solid var(--border-control);
 }
+.wf-tools {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--surface-card-alt);
+}
+.wf-tools > span {
+  color: var(--text-secondary);
+}
 .wf-owner {
   flex: 1;
   min-width: 0;
@@ -66,6 +78,12 @@
   grid-template-rows: minmax(0, 1fr);
   grid-template-columns: clamp(196px, 18vw, 250px) minmax(0, 1fr) clamp(205px, 20vw, 284px);
 }
+.wf-columns:has(.wf-diagram) {
+  grid-template-columns: minmax(0, 1fr) clamp(205px, 20vw, 284px);
+}
+.wf-columns:has(.wf-diagram) > .embedded-browser-stage {
+  display: none;
+}
 .wf-list,
 .wf-properties {
   padding: 12px;
@@ -98,6 +116,36 @@
 }
 .wf-item {
   margin-bottom: 7px;
+}
+.wf-diagram {
+  padding: 12px;
+  background: var(--surface-recessed);
+}
+.wf-diagram .wf-item {
+  max-width: 520px;
+  margin: 0 auto 8px;
+  padding: 8px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-control);
+}
+.wf-diagram .wf-item:has(.wf-edges) {
+  border-color: var(--accent-border);
+}
+.wf-diagram .wf-edges {
+  margin-top: 7px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border: 0;
+  padding: 0;
+}
+.wf-diagram .wf-edges button {
+  min-height: 33px;
+  padding: 5px 7px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-xs);
+  background: var(--surface-card-alt);
+  white-space: normal;
 }
 .wf-node {
   display: flex;

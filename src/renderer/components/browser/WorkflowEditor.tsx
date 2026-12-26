@@ -19,9 +19,15 @@ import {
   type FlowName,
   type WorkflowSet,
   type WorkflowStep,
-  type WorkflowAction
+  type WorkflowAction,
+  workflowStepsFromRecording
 } from '../../../shared/workflows'
-import type { EmbeddedBrowserState, SiteConfig, PickedElementResult } from '../../../shared/types'
+import type {
+  EmbeddedBrowserState,
+  SiteConfig,
+  PickedElementResult,
+  RecipeStep
+} from '../../../shared/types'
 import { changeAction, WorkflowProperties } from './WorkflowProperties'
 import '../../styles/workflows.css'
 
@@ -30,6 +36,8 @@ interface Props {
   site: SiteConfig
   sites: SiteConfig[]
   pick: (enabled: boolean) => void
+  record: (enabled: boolean) => void
+  editRecording: (action: 'undo' | 'clear') => void
   busy: boolean
   children: ReactNode
   onDraft: (key: string, value?: WorkflowSet) => void
@@ -68,6 +76,8 @@ export function WorkflowEditor({
   sites,
   browser,
   pick,
+  record,
+  editRecording,
   busy,
   children,
   drafts,
@@ -88,6 +98,7 @@ export function WorkflowEditor({
   const [testing, setTesting] = useState(false)
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [diagram, setDiagram] = useState(false)
   const pending = useRef<{ revision: number; id?: string } | undefined>(undefined)
   const list = set[flow]
   const index = Math.max(
@@ -120,6 +131,47 @@ export function WorkflowEditor({
     update([...list, step])
     select(step.id)
   }
+  const addAlreadySignedBranch = () => {
+    const finish: WorkflowStep = {
+      id: crypto.randomUUID(),
+      name: '确认今天已签到',
+      action: 'signed',
+      selector: '',
+      text: '已签到'
+    }
+    const first = list[0] ?? {
+      id: crypto.randomUUID(),
+      name: '签到操作',
+      action: 'submit' as const,
+      selector: ''
+    }
+    const check: WorkflowStep = {
+      id: crypto.randomUUID(),
+      name: '检查是否已经签到',
+      action: 'branch',
+      selector: '',
+      text: '已签到',
+      to: finish.id,
+      otherwise: first.id
+    }
+    update([check, finish, ...list, ...(list.length ? [] : [first])])
+    select(check.id)
+    notify('已添加分支。请标记页面上的已签到提示，并确认文字条件')
+  }
+  const addRecording = (recorded: RecipeStep[]) => {
+    const converted = workflowStepsFromRecording(recorded)
+    if (!converted.length) {
+      notify('录制中没有可导入的点击或等待步骤，填写内容不会导入')
+      return
+    }
+    update([...list, ...converted])
+    select(converted[0].id)
+    editRecording('clear')
+    notify(
+      '录制步骤已加入当前账号的流程草稿，请检查并保存' +
+        (flow === 'checkin' ? '。实际领取操作请改为「提交签到」' : '')
+    )
+  }
   const beginPick = (id?: string) => {
     pending.current = { revision: browser.pickRevision ?? 0, id }
     pick(true)
@@ -130,7 +182,15 @@ export function WorkflowEditor({
     if (!request || !p || picking || (browser.pickRevision ?? 0) <= request.revision) return
     pending.current = undefined
     if (request.id) {
-      update(list.map((s) => (s.id === request.id ? { ...s, selector: p.selector } : s)))
+      const pickedStep = list.find((s) => s.id === request.id)
+      update(
+        list.map((s) =>
+          s.id === request.id ||
+          (pickedStep?.action === 'branch' && s.id === pickedStep.to && s.action === 'signed')
+            ? { ...s, selector: p.selector }
+            : s
+        )
+      )
     } else {
       const action = suggestedAction(p, flow)
       add({ ...changeAction(action, flow, currentUrl), selector: p.selector })
@@ -266,8 +326,8 @@ export function WorkflowEditor({
             </button>
           ))}
         </div>
-        <span className="wf-owner">
-          {browser.accountLabel ?? site.name}
+        <span className="wf-owner" title="流程按账号保存">
+          当前账号：{browser.accountLabel ?? site.name}
           {drafts.has(draftKey) ? ' · 未保存' : ''}
         </span>
         <select
@@ -291,18 +351,68 @@ export function WorkflowEditor({
           保存流程
         </button>
       </div>
+      <div className="wf-tools">
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={locked || browser.loading}
+          data-testid="workflow-pick"
+          onClick={() => beginPick()}
+        >
+          <Crosshair size={14} /> 拾取并加入流程
+        </button>
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={locked || browser.loading}
+          data-testid="workflow-record"
+          onClick={() => record(!browser.recordingActive)}
+        >
+          <span>{browser.recordingActive ? '停止录制' : '录制操作'}</span>
+        </button>
+        {browser.recordedSteps?.length ? (
+          <>
+            <span>
+              已录 {browser.recordedSteps.length} 步。为保护账号信息，填写内容不会导入流程
+            </span>
+            <button
+              type="button"
+              className="btn-primary"
+              data-testid="workflow-import-recording"
+              onClick={() => addRecording(browser.recordedSteps ?? [])}
+            >
+              加入当前流程草稿
+            </button>
+            <button type="button" className="btn-ghost" onClick={() => editRecording('undo')}>
+              撤销一步
+            </button>
+            <button type="button" className="btn-ghost" onClick={() => editRecording('clear')}>
+              清空录制
+            </button>
+          </>
+        ) : null}
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={locked || flow !== 'checkin'}
+          data-testid="workflow-add-already-branch"
+          onClick={addAlreadySignedBranch}
+        >
+          已签到分支
+        </button>
+        <button
+          type="button"
+          className="btn-ghost"
+          aria-pressed={diagram}
+          data-testid="workflow-view-toggle"
+          onClick={() => setDiagram(!diagram)}
+        >
+          {diagram ? '列表视图' : '流程图'}
+        </button>
+      </div>
       <div className="wf-columns">
         <div className="wf-list">
           <div className="wf-row">
-            <button
-              className="btn-secondary"
-              disabled={locked || browser.loading}
-              data-testid="workflow-pick"
-              onClick={() => beginPick()}
-            >
-              <Crosshair size={14} />
-              标记元素
-            </button>
             <button
               className="btn-ghost"
               disabled={locked}
@@ -313,7 +423,10 @@ export function WorkflowEditor({
               加步骤
             </button>
           </div>
-          <div className="wf-nodes">
+          <div
+            className={diagram ? 'wf-nodes wf-diagram' : 'wf-nodes'}
+            data-testid={diagram ? 'workflow-diagram' : 'workflow-list'}
+          >
             {!list.length && (
               <div className="wf-empty">
                 <strong>{flowNames[flow]}流程</strong>
@@ -352,8 +465,8 @@ export function WorkflowEditor({
                 </button>
                 {s.action === 'branch' ? (
                   <div className="wf-edges">
-                    {connect('是', s.to)}
-                    {connect('否', s.otherwise)}
+                    {connect('满足条件，已签到', s.to)}
+                    {connect('未签到，继续', s.otherwise)}
                   </div>
                 ) : (
                   s.to && <div className="wf-edges">{connect('转到', s.to)}</div>

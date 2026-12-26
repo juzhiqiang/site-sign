@@ -251,6 +251,14 @@ export function RuleWorkbench({
         </div>
       )}
       <div className="rule-controls">
+        <button
+          className="btn-secondary"
+          data-testid="btn-rule-record"
+          disabled={busy || working}
+          onClick={() => record(!browser.recordingActive)}
+        >
+          {browser.recordingActive ? '停止录制' : '录制签到操作'}
+        </button>
         <select
           className="text-input"
           aria-label="调试阶段"

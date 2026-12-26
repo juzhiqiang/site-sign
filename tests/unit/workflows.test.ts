@@ -1,5 +1,10 @@
 import { describe, it, expect, vi } from 'vitest'
-import { validateWorkflows, type WorkflowSet, type WorkflowStep } from '../../src/shared/workflows'
+import {
+  validateWorkflows,
+  workflowStepsFromRecording,
+  type WorkflowSet,
+  type WorkflowStep
+} from '../../src/shared/workflows'
 import { runWorkflow } from '../../src/main/engine/workflow-runner'
 
 const step = (
@@ -21,6 +26,18 @@ const flows = (): WorkflowSet => ({
   ]
 })
 describe('account workflows', () => {
+  it('converts recorded safe clicks into editable steps for the selected account flow', () => {
+    expect(
+      workflowStepsFromRecording([
+        { type: 'click', selector: '#claim', text: '领取', alternatives: ['button.claim'] },
+        { type: 'fill', selector: '#username', value: 'private value' },
+        { type: 'wait', ms: 500 }
+      ])
+    ).toEqual([
+      { id: expect.any(String), name: '领取', action: 'click', selector: '#claim', text: '领取' },
+      { id: expect.any(String), name: '等待 500 毫秒', action: 'wait', ms: 500 }
+    ])
+  })
   it('rejects unsafe navigation, secret literals, dangling jumps and indirect cycles', () => {
     const check = (s: WorkflowStep) =>
       validateWorkflows({ ...flows(), login: [s] }, 'https://demo.test')
@@ -115,5 +132,30 @@ describe('account workflows', () => {
     const result = await runWorkflow(set, { flow: 'checkin' }, { perform })
     expect(result.status).toBe('already_signed')
     expect(perform).toHaveBeenCalledTimes(2)
+  })
+  it('routes an already-signed branch to a signed marker without dispatching the claim', async () => {
+    const set = flows()
+    set.checkin = [
+      step('already-branch', 'branch', {
+        selector: '#status',
+        text: '已签到',
+        to: 'already',
+        otherwise: 'claim'
+      }),
+      step('already', 'signed', { selector: '#status', text: '已签到' }),
+      step('claim', 'submit', { selector: '#claim' }),
+      step('success', 'success', { selector: '#success' })
+    ]
+    const result = await runWorkflow(
+      set,
+      { flow: 'checkin' },
+      {
+        perform: async (s, dispatch) => {
+          if (s.action === 'submit') dispatch()
+          return { matched: s.action === 'branch' || s.action === 'signed' }
+        }
+      }
+    )
+    expect(result).toMatchObject({ status: 'already_signed', submitted: false })
   })
 })

@@ -1,6 +1,7 @@
 import { resolveSameOriginHttpUrl } from './site-utils'
 import { isRecord } from './validation-utils'
 import type { BalanceSnapshot } from './types'
+import type { RecipeStep } from './types'
 
 export const flowNames = { login: '登录', checkin: '签到', balance: '查余额' }
 export type FlowName = keyof typeof flowNames
@@ -47,6 +48,28 @@ export interface WorkflowStep {
   to?: string
   otherwise?: string
   variable?: string
+}
+
+export function workflowStepsFromRecording(recorded: RecipeStep[]): WorkflowStep[] {
+  const result: WorkflowStep[] = []
+  for (const step of recorded) {
+    if (step.type === 'click') {
+      result.push({
+        id: crypto.randomUUID(),
+        name: step.text || '点击元素',
+        action: 'click',
+        selector: step.selector,
+        text: step.text
+      })
+    } else if (step.type === 'wait')
+      result.push({
+        id: crypto.randomUUID(),
+        name: '等待 ' + step.ms + ' 毫秒',
+        action: 'wait',
+        ms: step.ms
+      })
+  }
+  return result
 }
 export type WorkflowSet = Record<FlowName, WorkflowStep[]> & { mode: 'builtin' | 'custom' }
 export interface WorkflowRun {

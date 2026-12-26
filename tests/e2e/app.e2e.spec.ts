@@ -135,8 +135,13 @@ async function assertDesignSpecOnPage(page: Page, label: string): Promise<void> 
     expect(audit.topbarBackdrop, `${label}: topbar frosted glass blur active`).toContain('blur(')
   }
   expect(audit.sidebarVisible, `${label}: macOS left sidebar visible`).toBe(true)
-  expect(audit.shellBandPosition, `${label}: shell-band does not stack sticky over content`).not.toBe('sticky')
-  expect(audit.shellBandPosition, `${label}: shell-band is not fixed over content`).not.toBe('fixed')
+  expect(
+    audit.shellBandPosition,
+    `${label}: shell-band does not stack sticky over content`
+  ).not.toBe('sticky')
+  expect(audit.shellBandPosition, `${label}: shell-band is not fixed over content`).not.toBe(
+    'fixed'
+  )
   expect(audit.bodyBgImage, `${label}: zero decorative body background gradients`).toBe('none')
   expect(audit.smallFontViolations, `${label}: font-size >= 13px`).toEqual([])
   expect(audit.hasEmDash, `${label}: zero em-dash`).toBe(false)
@@ -783,13 +788,10 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     await mainPage.getByTestId('btn-browser-close').click()
     await mainPage.getByTestId('btn-clear-manual-queue').click()
     await expect(mainPage.getByTestId('banner-manual-queue')).toBeHidden()
-    await mainPage.evaluate(
-      (deferCfToManualQueue) => {
-        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
-        return api.updateSettings({ deferCfToManualQueue })
-      },
-      previousDefer
-    )
+    await mainPage.evaluate((deferCfToManualQueue) => {
+      const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+      return api.updateSettings({ deferCfToManualQueue })
+    }, previousDefer)
   })
 
   test('7. Real-world heuristics: modal login + terms checkbox + static rule diff, collapsible password accordion, site-side OAuth fault & failure screenshot evidence', async () => {
@@ -1097,7 +1099,9 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     expect(shadowDryRes.status).toBe('success')
 
     // 7d-3. Cross-origin embedded <iframe> element picker & automated click + keyword detection
-    await mainPage.getByTestId('embedded-browser-url').fill(`${mock.sitesBaseUrl}/custom/daily-checkin`)
+    await mainPage
+      .getByTestId('embedded-browser-url')
+      .fill(`${mock.sitesBaseUrl}/custom/daily-checkin`)
     await mainPage.getByTestId('embedded-browser-url').press('Enter')
 
     // Wait for cross-origin iframe subframe to finish loading inside EmbeddedBrowser WebContentsView
@@ -1109,8 +1113,7 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
               (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
             )
             const child = mainWin?.contentView.children[0] as
-              | { webContents?: Electron.WebContents }
-              | undefined
+              { webContents?: Electron.WebContents } | undefined
             const mainFrame = child?.webContents?.mainFrame
             if (!mainFrame) return false
             return mainFrame.framesInSubtree.some(
@@ -1130,8 +1133,7 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
         (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
       )
       const child = mainWin?.contentView.children[0] as
-        | { webContents?: Electron.WebContents }
-        | undefined
+        { webContents?: Electron.WebContents } | undefined
       const mainFrame = child?.webContents?.mainFrame
       const sub = mainFrame?.framesInSubtree.find(
         (f) => f !== mainFrame && (f.url || '').startsWith(expectedOrigin)
@@ -1201,7 +1203,9 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     await electronApp.evaluate(() => {
       ;(globalThis as { sitesignE2eExternalOpens?: unknown[] }).sitesignE2eExternalOpens = []
     })
-    await mainPage.getByTestId('embedded-browser-url').fill(`${mock.sitesBaseUrl}/external-app-demo`)
+    await mainPage
+      .getByTestId('embedded-browser-url')
+      .fill(`${mock.sitesBaseUrl}/external-app-demo`)
     await mainPage.getByTestId('embedded-browser-url').press('Enter')
     await expect
       .poll(
@@ -1211,8 +1215,7 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
               (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
             )
             const child = mainWin?.contentView.children[0] as
-              | { webContents?: Electron.WebContents }
-              | undefined
+              { webContents?: Electron.WebContents } | undefined
             return child?.webContents?.getURL().includes('/external-app-demo') ?? false
           }),
         { timeout: 10_000 }
@@ -1224,8 +1227,7 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
         (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
       )
       const child = mainWin?.contentView.children[0] as
-        | { webContents?: Electron.WebContents }
-        | undefined
+        { webContents?: Electron.WebContents } | undefined
       const wc = child?.webContents
       if (!wc || wc.isDestroyed()) return
       for (const id of [
@@ -1269,8 +1271,7 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
         (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
       )
       const child = mainWin?.contentView.children[0] as
-        | { webContents?: Electron.WebContents }
-        | undefined
+        { webContents?: Electron.WebContents } | undefined
       return child?.webContents?.getURL().includes('/external-app-demo') ?? false
     })
     expect(stayedOnDemo).toBe(true)
@@ -1297,8 +1298,7 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
               (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
             )
             const child = mainWin?.contentView.children[0] as
-              | { webContents?: Electron.WebContents }
-              | undefined
+              { webContents?: Electron.WebContents } | undefined
             if (!child?.webContents || child.webContents.isDestroyed()) return false
             if (!child.webContents.getURL().endsWith('/modal-terms-site')) return false
             return Boolean(
@@ -1317,8 +1317,7 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
         (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
       )
       const child = mainWin?.contentView.children[0] as
-        | { webContents?: Electron.WebContents }
-        | undefined
+        { webContents?: Electron.WebContents } | undefined
       if (child?.webContents && !child.webContents.isDestroyed()) {
         await child.webContents.executeJavaScript(`window.console.debug = () => {}; true`, true)
       }
@@ -1330,8 +1329,7 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
         (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
       )
       const child = mainWin?.contentView.children[0] as
-        | { webContents?: Electron.WebContents }
-        | undefined
+        { webContents?: Electron.WebContents } | undefined
       if (child?.webContents && !child.webContents.isDestroyed()) {
         await child.webContents.executeJavaScript(
           `document.getElementById('base-ui-_r_picker_')?.click()`,
@@ -1350,15 +1348,15 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     expect(afterBalancePick?.verify?.selector).toBe('[data-testid="picker-demo-btn"]')
 
     // Continuous step recording captures clicks without blocking interaction
-    await mainPage.getByTestId('btn-browser-record').click()
+    await mainPage.locator('.rule-tools summary').click()
+    await mainPage.getByTestId('btn-rule-record').click()
     await expect(mainPage.getByTestId('browser-recording-bar')).toBeVisible()
     await electronApp.evaluate(async ({ BrowserWindow }) => {
       const mainWin = BrowserWindow.getAllWindows().find(
         (w) => !w.isDestroyed() && w.getTitle().includes('SiteSign')
       )
       const child = mainWin?.contentView.children[0] as
-        | { webContents?: Electron.WebContents }
-        | undefined
+        { webContents?: Electron.WebContents } | undefined
       if (child?.webContents && !child.webContents.isDestroyed()) {
         await child.webContents.executeJavaScript(
           `document.getElementById('base-ui-_r_picker_')?.click()`,
@@ -1634,7 +1632,6 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
 
     await mainPage.getByTestId('btn-dismiss-app-update').click()
     await expect(mainPage.getByTestId('banner-app-update')).toBeHidden()
-
   })
 
   test('manages the prompt library, backs up prompts and finds a site by linked content', async () => {
@@ -1738,7 +1735,9 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     await mainPage.getByTestId(`btn-open-site-${site.id}`).click()
     const runInEmbeddedPage = (script: string) =>
       electronApp.evaluate(async ({ BrowserWindow }, js) => {
-        const main = BrowserWindow.getAllWindows().find((win) => win.getTitle().includes('SiteSign'))
+        const main = BrowserWindow.getAllWindows().find((win) =>
+          win.getTitle().includes('SiteSign')
+        )
         const view = main?.contentView.children[0] as Electron.WebContentsView | undefined
         return (await view?.webContents.executeJavaScript(js, true)) as boolean | undefined
       }, script)
@@ -1747,7 +1746,8 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
       .toBe(true)
 
     const checkinsBeforeRecording = mock.stats.modalTermsCheckins
-    await mainPage.getByTestId('btn-browser-record').click()
+    await mainPage.locator('.rule-tools summary').click()
+    await mainPage.getByTestId('btn-rule-record').click()
     await expect(mainPage.getByTestId('browser-recording-bar')).toBeVisible()
     await runInEmbeddedPage("document.querySelector('#modal-checkin-btn').click(); true")
     await expect(mainPage.getByTestId('recorded-steps-list')).toContainText('立即签到')

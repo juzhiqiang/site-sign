@@ -18,10 +18,8 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Circle,
   Code2,
   Workflow,
-  Crosshair,
   Download,
   ExternalLink,
   FolderOpen,
@@ -656,33 +654,17 @@ export function EmbeddedBrowserView({
                 )}
               </button>
             )}
-
-            {!workflowOpen && !guided && (
-              <>
-                <button
-                  type="button"
-                  className="browser-toggle-btn"
-                  aria-pressed={Boolean(browser.pickerActive)}
-                  onClick={() => onTogglePicker(!browser.pickerActive)}
-                  title="点选页面元素生成稳定 CSS 选择器"
-                  data-testid="btn-browser-picker"
-                >
-                  <Crosshair size={14} strokeWidth={1.9} aria-hidden="true" />
-                  <span>拾取</span>
-                </button>
-
-                <button
-                  type="button"
-                  className={`browser-toggle-btn${browser.recordingActive ? ' is-recording' : ''}`}
-                  aria-pressed={Boolean(browser.recordingActive)}
-                  onClick={() => onToggleRecording(!browser.recordingActive)}
-                  title="连续录制点击与填写操作生成动作链"
-                  data-testid="btn-browser-record"
-                >
-                  <Circle size={12} strokeWidth={2.2} aria-hidden="true" />
-                  <span>录制</span>
-                </button>
-              </>
+            {!workflowOpen && !guided && currentSite && (
+              <button
+                type="button"
+                className="browser-toggle-btn"
+                aria-pressed={Boolean(browser.pickerActive)}
+                onClick={() => onTogglePicker(!browser.pickerActive)}
+                title="快速设置本站共享的签到、登录和余额规则"
+                data-testid="btn-browser-picker"
+              >
+                <span>快速设置</span>
+              </button>
             )}
 
             <button
@@ -946,18 +928,25 @@ export function EmbeddedBrowserView({
           />
         )}
 
-        {!workflowOpen && !guided && activePicked && !browser.pickerActive && (
-          <BrowserPickerBar
-            baseSelector={browser.lastPicked!.selector}
-            activePicked={activePicked}
-            activeHighlight={activeHighlight}
-            pickerFeedback={pickerFeedback}
-            currentSite={currentSite}
-            onCopySelector={() => void handleCopySelector()}
-            onApply={(target, label) => void handleApply(target, label)}
-            onSelectAlternative={handleSelectAlternative}
-            onTogglePicker={onTogglePicker}
-          />
+        {!guided && activePicked && !browser.pickerActive && (
+          <>
+            {workflowOpen && (
+              <div className="browser-info-bar">
+                快捷设置会修改本站共享规则，不会修改当前账号流程
+              </div>
+            )}
+            <BrowserPickerBar
+              baseSelector={browser.lastPicked!.selector}
+              activePicked={activePicked}
+              activeHighlight={activeHighlight}
+              pickerFeedback={pickerFeedback}
+              currentSite={currentSite}
+              onCopySelector={() => void handleCopySelector()}
+              onApply={(target, label) => void handleApply(target, label)}
+              onSelectAlternative={handleSelectAlternative}
+              onTogglePicker={onTogglePicker}
+            />
+          </>
         )}
 
         {workflowOpen && chooseAccount && (
@@ -980,6 +969,8 @@ export function EmbeddedBrowserView({
             sites={sites}
             busy={busy}
             pick={onTogglePicker}
+            record={onToggleRecording}
+            editRecording={onEditRecording}
           >
             {stage}
           </WorkflowEditor>
