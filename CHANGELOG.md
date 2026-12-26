@@ -2,6 +2,14 @@
 
 All notable changes to SiteSign are documented in this file.
 
+## [1.17.0] - 2026-12-26
+
+### Added
+- Recipe 动作链可调用当前账号的登录、签到或查余额流程，并沿用取消、日志和提交保护；调用结果未验证时停止后续动作。
+
+### Fixed
+- 修复流程成功标记只能读取普通元素文本的问题，支持读取按钮 input value 与 ARIA 标签；成功和已签标记现在需要匹配明确状态文案。
+
 ## [1.16.0] - 2026-12-26
 
 ### Added
