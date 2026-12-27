@@ -30,17 +30,17 @@ export function normalizeBalanceValue(raw: number, divisor?: number): number {
   return Number(effective.toFixed(4))
 }
 
-export interface BalanceDeltaEvaluation {
+export interface BalanceSnapshotEvaluation {
   snapshot: BalanceSnapshot
   verified: boolean
   summary: string
 }
 
-export function computeBalanceDelta(
+export function computeBalanceSnapshot(
   before: number | undefined,
   after: number | undefined,
   rule: BalanceVerifyRule
-): BalanceDeltaEvaluation {
+): BalanceSnapshotEvaluation {
   const unit = rule.unitLabel?.trim() || ''
   before = Number.isFinite(before) ? before : undefined
   after = Number.isFinite(after) ? after : undefined
@@ -49,16 +49,15 @@ export function computeBalanceDelta(
   if (before === undefined && after === undefined) {
     return {
       snapshot: { unit: unit || undefined },
-      verified: !rule.requirePositiveDelta,
-      summary: '未能读取签到前后余额'
+      verified: false,
+      summary: '未能读取余额'
     }
   }
 
   if (before !== undefined && after !== undefined) {
     const delta = Number((after - before).toFixed(4))
-    const sign = delta > 0 ? '+' : ''
-    const summary = `余额 ${before} -> ${after}${unitSuffix} (${sign}${delta}${unitSuffix})`
-    const verified = rule.requirePositiveDelta ? delta > 0 : true
+    const summary = `当前余额 ${after}${unitSuffix}`
+    const verified = true
     return {
       snapshot: { before, after, delta, unit: unit || undefined },
       verified,
@@ -69,7 +68,7 @@ export function computeBalanceDelta(
   const single = after ?? before
   return {
     snapshot: { before, after, unit: unit || undefined },
-    verified: !rule.requirePositiveDelta,
+    verified: true,
     summary: `当前余额 ${single}${unitSuffix}`
   }
 }

@@ -546,8 +546,8 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     expect(mock.stats.githubCheckins).toBeGreaterThanOrEqual(1)
   })
 
-  test('6. Closed-loop rules: requireFreshLogin + balance-delta verifier, L3 HTTP direct fast-path, and deferred need_manual queue', async () => {
-    // 6a. Site H: requireFreshLogin + rewardOnLogin + balance-delta (+1 USD verified)
+  test('6. Closed-loop rules: requireFreshLogin + balance reading, L3 HTTP direct fast-path, and deferred need_manual queue', async () => {
+    // 6a. Site H: requireFreshLogin + rewardOnLogin + balance reading
     const freshSite = await mainPage.evaluate(
       async (input: SiteUpsertInput) => {
         const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
@@ -628,7 +628,7 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
       timeout: 20_000
     })
     await mainPage.getByTestId(`btn-run-single-${freshSite.id}`).click()
-    // The previous run's +1 USD can remain visible while the next run is starting.
+    // The previous run's current balance can remain visible while the next run is starting.
     // Wait for both actual completed records, not reused content from the first run.
     await expect
       .poll(
@@ -640,16 +640,17 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
               .flatMap((run) =>
                 run.results
                   .filter((result) => result.siteId === siteId)
-                  .map((result) => ({ status: result.status, delta: result.balance?.delta }))
+                  .map((result) => ({ status: result.status, after: result.balance?.after }))
               )
+              .sort((a, b) => (a.after ?? 0) - (b.after ?? 0))
           }, freshSite.id),
         { timeout: 20_000 }
       )
       .toEqual([
-        { status: 'success', delta: 1 },
-        { status: 'success', delta: 1 }
+        { status: 'success', after: 3 },
+        { status: 'success', after: 4 }
       ])
-    await expect(mainPage.getByTestId(`site-row-${freshSite.id}`)).toContainText('+1 USD', {
+    await expect(mainPage.getByTestId(`site-row-${freshSite.id}`)).toContainText('余额 4 USD', {
       timeout: 20_000
     })
     expect(mock.stats.freshRewardLogins).toBe(2)
@@ -1781,7 +1782,7 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     await expect.poll(async () => Boolean((await readReplaySite()).result)).toBe(true)
     expect((await readReplaySite()).result).toMatchObject({
       status: 'success',
-      verification: 'balance_verified',
+      verification: 'action_verified',
       balance: { before, after: before + 1, delta: 1 }
     })
     expect(mock.stats.modalTermsCheckins).toBe(checkinsBeforeRecording + 2)

@@ -30,7 +30,7 @@ import {
   replicateCfClearance
 } from '../session/browser-session'
 import {
-  computeBalanceDelta,
+  computeBalanceSnapshot,
   readBalanceDirectHttp,
   readBalanceFromWindow
 } from './balance-verifier'
@@ -299,13 +299,15 @@ export class SiteExecutor {
           }
           throw err
         }
-        const evaluation = computeBalanceDelta(ctx.recoveryBalanceBefore, after, verify)
-        if (evaluation.snapshot.delta !== undefined && evaluation.snapshot.delta > 0) {
-          const message = `重启恢复：只读余额查询已确认到账 (${evaluation.summary})`
-          updateStatus('success', message)
-          return finish('success', message, {
+        const evaluation = computeBalanceSnapshot(ctx.recoveryBalanceBefore, after, verify)
+        if (evaluation.snapshot.after !== undefined) {
+          const message = `重启恢复：已读取当前余额 ${evaluation.snapshot.after}${verify?.unitLabel ? ` ${verify.unitLabel}` : ''}，签到状态仍待核实`
+          updateStatus('interrupted', message)
+          return finish('interrupted', message, {
             balance: evaluation.snapshot,
-            verification: 'balance_verified'
+            verification: 'passive_unverified',
+            deferredUrl: targetUrl,
+            deferredPartition: partition
           })
         }
       }
@@ -595,53 +597,11 @@ export class SiteExecutor {
       }
 
       let balanceAfter = await readBalanceFromWindow(win, effectiveSite.verify, signal)
-      if (
-        balanceBefore !== undefined &&
-        balanceAfter === balanceBefore &&
-        rawStatus !== 'already_signed' &&
-        (effectiveSite.verify.method ?? 'GET') === 'GET'
-      ) {
-        for (const delay of [400, 1100]) {
-          await sleep(delay, signal)
-          balanceAfter = await readBalanceFromWindow(win, effectiveSite.verify, signal)
-          if (balanceAfter !== balanceBefore) break
-        }
-      }
-      const evalRes = computeBalanceDelta(balanceBefore, balanceAfter, effectiveSite.verify)
-      pushLog('info', 'checking_in', `余额验账: ${evalRes.summary}`)
-
-      if (rawStatus === 'unverified') {
-        if (evalRes.snapshot.delta !== undefined && evalRes.snapshot.delta > 0) {
-          rawStatus = 'success'
-          rawMessage = '已通过签到前后余额增加确认签到'
-        } else {
-          const message = `${rawMessage} · ${evalRes.summary}`
-          updateStatus('unverified', message)
-          return finish('unverified', message, {
-            balance: evalRes.snapshot,
-            verification: 'passive_unverified'
-          })
-        }
-      }
-
-      if (rawStatus === 'success' && !evalRes.verified) {
-        if (evalRes.snapshot.delta === undefined) {
-          const msg = `结果未验证：缺少签到前后余额 (${evalRes.summary})`
-          updateStatus('unverified', msg)
-          return finish('unverified', msg, {
-            balance: evalRes.snapshot,
-            verification: 'passive_unverified'
-          })
-        }
-        const failMsg = `签到流程已执行，但余额未增加 (${evalRes.summary})`
-        updateStatus('failed', failMsg)
-        return finish('failed', failMsg, { balance: evalRes.snapshot })
-      }
+      const evalRes = computeBalanceSnapshot(balanceBefore, balanceAfter, effectiveSite.verify)
+      pushLog('info', 'checking_in', `余额读取: ${evalRes.summary}`)
 
       const verification: VerificationLevel =
-        evalRes.verified && (evalRes.snapshot.delta ?? 0) > 0
-          ? 'balance_verified'
-          : defaultVerification
+        rawStatus === 'unverified' ? 'passive_unverified' : defaultVerification
       const mergedMsg = `${rawMessage} · ${evalRes.summary}`
       updateStatus(rawStatus, mergedMsg)
       return finish(rawStatus, mergedMsg, { balance: evalRes.snapshot, verification })
@@ -745,11 +705,7 @@ export class SiteExecutor {
         updateStatus(status, result.message)
         return finish(status, result.message, {
           balance: result.balance,
-          verification: verified
-            ? status === 'success' && result.submitted && (result.balance?.delta ?? 0) > 0
-              ? 'balance_verified'
-              : 'action_verified'
-            : 'passive_unverified',
+          verification: verified ? 'action_verified' : 'passive_unverified',
           deferredUrl: verified ? undefined : effectiveSite.siteUrl,
           deferredPartition: partition
         })
@@ -1469,7 +1425,7 @@ export class SiteExecutor {
     } catch (err) {
       const pendingBalance =
         submissionStarted && effectiveSite.verify?.enabled && balanceBefore !== undefined
-          ? computeBalanceDelta(balanceBefore, undefined, effectiveSite.verify).snapshot
+          ? computeBalanceSnapshot(balanceBefore, undefined, effectiveSite.verify).snapshot
           : undefined
       if (err instanceof DeferredManualChallengeError) {
         const msg = `已转入手工待办队列: ${err.reason}`

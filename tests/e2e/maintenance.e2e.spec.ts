@@ -186,7 +186,7 @@ test.describe('Maintenance and IPC boundaries', () => {
     expect(rejection).toContain('拒绝非主界面 IPC 请求')
   })
 
-  test('HTTP business confidence, strict balance baseline, bulk scope and independent account retry', async () => {
+  test('HTTP business confidence, balance snapshot, bulk scope and independent account retry', async () => {
     const counts: Record<string, number> = {}
     let balanceReads = 0
     const server = http.createServer((req, res) => {
@@ -272,7 +272,7 @@ test.describe('Maintenance and IPC boundaries', () => {
       for (const [id, status] of [
         [ids.business, '签到失败'],
         [ids.unknown, '结果未验证'],
-        [ids.balance, '结果未验证']
+        [ids.balance, '已签到']
       ]) {
         await page.getByTestId(`btn-run-single-${id}`).click()
         await expect(page.getByTestId(`site-status-${id}`)).toHaveText(status)
@@ -868,7 +868,7 @@ test.describe('Maintenance and IPC boundaries', () => {
         .poll(async () => (await snapshot()).dailyStatus[id + '::a']?.status)
         .toBe('success')
       const final = await snapshot()
-      expect(final.dailyStatus[id + '::a'].balance).toMatchObject({ before: 0, after: 3, delta: 3 })
+      expect(final.dailyStatus[id + '::a'].balance).toMatchObject({ after: 3 })
       expect(final.dailyStatus[id + '::b']).toBeUndefined()
       expect(submitted).toBe(1)
     } finally {

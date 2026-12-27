@@ -207,7 +207,11 @@ describe('site response confidence and no duplicate submission', () => {
     })
     Object.assign(ctx, { recoveryOnly: true, recoveryBalanceBefore: 2 })
     mocks.fetch.mockResolvedValueOnce(new Response('{"balance":3}'))
-    expect((await executor.executeAutoSite(ctx)).status).toBe('success')
+    expect(await executor.executeAutoSite(ctx)).toMatchObject({
+      status: 'interrupted',
+      balance: { before: 2, after: 3 },
+      verification: 'passive_unverified'
+    })
     expect(mocks.fetch).toHaveBeenCalledTimes(1)
     expect(mocks.fetch.mock.calls[0][0]).toBe('https://example.test/balance')
     expect(mocks.fetch.mock.calls[0][1].method).toBe('GET')
@@ -248,9 +252,7 @@ describe('site response confidence and no duplicate submission', () => {
         status: 'unverified',
         verification: 'passive_unverified'
       })
-      expect(mocks.fetch.mock.calls.map((call) => call[1].method)).toEqual(
-        before === undefined ? ['GET', 'POST', 'GET'] : ['GET', 'POST', 'GET', 'GET']
-      )
+      expect(mocks.fetch.mock.calls.map((call) => call[1].method)).toEqual(['GET', 'POST', 'GET'])
       expect(runner.acquireWindow).not.toHaveBeenCalled()
     }
   )
@@ -270,7 +272,7 @@ describe('site response confidence and no duplicate submission', () => {
     expect((await executor.executeAutoSite(ctx)).status).toBe('unverified')
     expect(mocks.fetch).toHaveBeenCalledTimes(2)
   })
-  it('does not verify a positive balance from a business-rejected lookup', async () => {
+  it('keeps business-confirmed sign-in when the balance lookup is rejected', async () => {
     mocks.fetch
       .mockResolvedValueOnce(new Response('{"balance":2}'))
       .mockResolvedValueOnce(new Response('{"success":true}'))
@@ -285,12 +287,13 @@ describe('site response confidence and no duplicate submission', () => {
       }
     })
     expect(await executor.executeAutoSite(ctx)).toMatchObject({
-      status: 'unverified',
-      verification: 'passive_unverified'
+      status: 'success',
+      balance: { before: 2 },
+      verification: 'action_verified'
     })
   })
   it.each([undefined, 2])(
-    'requires both balances after confirmed success in strict mode (%s)',
+    'keeps confirmed success when the post-check balance is unavailable (%s)',
     async (before) => {
       mocks.fetch
         .mockResolvedValueOnce(new Response(JSON.stringify({ balance: before })))
@@ -308,8 +311,8 @@ describe('site response confidence and no duplicate submission', () => {
         }
       })
       expect(await executor.executeAutoSite(ctx)).toMatchObject({
-        status: 'unverified',
-        verification: 'passive_unverified'
+        status: 'success',
+        verification: 'action_verified'
       })
     }
   )
@@ -460,7 +463,7 @@ describe('site response confidence and no duplicate submission', () => {
     const { ctx, executor } = setup()
     expect((await executor.executeAutoSite(ctx)).status).toBe('failed')
   })
-  it('queries a configured GET balance after an unknown POST and can confirm a positive delta', async () => {
+  it('records the current balance after an unknown POST without turning it into sign-in proof', async () => {
     mocks.fetch
       .mockResolvedValueOnce(new Response('{"balance":2}'))
       .mockRejectedValueOnce(new Error('response lost'))
@@ -475,11 +478,35 @@ describe('site response confidence and no duplicate submission', () => {
       }
     })
     expect(await executor.executeAutoSite(ctx)).toMatchObject({
-      status: 'success',
-      verification: 'balance_verified'
+      status: 'unverified',
+      balance: { after: 3 },
+      verification: 'passive_unverified'
     })
     expect(mocks.fetch.mock.calls.map((call) => call[1].method)).toEqual(['GET', 'POST', 'GET'])
     expect(runner.acquireWindow).not.toHaveBeenCalled()
+  })
+  it('keeps a successful check-in when the current balance is unchanged or lower', async () => {
+    for (const after of [317.14, 316.5]) {
+      mocks.fetch
+        .mockResolvedValueOnce(new Response('{"balance":317.14}'))
+        .mockResolvedValueOnce(new Response('{"success":true}'))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ balance: after })))
+      const { ctx, executor } = setup({
+        verify: {
+          enabled: true,
+          mode: 'fetch_json',
+          url: '/balance',
+          jsonPath: 'balance',
+          requirePositiveDelta: true
+        }
+      })
+      expect(await executor.executeAutoSite(ctx)).toMatchObject({
+        status: 'success',
+        balance: { after },
+        verification: 'action_verified'
+      })
+      mocks.fetch.mockReset()
+    }
   })
   it('does not submit after cancellation during the baseline request', async () => {
     const controller = new AbortController()
@@ -622,7 +649,7 @@ it('preserves the original balance through an inconclusive read-only check', asy
     expect.objectContaining({ method: 'GET', redirect: 'error' })
   )
 })
-it('waits for delayed credit without another POST after an unknown response', async () => {
+it('does not poll for balance movement after an unknown response', async () => {
   vi.useFakeTimers()
   const { ctx, executor } = setup({
     verify: {
@@ -641,16 +668,11 @@ it('waits for delayed credit without another POST after an unknown response', as
   const pending = executor.executeAutoSite(ctx)
   await vi.advanceTimersByTimeAsync(1700)
   expect(await pending).toMatchObject({
-    status: 'success',
-    balance: { delta: 1 },
-    verification: 'balance_verified'
+    status: 'unverified',
+    balance: { after: 3, delta: 0 },
+    verification: 'passive_unverified'
   })
-  expect(mocks.fetch.mock.calls.map((args) => args[1].method)).toEqual([
-    'GET',
-    'POST',
-    'GET',
-    'GET'
-  ])
+  expect(mocks.fetch.mock.calls.map((args) => args[1].method)).toEqual(['GET', 'POST', 'GET'])
 })
 
 it('retains the pre-submit balance for read-only verification when cancelling a direct request', async () => {

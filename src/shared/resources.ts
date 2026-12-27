@@ -78,7 +78,6 @@ interface Snapshot {
 interface Activity {
   snapshot?: Snapshot
   last?: { status: SiteRunStatus; at: string; message: string }
-  gains: Map<string, { delta: number; unit?: string }>
 }
 
 export function resourceRows(
@@ -93,7 +92,7 @@ export function resourceRows(
     for (const r of run.results) {
       if (isIdempotentSkip(r)) continue
       const id = formatLedgerKey(r.siteId, r.accountId)
-      const entry: Activity = activity.get(id) ?? { gains: new Map() }
+      const entry: Activity = activity.get(id) ?? {}
       activity.set(id, entry)
       if (!entry.last || entry.last.at < r.finishedAt)
         entry.last = { status: r.status, at: r.finishedAt, message: r.message }
@@ -107,16 +106,6 @@ export function resourceRows(
         (!entry.snapshot || entry.snapshot.at < at)
       ) {
         entry.snapshot = { value, at, source: 'checkin', unit: b.unit }
-      }
-      if (
-        days.includes(run.date) &&
-        r.status === 'success' &&
-        r.verification === 'balance_verified' &&
-        b.delta !== undefined &&
-        b.delta > 0 &&
-        !entry.gains.has(run.date)
-      ) {
-        entry.gains.set(run.date, { delta: b.delta, unit: b.unit })
       }
     }
   }
@@ -155,9 +144,6 @@ export function resourceRows(
             ? 'soon'
             : 'later'
       const stale = !!snapshot && formatLocalDate(new Date(snapshot.at)) < days[0]
-      const gains = [...(activityEntry?.gains ?? [])].filter(
-        ([, b]) => (b.unit || undefined) === unit
-      )
       const enabled = site.enabled && (account?.enabled ?? true)
       const status = ledger?.status ?? activityEntry?.last?.status
       const attention =
@@ -180,24 +166,9 @@ export function resourceRows(
         stale,
         attention,
         status,
-        last: activityEntry?.last,
-        today: gains.find(([day]) => day === today)?.[1].delta ?? 0,
-        week: gains.reduce((sum, [, g]) => sum + g.delta, 0),
-        creditedDays: gains.length
+        last: activityEntry?.last
       }
     })
   )
 }
 export type ResourceRow = ReturnType<typeof resourceRows>[number]
-
-export function resourceTotals(rows: ResourceRow[]) {
-  const totals = new Map<string, { unit: string; today: number; week: number }>()
-  for (const r of rows) {
-    if (!r.enabled || !r.unit || !r.creditedDays) continue
-    const item = totals.get(r.unit) ?? { unit: r.unit, today: 0, week: 0 }
-    item.today += r.today
-    item.week += r.week
-    totals.set(r.unit, item)
-  }
-  return [...totals.values()]
-}

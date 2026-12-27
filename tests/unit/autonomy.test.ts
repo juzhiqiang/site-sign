@@ -43,8 +43,7 @@ describe('weeklyReport', () => {
       confirmed: 1,
       manual: 1,
       undispatched: 1,
-      issues: { 目标缺失: 1 },
-      earnings: [{ site: 'S', unit: '元', amount: 1 }]
+      issues: { 目标缺失: 1 }
     })
   })
   it('excludes legacy semi-automatic sites, accepts only business evidence and ignores older dates', () => {

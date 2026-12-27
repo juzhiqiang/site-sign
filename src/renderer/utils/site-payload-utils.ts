@@ -150,7 +150,7 @@ export function buildStageTrialPayload(params: {
       mode: 'dom_selector',
       selector: cleanSelector,
       unitLabel: params.balanceUnitLabel?.trim() || params.site.verify?.unitLabel,
-      requirePositiveDelta: true
+      requirePositiveDelta: false
     }
   } else if (input.verify?.mode === 'dom_selector') {
     input.verify = undefined

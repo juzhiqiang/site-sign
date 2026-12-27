@@ -1,12 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { ArrowUpRight, Wallet, RefreshCw, SlidersHorizontal } from 'lucide-react'
 import type { AppSnapshot, ResourceEdit, SiteConfig } from '../../../shared/types'
-import {
-  balanceQuery,
-  resourceRows,
-  resourceTotals,
-  type ResourceRow
-} from '../../../shared/resources'
+import { balanceQuery, resourceRows, type ResourceRow } from '../../../shared/resources'
 import { getSiteStatusMeta } from '../status-meta'
 import '../../styles/resources.css'
 
@@ -127,7 +122,7 @@ function ResourceForm({
             清除本地登记值，回到签到记录
           </label>
         )}
-        信息仅保存在本机。更改单位时请重新登记余额，旧记录保留原单位。手录与刷新不计入收益。请勿填写密钥。
+        信息仅保存在本机。更改单位时请重新登记余额，旧记录保留原单位。手录与刷新只更新余额记录。请勿填写密钥。
       </div>
     </form>
   )
@@ -144,7 +139,6 @@ export function ResourceCenter({ snapshot, open, edit, changed }: Props) {
     () => resourceRows(sites, runs, dailyStatus, today),
     [sites, runs, dailyStatus, today]
   )
-  const totals = resourceTotals(rows)
   const [filter, setFilter] = useState<string>('全部')
   const [search, setSearch] = useState('')
   const [editing, setEditing] = useState('')
@@ -192,18 +186,6 @@ export function ResourceCenter({ snapshot, open, edit, changed }: Props) {
           <span>已有余额记录</span>
           <strong>
             {enabled.filter((r) => r.value !== undefined).length} / {enabled.length} 个账号
-          </strong>
-        </div>
-        <div>
-          <span>今日已验账收益</span>
-          <strong>
-            {totals.map((t) => '+' + amount(t.today) + ' ' + t.unit).join(' · ') || '暂无记录'}
-          </strong>
-        </div>
-        <div>
-          <span>近 7 天已验账收益</span>
-          <strong>
-            {totals.map((t) => '+' + amount(t.week) + ' ' + t.unit).join(' · ') || '暂无记录'}
           </strong>
         </div>
       </div>
@@ -276,17 +258,7 @@ export function ResourceCenter({ snapshot, open, edit, changed }: Props) {
                         ? '已设网页验账，可打开站点重新拾取余额'
                         : '可手录或配置验账'}
                   </span>
-                  <span>
-                    {row.creditedDays
-                      ? '近 7 天 +' +
-                        amount(row.week) +
-                        ' ' +
-                        (row.unit ?? '') +
-                        ' · ' +
-                        row.creditedDays +
-                        ' 天到账'
-                      : '近 7 天暂无验账收益'}
-                  </span>
+                  <span>当前余额以右侧记录为准</span>
                 </div>
                 <div>
                   {row.low && <b>余额不足</b>}
@@ -345,7 +317,7 @@ export function ResourceCenter({ snapshot, open, edit, changed }: Props) {
         )}
       </div>
       <p className="resource-note">
-        余额为最近一次记录，可能已变化。顶部只汇总启用账号的已标单位收益，按账号每天记一次，依据保留的本地日志。
+        余额为最近一次读取记录，可能已变化。需要最新数值时可点击“刷新余额”。
       </p>
     </main>
   )

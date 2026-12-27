@@ -539,7 +539,7 @@ export function validateAndBuildSitePayload(
           unitDivisor: parsedDivisor && parsedDivisor > 0 ? parsedDivisor : undefined,
           unitLabel: form.verifyUnitLabel.trim() || undefined,
           extractNewApiUserHeader: form.extractNewApiUserHeader,
-          requirePositiveDelta: form.verifyRequirePositive
+          requirePositiveDelta: false
         }
       : undefined,
     challenge:

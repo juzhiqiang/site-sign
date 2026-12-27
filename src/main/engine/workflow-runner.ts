@@ -6,7 +6,7 @@ import {
   type WorkflowStep,
   type FlowName
 } from '../../shared/workflows'
-import { computeBalanceDelta } from './balance-verifier'
+import { computeBalanceSnapshot } from './balance-verifier'
 
 class DeclaredFailure extends Error {}
 
@@ -48,7 +48,7 @@ export async function runWorkflow(
     const balance =
       before === undefined && after === undefined
         ? undefined
-        : computeBalanceDelta(before, after, {
+        : computeBalanceSnapshot(before, after, {
             enabled: true,
             mode: 'dom_selector',
             unitLabel: port.unit

@@ -156,7 +156,7 @@ export function AdvancedRulesSection({ form, onPatch }: AdvancedRulesSectionProp
             checked={form.verifyEnabled}
             onChange={(e) => onPatch({ verifyEnabled: e.target.checked })}
           />
-          <span>启用 balance-delta 余额差验账</span>
+          <span>启用余额读取</span>
         </label>
 
         {form.verifyEnabled && (
@@ -164,7 +164,7 @@ export function AdvancedRulesSection({ form, onPatch }: AdvancedRulesSectionProp
             <div className="field-row">
               <div className="field">
                 <label className="field-label" htmlFor="verify-mode">
-                  验账方式
+                  余额读取方式
                 </label>
                 <select
                   id="verify-mode"
@@ -263,16 +263,6 @@ export function AdvancedRulesSection({ form, onPatch }: AdvancedRulesSectionProp
                   onChange={(e) => onPatch({ verifyDivisor: e.target.value })}
                   placeholder="如 New-API 填 500000"
                 />
-              </div>
-              <div className="field" style={{ justifyContent: 'flex-end' }}>
-                <label className="checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={form.verifyRequirePositive}
-                    onChange={(e) => onPatch({ verifyRequirePositive: e.target.checked })}
-                  />
-                  <span>余额未增长则判失败</span>
-                </label>
               </div>
             </div>
           </>

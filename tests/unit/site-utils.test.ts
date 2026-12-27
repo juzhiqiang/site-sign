@@ -109,7 +109,7 @@ describe('site-utils multi-account & validation helpers', () => {
 
     const agg = aggregateSiteDailyStatus(multiAccountSite, ledger)
     expect(agg?.status).toBe('success')
-    expect(agg?.balance).toEqual({ delta: 1.5, unit: 'USD' })
+    expect(agg?.balance).toEqual({ after: 8.5, unit: 'USD' })
     expect(isSiteCompletedToday(multiAccountSite, ledger)).toBe(true)
     expect(isSiteAutoCompletedToday(multiAccountSite, ledger)).toBe(true)
   })
