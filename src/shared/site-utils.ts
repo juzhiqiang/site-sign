@@ -221,7 +221,7 @@ export function aggregateSiteDailyStatus(
     message = `${doneCount}/${total} 账号已签 · ${pending?.message ?? '仍有账号未执行'}`
   }
 
-  // Sum balance deltas when units are consistent
+  // Sum current balance readings when units are consistent
   const balanceItems = populated
     .map((r) => r.balance)
     .filter((b): b is NonNullable<SiteDailyStatus['balance']> => Boolean(b))
@@ -229,13 +229,13 @@ export function aggregateSiteDailyStatus(
   if (balanceItems.length > 0) {
     const units = new Set(balanceItems.map((b) => b.unit || ''))
     if (units.size === 1) {
-      const deltas = balanceItems
-        .map((b) => b.delta)
-        .filter((d): d is number => typeof d === 'number')
-      if (deltas.length > 0) {
-        const sumDelta = Number(deltas.reduce((a, b) => a + b, 0).toFixed(4))
+      const readings = balanceItems
+        .map((b) => b.after ?? b.before)
+        .filter((value): value is number => typeof value === 'number')
+      if (readings.length > 0) {
+        const current = Number(readings.reduce((a, b) => a + b, 0).toFixed(4))
         aggregatedBalance = {
-          delta: sumDelta,
+          after: current,
           unit: balanceItems[0].unit
         }
       }

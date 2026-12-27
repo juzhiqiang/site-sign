@@ -85,8 +85,7 @@ export function SiteHealthPanel({
               issues,
               interventions,
               manual,
-              undispatched,
-              earnings
+              undispatched
             },
             index
           ) => {
@@ -105,18 +104,12 @@ export function SiteHealthPanel({
                     .map(([key, count]) => key + ' ' + count)
                     .join(' · ') || '无已记录异常'}
                 </div>
-                <div>
-                  已验账收益 ·{' '}
-                  {earnings
-                    .map((e) => e.site + ' +' + Number(e.amount.toFixed(6)) + ' ' + e.unit)
-                    .join(' · ') || '暂无'}
-                </div>
               </details>
             )
           }
         )}
         <span>
-          两期均有定时或补跑批次时仅比较共同账号，按当日最终自动结果计数，排除幂等跳过。历史批次缺名单时按现有配置估算。手动确认与收益覆盖所有站点。
+          两期均有定时或补跑批次时仅比较共同账号，按当日最终自动结果计数，排除幂等跳过。历史批次缺名单时按现有配置估算。手动确认覆盖所有站点。
         </span>
       </section>
       <div className="health-kpi-grid">

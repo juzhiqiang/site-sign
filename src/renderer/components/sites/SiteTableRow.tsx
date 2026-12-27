@@ -273,11 +273,10 @@ function SiteTableRowInner({
         {record?.updatedAt && (
           <div className="result-time tabular">
             {formatLocalTimeWithSeconds(record.updatedAt)}
-            {record.balance?.delta !== undefined && (
-              <span className="result-balance-delta">
-                {record.balance.delta > 0 ? '+' : ''}
-                {record.balance.delta}
-                {record.balance.unit ? ` ${record.balance.unit}` : ''}
+            {(record.balance?.after ?? record.balance?.before) !== undefined && (
+              <span className="result-balance">
+                余额 {record.balance?.after ?? record.balance?.before}
+                {record.balance?.unit ? ` ${record.balance.unit}` : ''}
               </span>
             )}
             {verificationBadge && (
@@ -285,7 +284,7 @@ function SiteTableRowInner({
                 className={`verify-inline-note ${verificationBadge.tone}`}
                 title={
                   record.verification === 'balance_verified'
-                    ? '已通过余额变化确认签到生效'
+                    ? '已读取签到后的当前余额'
                     : verificationBadge.tone === 'verified'
                       ? '已确认签到结果'
                       : '缺少可靠的业务确认，请核对今日状态或余额'

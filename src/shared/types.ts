@@ -103,7 +103,7 @@ export interface SiteRules {
   idempotentSkipToday?: boolean
 }
 
-/** Balance-delta verification rule (L2 验账器) */
+/** Balance snapshot reading rule */
 export interface BalanceVerifyRule {
   enabled: boolean
   mode: 'fetch_json' | 'dom_selector'
@@ -119,7 +119,7 @@ export interface BalanceVerifyRule {
   /** Unit display label (e.g. USD, 积分) */
   unitLabel?: string
   extractNewApiUserHeader?: boolean
-  /** Fail check-in if balanceAfter <= balanceBefore */
+  /** Deprecated compatibility field. Balance movement no longer affects check-in status. */
   requirePositiveDelta?: boolean
 }
 
@@ -240,7 +240,7 @@ export interface SiteConfig {
   accounts?: SiteAccount[]
   /** Optional advanced rules (fresh login, direct HTTP, reward on login) */
   rules?: SiteRules
-  /** Optional balance-delta verifier configuration */
+  /** Optional balance snapshot reader configuration */
   verify?: BalanceVerifyRule
   /** Optional per-site soft/hard/idle challenge timeouts */
   challenge?: ChallengeRule

@@ -414,7 +414,7 @@ export async function startMockSitesServer(): Promise<MockSitesHarness> {
       return
     }
 
-    // --- Site H: requireFreshLogin + rewardOnLogin + balance-delta verifier ---
+    // --- Site H: requireFreshLogin + rewardOnLogin + balance snapshot reader ---
     if (url.pathname === '/fresh-reward/console') {
       if (!cookies['fresh_authed']) {
         redirect(res, '/fresh-reward/login')

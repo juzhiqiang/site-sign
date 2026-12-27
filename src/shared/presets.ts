@@ -35,7 +35,7 @@ export const SITE_PRESETS: SitePreset[] = [
   {
     id: 'new-api-fresh-login-reward',
     name: '登录即发额度 + 退登重进 + 余额验账',
-    summary: '先清理目标站旧会话再经 OAuth 退登重进触发每日登录奖励，并通过 balance-delta 对比前后额度变化。',
+    summary: '先清理目标站旧会话再经 OAuth 退登重进触发每日登录奖励，并在签到后读取当前额度。',
     authType: 'github',
     template: {
       name: '登录奖励站点',

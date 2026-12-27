@@ -272,11 +272,9 @@ export function WorkflowEditor({
       setFailed(['failed', 'interrupted', 'unverified'].includes(r.status))
       notify(
         r.message +
-          (r.balance?.delta !== undefined
-            ? ' · 余额变化 ' + r.balance.delta
-            : r.balance?.after !== undefined
-              ? ' · 余额 ' + r.balance.after
-              : '')
+          ((r.balance?.after ?? r.balance?.before) !== undefined
+            ? ' · 余额 ' + (r.balance?.after ?? r.balance?.before)
+            : '')
       )
     } catch (e) {
       error(e)

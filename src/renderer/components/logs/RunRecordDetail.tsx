@@ -105,8 +105,8 @@ export const RunRecordDetail = memo(function RunRecordDetail({ run }: RunRecordD
                 </span>
                 <span className="log-site-meta">
                   {getAuthTypeLabel(item.authType)} · 耗时 {(item.durationMs / 1000).toFixed(1)}s
-                  {item.balance?.delta !== undefined
-                    ? ` · 余额变化 ${item.balance.delta > 0 ? '+' : ''}${item.balance.delta}${item.balance.unit ? ` ${item.balance.unit}` : ''}`
+                  {(item.balance?.after ?? item.balance?.before) !== undefined
+                    ? ` · 余额 ${item.balance?.after ?? item.balance?.before}${item.balance?.unit ? ` ${item.balance?.unit}` : ''}`
                     : ''}
                   {verifyBadge ? ` · ${verifyBadge.label}` : ''}
                   {item.retryCount ? ' · 当日自动重试 ' + item.retryCount + ' 次' : ''}

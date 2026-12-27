@@ -213,7 +213,7 @@ export function GuidedLesson({ site, browser, busy, save, clear, record, pick }:
             </div>
           ) : (
             <div className="rule-controls">
-              <strong>成功提示或余额增加</strong>
+              <strong>成功提示或余额数字</strong>
               <input
                 className="text-input"
                 value={effectiveSuccess}

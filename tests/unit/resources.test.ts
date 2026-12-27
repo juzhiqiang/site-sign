@@ -3,12 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { AppRepository } from '../../src/main/storage/repository'
-import {
-  resourceRows,
-  resourceTotals,
-  validateResourceEdit,
-  balanceQuery
-} from '../../src/shared/resources'
+import { resourceRows, validateResourceEdit, balanceQuery } from '../../src/shared/resources'
 import type { SiteConfig, RunRecord, SiteUpsertInput } from '../../src/shared/types'
 const input: SiteUpsertInput = {
   name: 'Site',
@@ -74,7 +69,7 @@ describe('account resources', () => {
     { observation: {} },
     { amount: 4, url: 'https://evil.test' }
   ])('rejects malformed edits %#', (edit) => expect(() => validateResourceEdit(edit)).toThrow())
-  it('keeps amounts isolated, uses only confirmed positive deltas once and skips copied idempotent records', () => {
+  it('keeps current amounts isolated by account and ignores idempotent copies', () => {
     const site = {
       ...input,
       id: 's',
@@ -83,14 +78,7 @@ describe('account resources', () => {
         input.accounts![1]
       ]
     } as SiteConfig
-    const run = (
-      day: string,
-      accountId: string,
-      after: number,
-      delta: number,
-      unit: string,
-      message = 'ok'
-    ) =>
+    const run = (day: string, accountId: string, after: number, unit: string, message = 'ok') =>
       ({
         date: day,
         trigger: 'scheduled',
@@ -101,26 +89,22 @@ describe('account resources', () => {
             status: 'success',
             message,
             finishedAt: day + 'T08:00:00Z',
-            verification: 'balance_verified',
-            balance: { after, delta, unit }
+            verification: 'action_verified',
+            balance: { after, unit }
           }
         ]
       }) as RunRecord
     const runs = [
-      run('2026-12-24', 'a', 3, 2, '元'),
-      run('2026-12-23', 'a', 1, 1, '元'),
-      run('2026-12-24', 'b', 100, 4, '积分'),
-      run('2026-12-24', 'a', 500, 50, '元', '幂等跳过')
+      run('2026-12-24', 'a', 3, '元'),
+      run('2026-12-23', 'a', 1, '元'),
+      run('2026-12-24', 'b', 100, '积分'),
+      run('2026-12-24', 'a', 500, '元', '幂等跳过')
     ]
     const rows = resourceRows([site], [...runs, ...runs], {}, '2026-12-24')
-    const unknown = run('2026-12-22', 'a', 30, 30, '')
-    expect(resourceRows([site], [...runs, unknown], {}, '2026-12-24')[0].week).toBe(3)
-    expect(rows[0]).toMatchObject({ value: 3, today: 2, week: 3, low: true, expiry: 'soon' })
-    expect(rows[1]).toMatchObject({ value: 100, today: 4, week: 4, low: false })
-    expect(resourceTotals(rows)).toEqual([
-      { unit: '元', today: 2, week: 3 },
-      { unit: '积分', today: 4, week: 4 }
-    ])
+    const unknown = run('2026-12-22', 'a', 30, '')
+    expect(resourceRows([site], [...runs, unknown], {}, '2026-12-24')[0].value).toBe(3)
+    expect(rows[0]).toMatchObject({ value: 3, low: true, expiry: 'soon' })
+    expect(rows[1]).toMatchObject({ value: 100, low: false })
     expect(resourceRows([site], [], {}, '2026-12-26')[0]).toMatchObject({
       value: undefined,
       expiry: 'expired',

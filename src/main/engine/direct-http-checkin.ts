@@ -7,7 +7,7 @@ import type {
   VerificationLevel
 } from '../../shared/types'
 import { getConfiguredBrowserSession } from '../session/browser-session'
-import { computeBalanceDelta, readBalanceDirectHttp } from './balance-verifier'
+import { computeBalanceSnapshot, readBalanceDirectHttp } from './balance-verifier'
 import { withRequestDeadline } from './dom-helpers'
 import { resolveTargetUrl, sanitizeUrlForLog } from './site-executor-utils'
 
@@ -88,50 +88,11 @@ export async function tryDirectHttpCheckin(params: {
       cachedNewApiUserId,
       signal
     )
-    if (
-      balanceBefore !== undefined &&
-      balanceAfter === balanceBefore &&
-      rawStatus !== 'already_signed' &&
-      (verifyRule.method ?? 'GET') === 'GET'
-    ) {
-      for (const delay of [400, 1100]) {
-        await new Promise((resolve) => setTimeout(resolve, delay))
-        if (signal.aborted) return cancelled()
-        balanceAfter = await readBalanceDirectHttp(
-          ses,
-          baseUrl,
-          verifyRule,
-          cachedNewApiUserId,
-          signal
-        )
-        if (balanceAfter !== balanceBefore) break
-      }
-    }
-    const evalRes = computeBalanceDelta(balanceBefore, balanceAfter, verifyRule)
-    pushLog('info', 'checking_in', `HTTP 余额验账: ${evalRes.summary}`)
-    if (rawStatus === 'unverified') {
-      if (evalRes.snapshot.delta !== undefined && evalRes.snapshot.delta > 0) {
-        rawStatus = 'success'
-        rawMsg = '已通过 HTTP 查询余额增加确认签到'
-      }
-    } else if (rawStatus === 'success' && !evalRes.verified) {
-      const status = evalRes.snapshot.delta === undefined ? 'unverified' : 'failed'
-      const message = `HTTP 直连签到已执行，但余额未验证 (${evalRes.summary})`
-      updateStatus(status, message)
-      return {
-        status,
-        message,
-        balance: evalRes.snapshot,
-        verification: status === 'unverified' ? 'passive_unverified' : undefined
-      }
-    }
+    const evalRes = computeBalanceSnapshot(balanceBefore, balanceAfter, verifyRule)
+    pushLog('info', 'checking_in', `HTTP 读取余额: ${evalRes.summary}`)
     const message = `${rawMsg} · ${evalRes.summary}`
     const verification: VerificationLevel =
-      rawStatus === 'unverified'
-        ? 'passive_unverified'
-        : evalRes.verified && (evalRes.snapshot.delta ?? 0) > 0
-          ? 'balance_verified'
-          : 'action_verified'
+      rawStatus === 'unverified' ? 'passive_unverified' : 'action_verified'
     updateStatus(rawStatus, message)
     return { status: rawStatus, message, balance: evalRes.snapshot, verification }
   }

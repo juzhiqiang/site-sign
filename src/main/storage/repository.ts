@@ -519,7 +519,7 @@ export class AppRepository {
         selector,
         unitLabel: site.verify?.unitLabel,
         unitDivisor: site.verify?.mode === 'dom_selector' ? site.verify.unitDivisor : undefined,
-        requirePositiveDelta: site.verify?.requirePositiveDelta ?? true
+        requirePositiveDelta: false
       }
     }
     if (amount !== undefined) {

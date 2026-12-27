@@ -40,8 +40,6 @@ export function weeklyReport(sites: SiteConfig[], runs: RunRecord[], today: stri
     interventions = new Set<string>(),
     versions = new Set<string>()
   const attempts = new Map<string, SiteRunResult>()
-  const profits = new Map<string, { site: string; unit: string; amount: number }>()
-  const credited = new Set<string>()
   let manual = 0,
     incomplete = false
   for (const run of runs) {
@@ -60,20 +58,6 @@ export function weeklyReport(sites: SiteConfig[], runs: RunRecord[], today: stri
       if (run.trigger === 'manual_mark') manual++
       if (scheduled && eligible.has(k)) dispatched.add(id)
       if (isIdempotentSkip(r)) continue
-      if (
-        r.status === 'success' &&
-        r.verification === 'balance_verified' &&
-        (r.balance?.delta ?? 0) > 0
-      ) {
-        const unit = r.balance?.unit || '未标单位',
-          group = r.siteId + '|' + unit
-        if (!credited.has(id + '|' + unit)) {
-          credited.add(id + '|' + unit)
-          const total = profits.get(group) ?? { site: r.siteName, unit, amount: 0 }
-          total.amount += r.balance!.delta!
-          profits.set(group, total)
-        }
-      }
       if (
         (!scheduled && run.trigger !== 'auto_retry') ||
         (!scheduled && !run.autoTargets) ||
@@ -108,8 +92,7 @@ export function weeklyReport(sites: SiteConfig[], runs: RunRecord[], today: stri
     issues,
     interventions: interventions.size,
     manual,
-    undispatched: incomplete ? null : [...pending].filter((id) => !dispatched.has(id)).length,
-    earnings: [...profits.values()]
+    undispatched: incomplete ? null : [...pending].filter((id) => !dispatched.has(id)).length
   }
 }
 
