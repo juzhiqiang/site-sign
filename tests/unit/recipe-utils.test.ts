@@ -111,3 +111,4 @@ describe('recipe-utils', () => {
     expect(recipeStepsManageAuth([{ type: 'goto', url: '/login' }, { type: 'logout' }])).toBe(true)
   })
 })
+
