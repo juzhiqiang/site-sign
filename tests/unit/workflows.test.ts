@@ -6,6 +6,7 @@ import {
   type WorkflowStep
 } from '../../src/shared/workflows'
 import { runWorkflow } from '../../src/main/engine/workflow-runner'
+import { connectWorkflowPath, workflowCanvasLinks } from '../../src/shared/workflow-graph'
 
 const step = (
   id: string,
@@ -62,6 +63,83 @@ describe('account workflows', () => {
     expect(() => check(step('x', 'click', { selector: '#btn', to: 'missing' }))).toThrow()
     expect(() => check(step('x', 'call', { flow: 'checkin' }))).toThrow()
     expect(() => check(step('x', 'wait', { ms: 100 }))).not.toThrow()
+  })
+  it('accepts an acyclic graph whose execution route moves backward in the outline', () => {
+    const set = flows()
+    set.login = [
+      step('entry', 'click', { selector: '#entry', to: 'finish' }),
+      step('unused', 'click', { selector: '#unused', to: null }),
+      step('finish', 'click', { selector: '#finish', to: 'unused' })
+    ]
+
+    expect(() => validateWorkflows(set, 'https://demo.test')).not.toThrow()
+    const visited: string[] = []
+    return runWorkflow(
+      set,
+      { flow: 'login' },
+      {
+        perform: async (current) => {
+          visited.push(current.id)
+          return {}
+        }
+      }
+    ).then((result) => {
+      expect(result.status).toBe('completed')
+      expect(visited).toEqual(['entry', 'finish', 'unused'])
+    })
+  })
+  it('rejects explicit workflow cycles and invalid canvas coordinates', () => {
+    const set = flows()
+    set.login = [
+      step('first', 'click', { selector: '#first', to: 'second' }),
+      step('second', 'click', { selector: '#second', to: 'first' })
+    ]
+    expect(() => validateWorkflows(set, 'https://demo.test')).toThrow('流程连线不能形成循环')
+
+    set.login = [step('first', 'click', { selector: '#first', position: { x: 100, y: -20 } })]
+    expect(() => validateWorkflows(set, 'https://demo.test')).not.toThrow()
+    set.login[0].position = { x: Number.NaN, y: 0 }
+    expect(() => validateWorkflows(set, 'https://demo.test')).toThrow('节点位置无效')
+  })
+  it('stops at an explicitly disconnected route and keeps submission unverified', async () => {
+    const set = flows()
+    set.checkin = [
+      step('submit', 'submit', { selector: '#submit', to: null }),
+      step('proof', 'success', { selector: '#success' })
+    ]
+    const performed: string[] = []
+    const result = await runWorkflow(
+      set,
+      { flow: 'checkin' },
+      {
+        perform: async (current, dispatch) => {
+          performed.push(current.id)
+          dispatch()
+          return { matched: true }
+        }
+      }
+    )
+    expect(result.status).toBe('unverified')
+    expect(performed).toEqual(['submit'])
+  })
+  it('keeps canvas links and list routes in one source of truth', () => {
+    const set = flows()
+    set.checkin = [
+      step('branch', 'branch', { selector: '#status', to: 'yes', otherwise: 'no' }),
+      step('yes', 'signed', { selector: '#status', text: '已签到' }),
+      step('no', 'submit', { selector: '#submit' })
+    ]
+    expect(
+      workflowCanvasLinks(set.checkin, 'checkin').map((link) => [link.output, link.target])
+    ).toEqual([
+      ['yes', 'yes'],
+      ['no', 'no']
+    ])
+    const disconnected = connectWorkflowPath(set.checkin, 'checkin', 'branch', 'no', null)
+    expect(disconnected[0].otherwise).toBeNull()
+    expect(workflowCanvasLinks(disconnected, 'checkin')).toEqual([
+      expect.objectContaining({ output: 'yes', target: 'yes' })
+    ])
   })
   it('runs login only when needed, passes through both balance calls and reports a zero baseline', async () => {
     for (const logged of [true, false]) {

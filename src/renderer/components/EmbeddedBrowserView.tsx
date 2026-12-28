@@ -928,13 +928,8 @@ export function EmbeddedBrowserView({
           />
         )}
 
-        {!guided && activePicked && !browser.pickerActive && (
+        {!workflowOpen && !guided && activePicked && !browser.pickerActive && (
           <>
-            {workflowOpen && (
-              <div className="browser-info-bar">
-                快捷设置会修改本站共享规则，不会修改当前账号流程
-              </div>
-            )}
             <BrowserPickerBar
               baseSelector={browser.lastPicked!.selector}
               activePicked={activePicked}

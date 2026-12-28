@@ -1,6 +1,6 @@
 {
   "name": "site-sign",
-  "version": "1.19.1",
+  "version": "1.20.0",
   "description": "SiteSign Electron automated daily check-in desktop console",
   "homepage": "https://github.com/juzhiqiang/site-sign",
   "author": "SiteSign Contributors",
@@ -25,6 +25,8 @@
     "package:linux": "pnpm run build && electron-builder --linux --publish never"
   },
   "dependencies": {
+    "@dagrejs/dagre": "^3.1.5",
+    "@xyflow/react": "^13.1.0",
     "lucide-react": "^1.88.0"
   },
   "devDependencies": {

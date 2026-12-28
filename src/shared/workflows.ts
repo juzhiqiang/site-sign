@@ -33,6 +33,10 @@ export const actionNames = {
   end: '结束流程'
 }
 export type WorkflowAction = keyof typeof actionNames
+export interface WorkflowPosition {
+  x: number
+  y: number
+}
 export interface WorkflowStep {
   id: string
   name: string
@@ -45,9 +49,10 @@ export interface WorkflowStep {
   timeout?: number
   retries?: number
   flow?: FlowName
-  to?: string
-  otherwise?: string
+  to?: string | null
+  otherwise?: string | null
   variable?: string
+  position?: WorkflowPosition
 }
 
 export function workflowStepsFromRecording(recorded: RecipeStep[]): WorkflowStep[] {
@@ -123,7 +128,7 @@ function validateStep(raw: unknown, base: string, where: string): asserts raw is
     throw Error(where + ' 超时应为 0.1 至 300 秒')
   if (raw.retries !== undefined && !integer(raw.retries, 0, 3))
     throw Error(where + ' 重试次数应为 0 至 3 的整数')
-  const allowed = ['id', 'name', 'action', 'disabled', 'timeout', 'retries', 'to']
+  const allowed = ['id', 'name', 'action', 'disabled', 'timeout', 'retries', 'to', 'position']
   if (hasTarget(action)) allowed.push('selector')
   if (checksText(action) || action === 'fill' || action === 'select') allowed.push('text')
   if (action === 'branch') allowed.push('otherwise')
@@ -134,9 +139,20 @@ function validateStep(raw: unknown, base: string, where: string): asserts raw is
   if (
     Object.keys(raw).some((k) => !allowed.includes(k)) ||
     (raw.disabled !== undefined && typeof raw.disabled !== 'boolean') ||
-    (raw.text !== undefined && (typeof raw.text !== 'string' || raw.text.length > 512))
+    (raw.text !== undefined && (typeof raw.text !== 'string' || raw.text.length > 512)) ||
+    (raw.position !== undefined &&
+      (!isRecord(raw.position) ||
+        Object.keys(raw.position).some((key) => key !== 'x' && key !== 'y') ||
+        !Number.isFinite(raw.position.x) ||
+        !Number.isFinite(raw.position.y) ||
+        Math.abs(raw.position.x as number) > 100_000 ||
+        Math.abs(raw.position.y as number) > 100_000))
   )
-    throw Error(where + ' 属性无效，请检查步骤字段和内容')
+    throw Error(
+      raw.position === undefined
+        ? where + ' 属性无效，请检查步骤字段和内容'
+        : where + ' 节点位置无效'
+    )
   if (hasTarget(action) && !string(raw.selector, 8192)) throw Error(where + ' 请标记网页元素')
   if ((action === 'fill' || action === 'select') && !string(raw.text, 512))
     throw Error(where + ' 请填写内容')
@@ -166,16 +182,22 @@ export function validateWorkflows(
     const list = value[flow]
     if (!Array.isArray(list) || list.length > 100) throw Error(flowNames[flow] + '流程最多 100 步')
     const ids = new Set<string>()
-    for (let i = list.length - 1; i >= 0; i--) {
+    for (let i = 0; i < list.length; i++) {
       const s: unknown = list[i]
       const pos = flowNames[flow] + '第 ' + (i + 1) + ' 步'
       validateStep(s, base, pos)
       if (ids.has(s.id)) throw Error(pos + ' 编号重复')
-      for (const id of [s.to, s.otherwise])
-        if (id !== undefined && (!token(id) || !ids.has(id)))
-          throw Error(pos + ' 只能连接后续步骤，请检查分支')
       ids.add(s.id)
     }
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i]
+      const pos = flowNames[flow] + '第 ' + (i + 1) + ' 步'
+      for (const id of [s.to, s.otherwise]) {
+        if (id !== undefined && id !== null && (!token(id) || !ids.has(id)))
+          throw Error(pos + ' 只能连接当前流程中的有效步骤')
+      }
+    }
+    validateFlowGraph(list, flow)
   }
   const set = value as WorkflowSet
   const visit = (flow: FlowName, stack: FlowName[]) => {
@@ -194,6 +216,39 @@ export function validateWorkflows(
     !set.checkin.some((s) => !s.disabled && ['success', 'signed'].includes(s.action))
   )
     throw Error('启用自定义模式前，请在签到流程标记成功或今日已签元素')
+}
+
+export function validateFlowGraph(list: WorkflowStep[], flow: FlowName) {
+  const visiting = new Set<string>()
+  const visited = new Set<string>()
+  const targets = (step: WorkflowStep, index: number) => {
+    if (step.disabled) return list[index + 1] ? [list[index + 1].id] : []
+    if (
+      step.action === 'end' ||
+      step.action === 'fail' ||
+      (flow === 'checkin' && step.action === 'signed')
+    )
+      return []
+    const fallback = list[index + 1]?.id
+    if (step.action === 'branch') {
+      return [
+        step.to === undefined ? fallback : step.to,
+        step.otherwise === undefined ? fallback : step.otherwise
+      ].filter((target): target is string => typeof target === 'string')
+    }
+    const target = step.to === undefined ? fallback : step.to
+    return typeof target === 'string' ? [target] : []
+  }
+  const visit = (id: string) => {
+    if (visiting.has(id)) throw Error(flowNames[flow] + '流程连线不能形成循环')
+    if (visited.has(id)) return
+    visiting.add(id)
+    const index = list.findIndex((step) => step.id === id)
+    for (const target of targets(list[index], index)) visit(target)
+    visiting.delete(id)
+    visited.add(id)
+  }
+  for (const step of list) visit(step.id)
 }
 
 export function validStoredWorkflows(value: unknown, base: string) {

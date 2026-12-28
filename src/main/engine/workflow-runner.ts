@@ -98,7 +98,7 @@ export async function runWorkflow(
       position = flowNames[flow] + ' ' + (i + 1) + ' · ' + s.name
       const current = position
       log(current)
-      let next = s.to
+      let next: string | null | undefined = s.to
       if (s.action === 'call' && s.flow) {
         await execute(s.flow, [...stack, flow])
         position = current
@@ -132,6 +132,7 @@ export async function runWorkflow(
       }
       log(current + ' · 完成')
       if (already || (root && run.single)) return
+      if (next === null) return
       i = next ? list.findIndex((t) => t.id === next) : i + 1
       if (i < 0) throw Error('目标步骤不存在')
     }
