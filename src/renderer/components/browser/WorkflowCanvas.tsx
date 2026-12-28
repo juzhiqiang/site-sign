@@ -13,7 +13,13 @@ import {
   type NodeProps
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { actionNames, flowNames, type FlowName, type WorkflowStep } from '../../../shared/workflows'
+import {
+  actionNames,
+  flowNames,
+  type FlowName,
+  type WorkflowAction,
+  type WorkflowStep
+} from '../../../shared/workflows'
 import {
   connectWorkflowPath,
   workflowCanvasLinks,
@@ -26,6 +32,8 @@ interface Props {
   selected?: string
   locked: boolean
   onSelect: (id: string) => void
+  addAction: WorkflowAction
+  onAddAction: (action: WorkflowAction) => void
   onAdd: () => void
   onChange: (list: WorkflowStep[]) => void
   onError: (message: string) => void
@@ -119,6 +127,8 @@ export function WorkflowCanvas({
   selected,
   locked,
   onSelect,
+  addAction,
+  onAddAction,
   onAdd,
   onChange,
   onError
@@ -192,6 +202,18 @@ export function WorkflowCanvas({
     <div className="wf-canvas" data-testid="workflow-diagram">
       <div className="wf-canvas-toolbar">
         <span>蓝图画布 · {flowNames[flow]}</span>
+        <select
+          aria-label="蓝图节点类型"
+          disabled={locked}
+          value={addAction}
+          onChange={(event) => onAddAction(event.target.value as WorkflowAction)}
+        >
+          {Object.entries(actionNames).map(([value, title]) => (
+            <option key={value} value={value}>
+              {title}
+            </option>
+          ))}
+        </select>
         <button type="button" className="btn-secondary" disabled={locked} onClick={onAdd}>
           添加节点
         </button>

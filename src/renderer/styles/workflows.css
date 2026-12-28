@@ -372,6 +372,16 @@
 .wf-canvas-toolbar > span:first-child {
   font-weight: 700;
 }
+.wf-canvas-toolbar select {
+  width: 138px;
+  height: 30px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-xs);
+  background: var(--surface-input);
+  color: var(--text-primary);
+  padding: 0 7px;
+  font-size: 13px;
+}
 .wf-canvas-help {
   min-width: 0;
   overflow: hidden;

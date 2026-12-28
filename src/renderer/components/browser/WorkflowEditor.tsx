@@ -490,6 +490,8 @@ export function WorkflowEditor({
             selected={selected?.id}
             locked={locked}
             onSelect={select}
+            addAction={addAction}
+            onAddAction={setAddAction}
             onAdd={() => add(changeAction(addAction, flow, currentUrl))}
             onChange={update}
             onError={(canvasMessage) => error(new Error(canvasMessage))}
