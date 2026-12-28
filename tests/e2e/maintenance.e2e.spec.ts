@@ -1052,6 +1052,7 @@ test.describe('Maintenance and IPC boundaries', () => {
         await expect.poll(async () => (await snapshot()).embeddedBrowser.pickerActive).toBe(true)
         await act(selector)
         await expect(page.getByTestId('workflow-output')).toContainText('已标记')
+        await expect(page.getByTestId('btn-apply-checkin-btn')).toHaveCount(0)
         const picked = await page.getByLabel('目标元素', { exact: true }).inputValue()
         const same = await app.evaluate(
           async ({ webContents }, args) => {
@@ -1116,7 +1117,9 @@ test.describe('Maintenance and IPC boundaries', () => {
       await page.getByTestId('workflow-node-0').click()
       await page.getByTestId('workflow-view-toggle').click()
       await expect(page.getByTestId('workflow-diagram')).toBeVisible()
-      await expect(page.getByTestId('workflow-diagram')).toContainText('未签到，继续')
+      await expect(page.getByTestId('workflow-diagram')).toContainText('不满足')
+      await expect(page.locator('.wf-canvas-node')).toHaveCount(8)
+      await page.getByRole('button', { name: '自动布局', exact: true }).click()
       await page.getByTestId('workflow-view-toggle').click()
       await page.getByTestId('workflow-node-0').click()
       await page.getByLabel('满足时前往', { exact: true }).selectOption({ index: 2 })

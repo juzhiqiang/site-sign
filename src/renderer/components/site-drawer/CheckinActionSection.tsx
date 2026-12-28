@@ -4,15 +4,26 @@ import { RecipeStepsEditor } from './RecipeStepsEditor'
 
 interface CheckinActionSectionProps {
   form: DrawerFormState
+  hasCustomWorkflow?: boolean
   onPatch: (patch: Partial<DrawerFormState>) => void
 }
 
-export function CheckinActionSection({ form, onPatch }: CheckinActionSectionProps) {
+export function CheckinActionSection({
+  form,
+  hasCustomWorkflow = false,
+  onPatch
+}: CheckinActionSectionProps) {
   if (form.authType === 'manual') return null
 
   return (
     <div className="form-section">
       <h3 className="section-heading">签到动作与判定</h3>
+
+      {hasCustomWorkflow && (
+        <div className="field-hint workflow-scope-hint" role="note">
+          当前站点已有账号自定义流程。这里的签到按钮和动作链属于本站共享规则，只有未启用自定义自动化的账号会按此执行。要编辑当前账号流程，请在内置浏览器打开「流程」。
+        </div>
+      )}
 
       <div className="field-row">
         <div className="field">

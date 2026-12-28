@@ -365,7 +365,14 @@ function SiteDrawerForm({
           onPatch={patchForm}
         />
 
-        <CheckinActionSection form={form} onPatch={patchForm} />
+        <CheckinActionSection
+          form={form}
+          hasCustomWorkflow={
+            editingSite?.workflows?.mode === 'custom' ||
+            !!editingSite?.accounts?.some((a) => a.workflows?.mode === 'custom')
+          }
+          onPatch={patchForm}
+        />
 
         <KeywordsSection form={form} onPatch={patchForm} />
 

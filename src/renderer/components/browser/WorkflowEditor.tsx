@@ -35,6 +35,7 @@ import type {
   RecipeStep
 } from '../../../shared/types'
 import { changeAction, WorkflowProperties } from './WorkflowProperties'
+import { WorkflowCanvas } from './WorkflowCanvas'
 import '../../styles/workflows.css'
 
 interface Props {
@@ -103,6 +104,7 @@ export function WorkflowEditor({
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
   const [diagram, setDiagram] = useState(false)
+  const [addAction, setAddAction] = useState<WorkflowAction>('wait')
   const pending = useRef<{ revision: number; id?: string } | undefined>(undefined)
   const list = set[flow]
   const index = Math.max(
@@ -324,7 +326,7 @@ export function WorkflowEditor({
     select(undefined)
     notify('已复制到草稿，请核对步骤后保存')
   }
-  const connect = (label: string, id?: string) => {
+  const connect = (label: string, id?: string | null) => {
     const target = id ? list.find((s) => s.id === id) : undefined
     const title = target
       ? list.indexOf(target) + 1 + ' · ' + (target.flow ? flowNames[target.flow] : target.name)
@@ -332,7 +334,12 @@ export function WorkflowEditor({
         ? '请重新连接'
         : '下一步'
     return (
-      <button type="button" disabled={!target || locked} onClick={() => select(id)} title={title}>
+      <button
+        type="button"
+        disabled={!target || locked}
+        onClick={() => select(id ?? undefined)}
+        title={title}
+      >
         {label} → {title}
       </button>
     )
@@ -357,8 +364,8 @@ export function WorkflowEditor({
             </button>
           ))}
         </div>
-        <span className="wf-owner" title="流程按账号保存">
-          当前账号：{browser.accountLabel ?? site.name}
+        <span className="wf-owner" title="流程只保存到当前账号">
+          站点：{site.name} · 当前账号：{browser.accountLabel ?? site.name}
           {drafts.has(draftKey) ? ' · 未保存' : ''}
         </span>
         <select
@@ -476,108 +483,133 @@ export function WorkflowEditor({
         </button>
       </div>
       <div className="wf-columns">
-        <div className="wf-list">
-          <div className="wf-row">
-            <button
-              className="btn-ghost"
-              disabled={locked}
-              data-testid="workflow-add"
-              onClick={() => add(changeAction('wait', flow, currentUrl))}
-            >
-              <Plus size={14} />
-              加步骤
-            </button>
-          </div>
-          <div
-            className={diagram ? 'wf-nodes wf-diagram' : 'wf-nodes'}
-            data-testid={diagram ? 'workflow-diagram' : 'workflow-list'}
-          >
-            {!list.length && (
-              <div className="wf-empty">
-                <strong>{flowNames[flow]}流程</strong>
-                <p>
-                  点「标记元素」，再选择网页上的目标。导航、等待和调用流程可通过「加步骤」添加。
-                </p>
-              </div>
-            )}
-            {list.map((s, i) => (
-              <div
-                key={s.id}
-                className="wf-item"
-                draggable={!locked}
-                onDragStart={(e) => e.dataTransfer.setData('text/plain', String(i))}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => {
-                  e.preventDefault()
-                  if (!locked) move(Number(e.dataTransfer.getData('text/plain')), i)
-                }}
-              >
-                <button
-                  className="wf-node"
-                  data-testid={'workflow-node-' + i}
-                  disabled={locked}
-                  aria-pressed={s === selected}
-                  title={s.name}
-                  onClick={() => select(s.id)}
-                >
-                  <GripVertical size={14} />
-                  <span>{String(i + 1).padStart(2, '0')}</span>
-                  <span className="wf-node-label">
-                    <strong>{s.name || '待命名'}</strong>
-                    {nodeDetail(s) && <span>{nodeDetail(s)}</span>}
-                  </span>
-                  {s.action === 'branch' ? <GitBranch size={15} /> : <ArrowDown size={13} />}
-                </button>
-                {s.action === 'branch' ? (
-                  <div className="wf-edges">
-                    {connect('满足条件，已签到', s.to)}
-                    {connect('未签到，继续', s.otherwise)}
-                  </div>
-                ) : (
-                  s.to && <div className="wf-edges">{connect('转到', s.to)}</div>
-                )}
-              </div>
-            ))}
-          </div>
-          {sources.length > 0 && (
-            <div className="wf-copy">
+        {diagram ? (
+          <WorkflowCanvas
+            list={list}
+            flow={flow}
+            selected={selected?.id}
+            locked={locked}
+            onSelect={select}
+            onAdd={() => add(changeAction(addAction, flow, currentUrl))}
+            onChange={update}
+            onError={(canvasMessage) => error(new Error(canvasMessage))}
+          />
+        ) : (
+          <div className="wf-list">
+            <div className="wf-row">
               <select
+                aria-label="添加步骤类型"
                 disabled={locked}
-                aria-label="复制来源账号"
-                value={sourceId}
-                onChange={(e) => setSourceId(e.target.value)}
+                value={addAction}
+                onChange={(event) => setAddAction(event.target.value as WorkflowAction)}
               >
-                <option value="">从其他账号复制</option>
-                {sources.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.label}
+                {Object.entries(actionNames).map(([value, title]) => (
+                  <option key={value} value={value}>
+                    {title}
                   </option>
                 ))}
               </select>
-              {sourceId && (
-                <div className="wf-row">
-                  <label className="wf-enable">
-                    <input
-                      type="checkbox"
-                      checked={copyOne}
-                      onChange={(e) => setCopyOne(e.target.checked)}
-                    />
-                    仅当前流程
-                  </label>
-                  <button
-                    className="btn-secondary"
-                    disabled={locked}
-                    data-testid="workflow-copy"
-                    onClick={copySource}
-                  >
-                    <Copy size={14} />
-                    复制
-                  </button>
+              <button
+                className="btn-ghost"
+                disabled={locked}
+                data-testid="workflow-add"
+                onClick={() => add(changeAction(addAction, flow, currentUrl))}
+              >
+                <Plus size={14} />
+                加步骤
+              </button>
+            </div>
+            <div
+              className={diagram ? 'wf-nodes wf-diagram' : 'wf-nodes'}
+              data-testid={diagram ? 'workflow-diagram' : 'workflow-list'}
+            >
+              {!list.length && (
+                <div className="wf-empty">
+                  <strong>{flowNames[flow]}流程</strong>
+                  <p>
+                    点「标记元素」，再选择网页上的目标。导航、等待和调用流程可通过「加步骤」添加。
+                  </p>
                 </div>
               )}
+              {list.map((s, i) => (
+                <div
+                  key={s.id}
+                  className="wf-item"
+                  draggable={!locked}
+                  onDragStart={(e) => e.dataTransfer.setData('text/plain', String(i))}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault()
+                    if (!locked) move(Number(e.dataTransfer.getData('text/plain')), i)
+                  }}
+                >
+                  <button
+                    className="wf-node"
+                    data-testid={'workflow-node-' + i}
+                    disabled={locked}
+                    aria-pressed={s === selected}
+                    title={s.name}
+                    onClick={() => select(s.id)}
+                  >
+                    <GripVertical size={14} />
+                    <span>{String(i + 1).padStart(2, '0')}</span>
+                    <span className="wf-node-label">
+                      <strong>{s.name || '待命名'}</strong>
+                      {nodeDetail(s) && <span>{nodeDetail(s)}</span>}
+                    </span>
+                    {s.action === 'branch' ? <GitBranch size={15} /> : <ArrowDown size={13} />}
+                  </button>
+                  {s.action === 'branch' ? (
+                    <div className="wf-edges">
+                      {connect('满足条件，已签到', s.to)}
+                      {connect('未签到，继续', s.otherwise)}
+                    </div>
+                  ) : (
+                    s.to && <div className="wf-edges">{connect('转到', s.to)}</div>
+                  )}
+                </div>
+              ))}
             </div>
-          )}
-        </div>
+            {sources.length > 0 && (
+              <div className="wf-copy">
+                <select
+                  disabled={locked}
+                  aria-label="复制来源账号"
+                  value={sourceId}
+                  onChange={(e) => setSourceId(e.target.value)}
+                >
+                  <option value="">从其他账号复制</option>
+                  {sources.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+                {sourceId && (
+                  <div className="wf-row">
+                    <label className="wf-enable">
+                      <input
+                        type="checkbox"
+                        checked={copyOne}
+                        onChange={(e) => setCopyOne(e.target.checked)}
+                      />
+                      仅当前流程
+                    </label>
+                    <button
+                      className="btn-secondary"
+                      disabled={locked}
+                      data-testid="workflow-copy"
+                      onClick={copySource}
+                    >
+                      <Copy size={14} />
+                      复制
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
         {children}
         <fieldset className="wf-properties" disabled={locked}>
           <WorkflowProperties
