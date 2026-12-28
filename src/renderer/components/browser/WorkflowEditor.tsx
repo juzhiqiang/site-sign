@@ -330,9 +330,11 @@ export function WorkflowEditor({
     const target = id ? list.find((s) => s.id === id) : undefined
     const title = target
       ? list.indexOf(target) + 1 + ' · ' + (target.flow ? flowNames[target.flow] : target.name)
-      : id
-        ? '请重新连接'
-        : '下一步'
+      : id === null
+        ? '结束当前路径'
+        : id
+          ? '请重新连接'
+          : '下一步'
     return (
       <button
         type="button"
@@ -485,6 +487,7 @@ export function WorkflowEditor({
       <div className="wf-columns">
         {diagram ? (
           <WorkflowCanvas
+            key={flow}
             list={list}
             flow={flow}
             selected={selected?.id}
@@ -521,10 +524,7 @@ export function WorkflowEditor({
                 加步骤
               </button>
             </div>
-            <div
-              className={diagram ? 'wf-nodes wf-diagram' : 'wf-nodes'}
-              data-testid={diagram ? 'workflow-diagram' : 'workflow-list'}
-            >
+            <div className="wf-nodes" data-testid="workflow-list">
               {!list.length && (
                 <div className="wf-empty">
                   <strong>{flowNames[flow]}流程</strong>

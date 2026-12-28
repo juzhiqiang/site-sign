@@ -78,14 +78,8 @@
   grid-template-rows: minmax(0, 1fr);
   grid-template-columns: clamp(196px, 18vw, 250px) minmax(0, 1fr) clamp(205px, 20vw, 284px);
 }
-.wf-columns:has(.wf-diagram) {
-  grid-template-columns: minmax(0, 1fr) clamp(205px, 20vw, 284px);
-}
 .wf-columns:has(.wf-canvas) {
   grid-template-columns: minmax(0, 1fr) clamp(205px, 20vw, 284px);
-}
-.wf-columns:has(.wf-diagram) > .embedded-browser-stage {
-  display: none;
 }
 .wf-columns:has(.wf-canvas) > .embedded-browser-stage {
   display: none;
@@ -122,36 +116,6 @@
 }
 .wf-item {
   margin-bottom: 7px;
-}
-.wf-diagram {
-  padding: 12px;
-  background: var(--surface-recessed);
-}
-.wf-diagram .wf-item {
-  max-width: 520px;
-  margin: 0 auto 8px;
-  padding: 8px;
-  border: 1px solid var(--border-control);
-  border-radius: var(--radius-sm);
-  background: var(--surface-card);
-  box-shadow: var(--shadow-control);
-}
-.wf-diagram .wf-item:has(.wf-edges) {
-  border-color: var(--accent-border);
-}
-.wf-diagram .wf-edges {
-  margin-top: 7px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  border: 0;
-  padding: 0;
-}
-.wf-diagram .wf-edges button {
-  min-height: 33px;
-  padding: 5px 7px;
-  border: 1px solid var(--border-control);
-  border-radius: var(--radius-xs);
-  background: var(--surface-card-alt);
-  white-space: normal;
 }
 .wf-node {
   display: flex;
@@ -349,13 +313,16 @@
 }
 .wf-canvas .react-flow {
   flex: 1;
-  min-height: 320px;
+  min-height: 0;
   background: var(--surface-recessed);
   --xy-background-color-default: var(--surface-recessed);
   --xy-node-border-default: var(--border-control);
   --xy-edge-stroke-default: var(--accent-border);
-  --xy-minimap-background: var(--surface-card);
-  --xy-controls-button-background: var(--surface-card);
+  --xy-minimap-background-color: var(--surface-card);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--surface-recessed) 65%, transparent);
+  --xy-controls-button-background-color: var(--surface-card);
+  --xy-controls-button-background-color-hover: var(--surface-card-alt);
+  --xy-controls-button-color-hover: var(--accent-link);
   --xy-controls-button-color: var(--text-primary);
   --xy-controls-button-border-color: var(--border-control);
 }
@@ -371,6 +338,7 @@
 }
 .wf-canvas-toolbar > span:first-child {
   font-weight: 700;
+  white-space: nowrap;
 }
 .wf-canvas-toolbar select {
   width: 138px;
@@ -390,8 +358,10 @@
   color: var(--text-secondary);
 }
 .wf-canvas-node {
-  width: 220px;
-  min-height: 84px;
+  width: 100%;
+  height: 100%;
+  grid-template-columns: minmax(0, 1fr);
+  line-height: 17px;
   padding: 10px 13px;
   display: grid;
   gap: 3px;
@@ -410,11 +380,14 @@
 .wf-canvas-node.is-disabled {
   opacity: 0.58;
 }
+.wf-canvas-node.is-branch {
+  padding-right: 62px;
+}
 .wf-canvas-node-kicker {
   display: flex;
   justify-content: space-between;
   color: var(--accent-link);
-  font-size: 11px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 .wf-canvas-node strong {
@@ -427,7 +400,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 13px;
 }
 .wf-canvas-node .react-flow__handle {
   width: 9px;
@@ -437,27 +410,28 @@
 }
 .wf-canvas-port-label {
   position: absolute;
-  right: -42px;
+  right: 12px;
   transform: translateY(-50%);
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: 13px;
   pointer-events: none;
 }
 .wf-canvas-port-label.yes {
-  top: 36%;
   color: var(--status-success-fg);
 }
 .wf-canvas-port-label.no {
-  top: 70%;
   color: var(--status-warn-fg);
 }
-.wf-canvas .wf-canvas-edge.explicit {
+.wf-canvas .wf-canvas-edge:not(.explicit) .react-flow__edge-path {
+  stroke-dasharray: 5 4;
+}
+.wf-canvas .wf-canvas-edge.explicit .react-flow__edge-path {
   stroke: var(--accent-primary);
   stroke-width: 2.4;
 }
-.wf-canvas .react-flow__edge-text {
-  fill: var(--text-secondary);
-  font-size: 11px;
+.wf-canvas .wf-canvas-edge.selected .react-flow__edge-path {
+  stroke: var(--accent-link);
+  stroke-width: 4;
 }
 .wf-canvas .react-flow__minimap {
   border: 1px solid var(--border-control);

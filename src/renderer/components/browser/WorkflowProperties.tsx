@@ -23,6 +23,7 @@ export function changeAction(
     name,
     action,
     disabled: old?.disabled,
+    position: old?.position,
     to: old?.to
   }
   if (hasTarget(action)) step.selector = old?.selector ?? ''
@@ -59,15 +60,20 @@ export function WorkflowProperties({ list, index, flow, url, repick, patch, remo
       {label}
       <select
         aria-label={label}
-        value={step[key] ?? ''}
-        onChange={(e) => update({ [key]: e.target.value || undefined })}
+        value={step[key] === null ? ':end' : (step[key] ?? '')}
+        onChange={(e) =>
+          update({ [key]: e.target.value === ':end' ? null : e.target.value || undefined })
+        }
       >
         <option value="">下一步</option>
-        {list.slice(index + 1).map((s, i) => (
-          <option key={s.id} value={s.id}>
-            {index + i + 2} · {s.name}
-          </option>
-        ))}
+        {list.map((s, i) =>
+          i > index || s.id === step[key] ? (
+            <option key={s.id} value={s.id}>
+              {i + 1} · {s.name}
+            </option>
+          ) : null
+        )}
+        <option value=":end">结束当前路径</option>
       </select>
     </label>
   )
