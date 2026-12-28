@@ -984,6 +984,131 @@ test.describe('Maintenance and IPC boundaries', () => {
     }
   })
 
+  test('workflow canvas follows the pointer before release and saves only the final position', async () => {
+    const server = http.createServer((_request, response) => response.end('canvas'))
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const url = 'http://127.0.0.1:' + (server.address() as AddressInfo).port + '/'
+      const siteId = await page.evaluate(async (siteUrl) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        const site = await api.upsertSite({
+          name: '蓝图交互',
+          siteUrl,
+          enabled: true,
+          authType: 'manual',
+          loginRule: {},
+          checkinRule: { mode: 'manual', successKeywords: [], alreadySignedKeywords: [] }
+        })
+        return site.id
+      }, url)
+      await page.reload()
+      await page.getByTestId('tab-resources').click()
+      await page
+        .getByTestId('resource-' + siteId)
+        .getByText('打开')
+        .click()
+      await page.getByTestId('workflow-toggle').click()
+      await page.evaluate(async () => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        const tab = (await api.getSnapshot()).embeddedBrowser.activeTabId!
+        const steps = (count: number) =>
+          Array.from({ length: count }, (_, index) => ({
+            id: 'n' + index,
+            name: '步骤' + index,
+            action: 'wait' as const,
+            ms: 500,
+            to: index + 1 < count ? 'n' + (index + 1) : undefined
+          }))
+        await api.saveWorkflows(tab, {
+          mode: 'builtin',
+          login: steps(6),
+          checkin: steps(100),
+          balance: []
+        })
+      })
+      await expect(page.getByTestId('workflow-node-99')).toBeAttached()
+      const toggle = page.getByTestId('workflow-view-toggle')
+      await toggle.click()
+      const nodes = page.locator('.react-flow__node')
+      const mini = page.locator('.react-flow__minimap-node')
+      await expect(mini).toHaveCount(100)
+      await expect(page.locator('.react-flow__edge-path').first()).toBeAttached()
+      expect.soft(await nodes.count()).toBeLessThan(50)
+      expect.soft(await page.locator('.react-flow__edge.animated').count()).toBe(0)
+      await page.getByTestId('workflow-login').click()
+      await expect(mini).toHaveCount(6)
+      const node = page.locator('.react-flow__node[data-id="n1"]')
+      const edge = page.locator('.react-flow__edge[data-id="n1:next"]')
+      const edgePath = edge.locator('.react-flow__edge-path')
+      await expect(edgePath).toBeAttached()
+      await expect(node).toBeInViewport()
+      const before = await edgePath.getAttribute('d')
+      const start = (await node.boundingBox())!
+      const x = start.x + start.width / 2
+      const y = start.y + start.height / 2
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      try {
+        for (const dx of [16, 36]) {
+          await page.mouse.move(x + dx, y, { steps: 6 })
+          await expect
+            .poll(async () => Math.round((await node.boundingBox())!.x - start.x), {
+              timeout: 1500
+            })
+            .toBeGreaterThan(dx - 4)
+        }
+        await expect(edgePath).not.toHaveAttribute('d', before!)
+        await expect(page.locator('.wf-owner')).not.toContainText('未保存')
+      } finally {
+        await page.mouse.up()
+      }
+      await expect(page.locator('.wf-owner')).toContainText('未保存')
+      await expect(page.getByLabel('步骤名称')).toHaveValue('步骤1')
+      const position = await node.evaluate((el) => el.style.transform)
+      await page.getByLabel('步骤名称').fill('移动后的节点')
+      await page.getByLabel('步骤操作').selectOption('refresh')
+      await expect(node).toContainText('刷新页面')
+      expect(await node.evaluate((el) => el.style.transform)).toBe(position)
+      await edge.dispatchEvent('click')
+      await expect(edge).toHaveClass(/selected/)
+      await edge.press('Delete')
+      await expect(edge).toHaveCount(0)
+      const next = page.getByLabel('完成后前往')
+      expect.soft(await next.locator('option:checked').textContent()).toBe('结束当前路径')
+      await toggle.click()
+      await expect(page.getByTestId('workflow-node-1')).toContainText('移动后的节点')
+      await page.getByTestId('workflow-save').click()
+      await expect(page.getByTestId('workflow-output')).toContainText('已保存')
+      const saved = await page.evaluate(async () => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        return (await api.getSnapshot()).sites[0].workflows!
+      })
+      expect(saved.login[1]).toMatchObject({ action: 'refresh', to: null, position: { y: 40 } })
+      expect(saved.login[1].position!.x).toBeGreaterThan(320)
+      expect(saved.checkin[1].position).toBeUndefined()
+      expect(saved.checkin[1].to).toBe('n2')
+      await toggle.click()
+      await expect(node).toContainText('移动后的节点')
+      expect(await node.evaluate((el) => el.style.transform)).toBe(position)
+      await expect(edge).toHaveCount(0)
+      await node
+        .locator('[data-handleid="next"]')
+        .dragTo(page.locator('.react-flow__node[data-id="n2"] [data-handleid="in"]'))
+      await expect(edge).toHaveCount(1)
+      await expect(next).toHaveValue('n2')
+      await page.getByTestId('workflow-checkin').click()
+      await expect(mini).toHaveCount(100)
+      await page.getByRole('button', { name: '自动布局', exact: true }).click()
+      await expect(nodes).toHaveCount(100, { timeout: 2000 })
+      await page.getByTestId('workflow-balance').click()
+      await expect(mini).toHaveCount(0)
+      await page.getByRole('button', { name: '添加节点', exact: true }).click()
+      await expect(nodes).toBeInViewport()
+    } finally {
+      server.close()
+    }
+  })
+
   test('account workflow editor marks without clicking, debugs, copies and runs the chosen account', async () => {
     let submitted = 0
     const server = http.createServer((req, res) => {
@@ -1119,6 +1244,17 @@ test.describe('Maintenance and IPC boundaries', () => {
       await expect(page.getByTestId('workflow-diagram')).toBeVisible()
       await expect(page.getByTestId('workflow-diagram')).toContainText('不满足')
       await expect(page.locator('.wf-canvas-node')).toHaveCount(8)
+      const branchPorts = page.locator('.wf-canvas-node.is-selected .wf-canvas-port-label')
+      await expect(branchPorts).toHaveText(['满足', '不满足'])
+      expect(
+        await branchPorts.evaluateAll((labels) =>
+          labels.every((label) => {
+            const card = label.closest('.wf-canvas-node')!.getBoundingClientRect()
+            const rect = label.getBoundingClientRect()
+            return rect.right <= card.right && rect.left >= card.left
+          })
+        )
+      ).toBe(true)
       await page.getByRole('button', { name: '自动布局', exact: true }).click()
       await page.getByTestId('workflow-view-toggle').click()
       await page.getByTestId('workflow-node-0').click()
