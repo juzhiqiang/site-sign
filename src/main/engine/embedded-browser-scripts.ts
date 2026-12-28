@@ -47,10 +47,12 @@ ${SHADOW_DOM_QUERY_HELPER_JS}
   const resolveTarget = (raw) => {
     if (!raw || raw.nodeType !== 1 || raw === document.documentElement || raw === document.body) return raw;
     if (raw.id === '__sitesign_picker_overlay' || raw.id === '__sitesign_picker_badge') return null;
-    if (raw.tagName === 'IFRAME' || raw.shadowRoot) return null;
+    if (raw.tagName === 'IFRAME') return null;
     const interactive = typeof raw.closest === 'function'
       ? raw.closest('button, a, [role="button"], [role="checkbox"], input, textarea, select')
       : null;
+    if (interactive && interactive.matches('button,[role="button"]')) return interactive;
+    if (raw.shadowRoot) return null;
     if (interactive && interactive !== raw) {
       const rect = interactive.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0 && rect.width <= 520 && rect.height <= 120) {
@@ -177,7 +179,7 @@ ${SHADOW_DOM_QUERY_HELPER_JS}
       tagName: tag,
       id: el.id || undefined,
       role: el.getAttribute('role') || undefined,
-      inputType: tag === 'input' ? (el.getAttribute('type') || 'text') : undefined,
+      inputType: tag === 'input' ? el.type : undefined,
       text: (el.isContentEditable || tag === 'textarea' || tag === 'select' || (tag === 'input' && !['button','submit','reset'].includes(el.type))) ? '' : (el.innerText || el.textContent || el.value || el.getAttribute('aria-label') || el.getAttribute('title') || '').replace(/\\s+/g, ' ').trim().slice(0, 80),
       candidates,
       fallbackPath
@@ -209,8 +211,29 @@ export const PICKER_INJECT_SCRIPT = `(() => {
     overlay.style.display = 'none';
     badge.style.display = 'none';
   };
+  // Disabled controls often use pointer-events:none. Only consider visible
+  // descendants of the hit container, never siblings behind another control.
+  const pickTarget = (e) => {
+    const raw = getDeepEventTarget(e);
+    const target = resolveTarget(raw);
+    if (!raw || raw.nodeType !== 1 || raw.tagName === 'IFRAME' ||
+        target?.matches('button,a,[role="button"],input,select,textarea') ||
+        (e.type === 'click' && !e.detail)) return target;
+    const controls = 'button,[role="button"],input[type="submit"],input[type="button"]';
+    const root = raw.shadowRoot || raw;
+    let match = null;
+    for (const el of root.querySelectorAll(controls)) {
+      const r = el.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX >= r.right || e.clientY < r.top || e.clientY >= r.bottom) continue;
+      if (getComputedStyle(el).pointerEvents !== 'none' ||
+          !el.checkVisibility({checkOpacity:true, checkVisibilityCSS:true})) continue;
+      if (match) return target;
+      match = el;
+    }
+    return match || target;
+  };
   const applyHover = (e) => {
-    const el = resolveTarget(getDeepEventTarget(e));
+    const el = pickTarget(e);
     if (!el) {
       hideHoverOverlay();
       return;
@@ -243,16 +266,34 @@ export const PICKER_INJECT_SCRIPT = `(() => {
       if (ev) applyHover(ev);
     });
   };
-  const swallowDown = (e) => {
+  const swallow = (e) => {
     e.preventDefault();
     e.stopPropagation();
     e.stopImmediatePropagation();
   };
+  // Chromium suppresses click on native disabled controls. A real click wins
+  // when available (including synthetic click-only picks); otherwise finish
+  // after the release sequence, keeping the picker active through mouseup.
+  let releaseTimer;
+  let pressed;
+  const onDown = (e) => {
+    swallow(e);
+    if (e.button === 0) pressed = pickTarget(e);
+  };
+  const onUp = (e) => {
+    swallow(e);
+    if (e.button !== 0 || !pressed) return;
+    const el = pickTarget(e);
+    if (el === pressed && el.matches(':disabled')) {
+      releaseTimer = setTimeout(() => finish(el), 0);
+    }
+    pressed = null;
+  };
   const onClick = (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    e.stopImmediatePropagation();
-    const el = resolveTarget(getDeepEventTarget(e));
+    swallow(e);
+    finish(pickTarget(e));
+  };
+  const finish = (el) => {
     cleanup();
     if (!el) {
       window.__sitesignPickerCancelled = true;
@@ -277,11 +318,14 @@ export const PICKER_INJECT_SCRIPT = `(() => {
       moveRafId = 0;
     }
     pendingMoveEvent = null;
-    window.removeEventListener('mousemove', onMove, true);
+    window.removeEventListener('pointermove', onMove, true);
     window.removeEventListener('blur', hideHoverOverlay, true);
     document.documentElement.removeEventListener('mouseleave', hideHoverOverlay, true);
-    window.removeEventListener('pointerdown', swallowDown, true);
-    window.removeEventListener('mousedown', swallowDown, true);
+    clearTimeout(releaseTimer);
+    window.removeEventListener('pointerdown', onDown, true);
+    window.removeEventListener('pointerup', onUp, true);
+    window.removeEventListener('mousedown', swallow, true);
+    window.removeEventListener('mouseup', swallow, true);
     window.removeEventListener('click', onClick, true);
     window.removeEventListener('keydown', onKeyDown, true);
     overlay.remove();
@@ -289,11 +333,13 @@ export const PICKER_INJECT_SCRIPT = `(() => {
     window.__sitesignCleanupPicker = null;
   };
   window.__sitesignPickerCancelled = false;
-  window.addEventListener('mousemove', onMove, true);
+  window.addEventListener('pointermove', onMove, true);
   window.addEventListener('blur', hideHoverOverlay, true);
   document.documentElement.addEventListener('mouseleave', hideHoverOverlay, true);
-  window.addEventListener('pointerdown', swallowDown, true);
-  window.addEventListener('mousedown', swallowDown, true);
+  window.addEventListener('pointerdown', onDown, true);
+  window.addEventListener('pointerup', onUp, true);
+  window.addEventListener('mousedown', swallow, true);
+  window.addEventListener('mouseup', swallow, true);
   window.addEventListener('click', onClick, true);
   window.addEventListener('keydown', onKeyDown, true);
   window.__sitesignCleanupPicker = cleanup;

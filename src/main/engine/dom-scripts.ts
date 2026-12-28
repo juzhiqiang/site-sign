@@ -129,19 +129,34 @@ const deepElementFromPoint = (x, y) => {
 `
 
 export const DISPATCH_DOM_CLICK_JS = `
-const dispatchDomClick = (el) => {
+const dispatchDomClick = (el, stillReady) => {
   if (!el || !el.isConnected) return false;
   const rect = el.getBoundingClientRect();
-  const cx = Math.round(rect.left + rect.width / 2);
-  const cy = Math.round(rect.top + rect.height / 2);
-  try { el.focus({ preventScroll: true }); } catch {}
-  const opts = { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy, button: 0 };
-  try { el.dispatchEvent(new PointerEvent('pointerdown', { ...opts, pointerId: 1, pointerType: 'mouse', isPrimary: true })); } catch {}
-  try { el.dispatchEvent(new MouseEvent('mousedown', opts)); } catch {}
-  try { el.dispatchEvent(new PointerEvent('pointerup', { ...opts, pointerId: 1, pointerType: 'mouse', isPrimary: true })); } catch {}
-  try { el.dispatchEvent(new MouseEvent('mouseup', opts)); } catch {}
-  el.click();
-  return true;
+  const opts = {
+    bubbles: true, cancelable: true, composed: true, view: window, button: 0,
+    clientX: Math.round(rect.left + rect.width / 2), clientY: Math.round(rect.top + rect.height / 2)
+  };
+  // Some controls activate on press/release or dispatch their own click.
+  // After that transition, never issue a second activation on the new state.
+  let activated = false;
+  let started = false;
+  const markClick = () => { activated = true; };
+  el.addEventListener('click', markClick, true);
+  try {
+    try { el.focus({ preventScroll: true }); } catch {}
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+      if (activated || !el.isConnected || (stillReady && !stillReady())) break;
+      started = true;
+      const buttons = type.endsWith('down') ? 1 : 0;
+      if (type === 'click' && typeof el.click === 'function') el.click();
+      else if (type.startsWith('pointer')) {
+        el.dispatchEvent(new PointerEvent(type, { ...opts, buttons, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+      } else el.dispatchEvent(new MouseEvent(type, { ...opts, buttons }));
+    }
+  } finally {
+    el.removeEventListener('click', markClick, true);
+  }
+  return started || activated;
 };
 `
 
@@ -165,7 +180,7 @@ const isElementInteractable = (el, strictMode = false) => {
       style.visibility !== 'visible' ||
       (typeof el.checkVisibility === 'function' && !el.checkVisibility({ checkOpacity: true })) ||
       el.matches(':disabled') ||
-      el.closest('[inert],[aria-disabled="true"],[hidden]')
+      el.closest('button:disabled,[inert],[aria-disabled="true"],[hidden]')
     ) {
       return false;
     }

@@ -121,6 +121,7 @@ export function workflowPage(ctx: PageContext): WorkflowPort['perform'] {
  const state=[text,label].filter(Boolean).join(' ').slice(0,2048)
  return {count:1,text:state,disabled:el.matches(':disabled,[aria-disabled=true]')}`
     )
+    let blocked = false
     do {
       guard()
       if (!wc.isLoadingMainFrame() && isWorkflowPage(siteUrl, wc.getURL())) {
@@ -135,6 +136,7 @@ export function workflowPage(ctx: PageContext): WorkflowPort['perform'] {
               dispatched = true
             }
           })
+          blocked = !!result.blocked
           if (result.ambiguous) throw Error('目标不唯一，请重新标记')
           if (result.clicked) {
             await sleep(100, signal)
@@ -210,6 +212,7 @@ export function workflowPage(ctx: PageContext): WorkflowPort['perform'] {
       await sleep(120, signal)
     } while (Date.now() < deadline)
     checkPage()
+    if (blocked) throw Error('按钮仍被遮挡，未执行点击')
     throw Error('等待超时，请核对元素或文字')
   }
 }

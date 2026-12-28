@@ -71,6 +71,21 @@ describe('selector-utils visual picker generator', () => {
     expect(res.warning).toContain('动态 ID')
   })
 
+  it('keeps button inputs clickable and prefers stable parent selectors over state labels', () => {
+    const picked = buildPickedElementResult({
+      tagName: 'input',
+      inputType: 'submit',
+      text: '已签到',
+      candidates: [
+        { kind: 'attr', selector: 'input[aria-label="已签到"]', unique: true },
+        { kind: 'semantic', selector: '#panel input', unique: true }
+      ],
+      fallbackPath: 'div > input'
+    })
+    expect(picked.selector).toBe('#panel input')
+    expect(picked.suggestedStep.type).toBe('click')
+  })
+
   it('generates fill step for inputs and extract_text step for static text nodes', () => {
     const inputRes = buildPickedElementResult({
       tagName: 'input',

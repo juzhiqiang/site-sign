@@ -54,11 +54,13 @@ function buildSuggestedStep(
   tagName: string,
   role: string | undefined,
   selector: string,
-  text: string
+  text: string,
+  inputType?: string
 ): RecipeStep {
   const tag = tagName.toLowerCase()
   const cleanText = text.trim()
-  if (tag === 'input' || tag === 'textarea' || tag === 'select') {
+  const buttonInput = tag === 'input' && (inputType === 'button' || inputType === 'submit')
+  if ((tag === 'input' && !buttonInput) || tag === 'textarea' || tag === 'select') {
     return {
       type: 'fill',
       selector,
@@ -66,6 +68,7 @@ function buildSuggestedStep(
     }
   }
   const isClickable =
+    buttonInput ||
     tag === 'button' ||
     tag === 'a' ||
     role === 'button' ||
@@ -89,6 +92,19 @@ export function buildPickedElementResult(raw: RawPickedElementPayload): PickedEl
   const cleanText = (raw.text || '').replace(/\s+/g, ' ').trim().slice(0, 80)
   const hadDynamicId = isDynamicElementId(raw.id)
 
+  // A button label may change on submission. Prefer an invariant, unique
+  // container path to a selector tied to the displayed status or CSS state.
+  const isButton =
+    tagName === 'button' ||
+    raw.role === 'button' ||
+    (tagName === 'input' && ['button', 'submit'].includes(raw.inputType ?? ''))
+  const priority = (c: SelectorCandidate) => {
+    if (isButton) {
+      if (c.kind === 'semantic' && c.selector.endsWith(' ' + tagName)) return 2.5
+      if (c.kind === 'attr' && /\[(aria-label|title)=/.test(c.selector)) return 4.5
+    }
+    return KIND_PRIORITY[c.kind]
+  }
   const filtered = raw.candidates
     .filter((c) => {
       if (!c.selector || !c.selector.trim()) return false
@@ -97,11 +113,12 @@ export function buildPickedElementResult(raw: RawPickedElementPayload): PickedEl
     })
     .sort((a, b) => {
       if (a.unique !== b.unique) return a.unique ? -1 : 1
-      return KIND_PRIORITY[a.kind] - KIND_PRIORITY[b.kind]
+      return priority(a) - priority(b)
     })
 
   const uniqueStable = filtered.filter((c) => c.unique && c.kind !== 'path')
-  const chosen = uniqueStable[0]?.selector || filtered.find((c) => c.unique)?.selector || raw.fallbackPath
+  const chosen =
+    uniqueStable[0]?.selector || filtered.find((c) => c.unique)?.selector || raw.fallbackPath
   const isStable = uniqueStable.length > 0
 
   const altSet = new Set<string>()
@@ -127,7 +144,7 @@ export function buildPickedElementResult(raw: RawPickedElementPayload): PickedEl
     inputType: raw.inputType || undefined,
     isStable,
     warning,
-    suggestedStep: buildSuggestedStep(tagName, raw.role, chosen, cleanText)
+    suggestedStep: buildSuggestedStep(tagName, raw.role, chosen, cleanText, raw.inputType)
   }
 }
 

@@ -1,7 +1,11 @@
 import { isWorkflowPage } from '../../shared/workflow-origin'
 import type { WebContents } from 'electron'
 import { parseIframeSelector, orderFramesForSelector } from '../../shared/selector-utils'
-import { DOM_ELEMENT_HELPER_JS, SHADOW_DOM_QUERY_HELPER_JS } from './dom-scripts'
+import {
+  DOM_ELEMENT_HELPER_JS,
+  SHADOW_DOM_QUERY_HELPER_JS,
+  DISPATCH_DOM_CLICK_JS
+} from './dom-scripts'
 import { getInteractableFrames, safeExecuteInFrame } from './frame-utils'
 
 /**
@@ -27,6 +31,7 @@ interface Match {
   count: number
   label?: string
   clicked?: boolean
+  blocked?: boolean
 }
 export async function uniqueTarget(
   wc: WebContents,
@@ -62,6 +67,7 @@ export async function uniqueTarget(
     const script = (commit: boolean) => `(() => {
  ${SHADOW_DOM_QUERY_HELPER_JS}
  ${DOM_ELEMENT_HELPER_JS}
+ ${commit ? DISPATCH_DOM_CLICK_JS : ''}
  const cfg=${config};
  if(cfg.allowedOrigin && location.origin!==cfg.allowedOrigin)return {count:0}
  const label=el=>normalizeElementText(readElementLabel(el))
@@ -77,13 +83,21 @@ export async function uniqueTarget(
  })
  if(matches.length!==1)return {count:matches.length}
  const el=matches[0], result={count:1,label:label(el).slice(0,80)}
- if(${commit}){
+ if(${!!options.inspectOnly})return result
+ // Check before reserving a submission, and again in the dispatch script.
+ // Keep covered matches in the count so ambiguity cannot silently disappear.
  el.scrollIntoView({block:'center',behavior:'instant'})
- const r=el.getBoundingClientRect()
- const hit=deepElementFromPoint(r.left+r.width/2,r.top+r.height/2)
- if(!el.isConnected||!hit||!(hit===el||el.contains(hit)))return {count:0}
- el.click()
- result.clicked=true
+ const ready=()=>{
+   if(!el.isConnected || !isElementInteractable(el,true))return false
+   const r=el.getBoundingClientRect()
+   let hit=deepElementFromPoint(r.left+r.width/2,r.top+r.height/2)
+   while(hit && hit!==el) hit=hit.parentElement || hit.getRootNode().host
+   return hit===el
+ }
+ if(!ready())return {...result,blocked:true}
+ if(${commit}){
+   const original=label(el)
+   result.clicked=dispatchDomClick(el,()=>ready() && label(el)===original)
  }
  return result
  })()`
@@ -96,6 +110,7 @@ export async function uniqueTarget(
     if (!count) continue
     const index = results.findIndex((r) => r?.count === 1)
     if (options.inspectOnly) return { clicked: false, count, matchedLabel: results[index]?.label }
+    if (results[index]?.blocked) return { clicked: false, count, blocked: true }
     if (options.signal?.aborted) throw new Error('CANCELLED')
     options.beforeDispatch?.()
     // Do not retry if navigation destroys the frame before delivery can be acknowledged.

@@ -678,6 +678,153 @@ test.describe('Maintenance and IPC boundaries', () => {
     }
   })
 
+  test('repeated picks read the same button before and after it becomes disabled', async () => {
+    const server = http.createServer((_req, res) => {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8')
+      res.end(`<div id="panel"><button id="checkinBtn" style="width:180px;height:48px"><span>签到</span></button></div>
+        <script>
+          const btn = document.querySelector('button')
+          window.calls = []
+          for(const name of ['pointerdown','pointerup','click']) {
+            btn.addEventListener(name, () => window.calls.push(name))
+          }
+          btn.onclick = () => {
+            btn.disabled = true
+            btn.innerText = '今日已签到'
+          }
+        </script>`)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
+      const id = await page.evaluate(async (siteUrl) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        return (
+          await api.upsertSite({
+            name: '按钮状态',
+            siteUrl,
+            authType: 'manual',
+            enabled: true,
+            loginRule: {},
+            checkinRule: { mode: 'manual', successKeywords: [], alreadySignedKeywords: [] }
+          })
+        ).id
+      }, origin)
+      const snapshot = () =>
+        page.evaluate(
+          async () =>
+            (await (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi.getSnapshot())
+              .embeddedBrowser
+        )
+      const web = (code: string) =>
+        app.evaluate(
+          ({ webContents }, args) =>
+            webContents
+              .getAllWebContents()
+              .find((w) => w.getURL() === args.origin + '/')!
+              .executeJavaScript(args.code),
+          { origin, code }
+        )
+      await page.reload()
+      await page.getByTestId('tab-resources').click()
+      await page
+        .getByTestId('resource-' + id)
+        .getByText('打开')
+        .click()
+      await page.getByTestId('workflow-toggle').click()
+      const action = page.getByLabel('步骤操作')
+      const selector = page.getByLabel('目标元素', { exact: true })
+      let added = 0
+      const pick = async (repick = false, shadow = false) => {
+        const revision = (await snapshot()).pickRevision ?? 0
+        await (
+          repick
+            ? page.getByRole('button', { name: '重新标记' })
+            : page.getByTestId('workflow-pick')
+        ).click()
+        await expect.poll(async () => (await snapshot()).pickerActive).toBe(true)
+        await app.evaluate(async ({ webContents }, siteOrigin) => {
+          const wc = webContents.getAllWebContents().find((w) => w.getURL() === siteOrigin + '/')!
+          wc.focus()
+          const point = await wc.executeJavaScript(`(() => {
+            const r=(document.querySelector('button') || document.querySelector('#panel').shadowRoot.querySelector('input')).getBoundingClientRect()
+            return {x:Math.round(r.left+r.width/2), y:Math.round(r.top+r.height/2)}
+          })()`)
+          wc.sendInputEvent({ type: 'mouseMove', ...point })
+          wc.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...point })
+          wc.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...point })
+        }, origin)
+        await expect
+          .poll(async () => (await snapshot()).pickRevision, { timeout: 2500 })
+          .toBe(revision + 1)
+        if (!repick)
+          await expect(page.getByTestId('workflow-node-' + added++)).toHaveAttribute(
+            'aria-pressed',
+            'true',
+            { timeout: 2500 }
+          )
+        await expect(page.getByTestId('workflow-output')).toContainText('已标记')
+        await expect(selector).toHaveValue(shadow ? '#panel >>> #checkinBtn' : '#checkinBtn', {
+          timeout: 2000
+        })
+      }
+      await pick()
+      await action.selectOption('submit')
+      await pick()
+      await action.selectOption('success')
+      await page.getByLabel('包含文字').fill('今日已签到')
+      await expect(page.getByTestId('workflow-node-1')).toHaveAttribute('aria-pressed', 'true')
+      expect(await web('window.calls')).toEqual([])
+      await web(`(() => {
+        const cover = document.createElement('div')
+        cover.style.cssText = 'position:fixed;inset:0;z-index:5'
+        document.body.append(cover)
+        setTimeout(()=>cover.remove(), 800)
+      })()`)
+      await page.getByTestId('workflow-all').click()
+      await expect(page.getByTestId('workflow-output')).toContainText('已命中签到成功标识')
+      const afterSubmit = await web('window.calls')
+      await pick(true)
+      await expect(action).toHaveValue('success')
+      await expect(page.getByLabel('包含文字')).toHaveValue('今日已签到')
+      expect((await snapshot()).lastPicked?.text).toBe('今日已签到')
+      await web("btn.style.pointerEvents='none'")
+      await pick()
+      expect(await web('window.calls')).toEqual(afterSubmit)
+      await action.selectOption('signed')
+      await page.getByLabel('包含文字').fill('已签到')
+      await page.getByTestId('workflow-one').click()
+      await expect(page.getByTestId('workflow-output')).toContainText('已确认今日已签')
+      await page.getByTestId('workflow-node-0').click()
+      await expect(action).toHaveValue('submit')
+      expect(await web("window.calls.filter(name=>name==='click').length")).toBe(1)
+      await web(`btn.disabled=false;btn.style.pointerEvents='';btn.innerText='打开面板'
+        btn.onpointerup=()=>{btn.innerText='面板已打开';btn.disabled=true};void 0
+      `)
+      await page.getByTestId('workflow-node-1').click()
+      await action.selectOption('click')
+      await page.getByTestId('workflow-one').click()
+      await expect(page.getByTestId('workflow-output')).toContainText('测试完成')
+      expect(await web('btn.innerText')).toBe('面板已打开')
+      expect(await web("window.calls.filter(name=>name==='click').length")).toBe(1)
+      await web(`btn.disabled=false;btn.onclick=null;btn.onpointerup=()=>btn.click();void 0`)
+      await page.getByTestId('workflow-one').click()
+      await expect.poll(() => web("window.calls.filter(name=>name==='click').length")).toBe(2)
+      await expect(page.getByTestId('workflow-output')).toContainText('测试完成')
+      await web(`btn.remove();document.querySelector('#panel').attachShadow({mode:'open'}).innerHTML =
+        '<input type="submit" id="checkinBtn" value="已签到" disabled style="pointer-events:none;width:180px;height:48px">' `)
+      await pick(false, true)
+      await expect(action).toHaveValue('click')
+      expect((await snapshot()).lastPicked?.text).toBe('已签到')
+      await page.getByLabel('超时 (秒)').fill('0.3')
+      await page.getByTestId('workflow-one').click()
+      await expect(page.getByTestId('workflow-output')).toContainText('等待超时')
+      expect(await web("window.calls.filter(name=>name==='click').length")).toBe(2)
+    } finally {
+      server.close()
+    }
+  })
+
   test('workflow redirect needs a real navigation and confirmation before capture and execution', async () => {
     let submitted = 0
     let from = ''
