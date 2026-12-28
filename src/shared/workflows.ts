@@ -58,8 +58,7 @@ export function workflowStepsFromRecording(recorded: RecipeStep[]): WorkflowStep
         id: crypto.randomUUID(),
         name: step.text || '点击元素',
         action: 'click',
-        selector: step.selector,
-        text: step.text
+        selector: step.selector
       })
     } else if (step.type === 'wait')
       result.push({
@@ -120,6 +119,10 @@ function validateStep(raw: unknown, base: string, where: string): asserts raw is
   )
     throw Error(where + ' 请填写步骤名称并选择操作')
   const action = raw.action as WorkflowAction
+  if (raw.timeout !== undefined && !integer(raw.timeout, 100, 300000))
+    throw Error(where + ' 超时应为 0.1 至 300 秒')
+  if (raw.retries !== undefined && !integer(raw.retries, 0, 3))
+    throw Error(where + ' 重试次数应为 0 至 3 的整数')
   const allowed = ['id', 'name', 'action', 'disabled', 'timeout', 'retries', 'to']
   if (hasTarget(action)) allowed.push('selector')
   if (checksText(action) || action === 'fill' || action === 'select') allowed.push('text')
@@ -131,11 +134,9 @@ function validateStep(raw: unknown, base: string, where: string): asserts raw is
   if (
     Object.keys(raw).some((k) => !allowed.includes(k)) ||
     (raw.disabled !== undefined && typeof raw.disabled !== 'boolean') ||
-    (raw.timeout !== undefined && !integer(raw.timeout, 100, 300000)) ||
-    (raw.retries !== undefined && !integer(raw.retries, 0, 3)) ||
     (raw.text !== undefined && (typeof raw.text !== 'string' || raw.text.length > 512))
   )
-    throw Error(where + ' 属性无效，超时应为 100 至 300000 毫秒，重试最多 3 次')
+    throw Error(where + ' 属性无效，请检查步骤字段和内容')
   if (hasTarget(action) && !string(raw.selector, 8192)) throw Error(where + ' 请标记网页元素')
   if ((action === 'fill' || action === 'select') && !string(raw.text, 512))
     throw Error(where + ' 请填写内容')

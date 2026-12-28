@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { ArrowDown, ArrowUp, Crosshair, Trash2 } from 'lucide-react'
 import {
   actionNames,
@@ -43,6 +44,7 @@ interface Props {
   move: (from: number, to: number) => void
 }
 export function WorkflowProperties({ list, index, flow, url, repick, patch, remove, move }: Props) {
+  const [adjusted, setAdjusted] = useState<{ id: string; seconds: number }>()
   const step = list[index]
   if (!step)
     return (
@@ -216,14 +218,24 @@ export function WorkflowProperties({ list, index, flow, url, repick, patch, remo
               type="number"
               min={0.1}
               max={300}
-              step={0.1}
+              step={0.001}
+              title="0.1 至 300 秒，1 秒等于 1000 毫秒"
               placeholder={a === 'manual' ? '120' : hasTarget(a) ? '6' : '30'}
               value={step.timeout === undefined ? '' : step.timeout / 1000}
-              onChange={(e) =>
+              onChange={(e) => {
+                setAdjusted(undefined)
                 update({
                   timeout: e.target.value ? Math.round(Number(e.target.value) * 1000) : undefined
                 })
-              }
+              }}
+              onBlur={() => {
+                if (step.timeout === undefined) return
+                const timeout = Math.min(300000, Math.max(100, step.timeout))
+                if (timeout !== step.timeout) {
+                  update({ timeout })
+                  setAdjusted({ id: step.id, seconds: timeout / 1000 })
+                }
+              }}
             />
           </label>
           <label>
@@ -237,6 +249,13 @@ export function WorkflowProperties({ list, index, flow, url, repick, patch, remo
             />
           </label>
         </div>
+      )}
+      {(hasTarget(a) || a === 'goto' || a === 'refresh') && a !== 'branch' && (
+        <p role="status">
+          {adjusted?.id === step.id && step.timeout === adjusted.seconds * 1000
+            ? `超时已调整为 ${adjusted.seconds} 秒`
+            : '超时范围 0.1 至 300 秒，1 秒等于 1000 毫秒。'}
+        </p>
       )}
       <label className="wf-enable">
         <input

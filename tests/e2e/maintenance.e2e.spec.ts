@@ -780,6 +780,8 @@ test.describe('Maintenance and IPC boundaries', () => {
       await page.getByTestId('workflow-record').click()
       await page.getByTestId('workflow-import-recording').click()
       await expect(output).toContainText('录制步骤已加入')
+      await page.getByTestId('workflow-save').click()
+      await expect(output).toContainText('已保存')
       await page.getByRole('button', { name: '删除步骤' }).click()
       await page.getByTestId('workflow-balance').click()
       await pick('#credits', 'balance')
@@ -790,6 +792,12 @@ test.describe('Maintenance and IPC boundaries', () => {
       await call('login')
       await call('balance')
       await pick('#collect', 'submit')
+      const timeoutInput = page.getByLabel('超时 (秒)')
+      await timeoutInput.fill('1000')
+      await page.getByLabel('重试次数').fill('2')
+      await expect(timeoutInput).toHaveValue('300', { timeout: 2000 })
+      await expect(page.getByText('超时已调整为 300 秒')).toBeVisible()
+      await timeoutInput.fill('1')
       expect(submitted).toBe(0)
       await pick('#result', 'success')
       await page.getByLabel('包含文字').fill('完成')
@@ -857,6 +865,10 @@ test.describe('Maintenance and IPC boundaries', () => {
       await page.getByTestId('workflow-save').click()
       await expect(output).toContainText('已保存')
       const accounts = (await snapshot()).sites[0].accounts!
+      expect(accounts[0].workflows?.checkin.find((s) => s.action === 'submit')).toMatchObject({
+        timeout: 1000,
+        retries: 2
+      })
       expect(accounts[1].workflows?.mode).toBe('builtin')
       expect(accounts[0].workflows?.checkin[0].name).not.toEqual(
         accounts[1].workflows?.checkin[0].name

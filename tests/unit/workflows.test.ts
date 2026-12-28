@@ -34,9 +34,19 @@ describe('account workflows', () => {
         { type: 'wait', ms: 500 }
       ])
     ).toEqual([
-      { id: expect.any(String), name: '领取', action: 'click', selector: '#claim', text: '领取' },
+      { id: expect.any(String), name: '领取', action: 'click', selector: '#claim' },
       { id: expect.any(String), name: '等待 500 毫秒', action: 'wait', ms: 500 }
     ])
+  })
+  it('validates recorded clicks with a legal timeout and retries', () => {
+    for (const text of ['签到 +100~200', undefined]) {
+      const [click] = workflowStepsFromRecording([{ type: 'click', selector: '#checkinBtn', text }])
+      const set = flows()
+      set.checkin[2] = { ...click, id: 'before', timeout: 1000, retries: 2 }
+      expect(() => validateWorkflows(set, 'https://demo.test')).not.toThrow()
+      set.checkin[2].timeout = 1000000
+      expect(() => validateWorkflows(set, 'https://demo.test')).toThrow('超时应为 0.1 至 300 秒')
+    }
   })
   it('rejects unsafe navigation, secret literals, dangling jumps and indirect cycles', () => {
     const check = (s: WorkflowStep) =>
