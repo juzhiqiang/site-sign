@@ -38,7 +38,7 @@ interface Props {
   index: number
   flow: FlowName
   url: string
-  repick: () => void
+  repick?: () => void
   patch: (step: WorkflowStep) => void
   remove: () => void
   move: (from: number, to: number) => void
@@ -130,7 +130,7 @@ export function WorkflowProperties({ list, index, flow, url, repick, patch, remo
               onChange={(e) => update({ selector: e.target.value })}
             />
           </label>
-          <button className="btn-secondary" onClick={repick}>
+          <button className="btn-secondary" disabled={!repick} onClick={repick}>
             <Crosshair size={14} />
             重新标记
           </button>

@@ -1,3 +1,4 @@
+import { isWorkflowPage } from '../../shared/workflow-origin'
 import type { WebContents, WebFrameMain } from 'electron'
 import { lessonUrl } from '../../shared/guided'
 import { appendRecordedStep } from '../../shared/embedded-browser-utils'
@@ -36,6 +37,7 @@ export interface InspectorTargetTab {
 }
 
 export class EmbeddedBrowserInspector {
+  private workflowOrigin?: string
   private pickerActive = false
   private recordingActive = false
   private recordingStartUrl?: string
@@ -81,6 +83,12 @@ export class EmbeddedBrowserInspector {
   }
 
   private allowed(tab: InspectorTargetTab, frameUrl: string): boolean {
+    if (this.workflowOrigin) {
+      return (
+        isWorkflowPage(this.workflowOrigin, tab.webContents.getURL()) &&
+        isWorkflowPage(this.workflowOrigin, frameUrl)
+      )
+    }
     return (
       !tab.recordOrigin ||
       Boolean(
@@ -130,15 +138,29 @@ export class EmbeddedBrowserInspector {
   ): Promise<void> {
     if (wc.isDestroyed()) return
     const frames = getInteractableFrames(wc).filter((f) => !scope || this.allowed(scope, f.url))
-    await Promise.all(frames.map((frame) => this.execInFrame(wc, frame, script)))
+    // The frame can navigate after enumeration but before script execution.
+    const code =
+      scope && this.workflowOrigin
+        ? `if (location.origin === ${JSON.stringify(this.workflowOrigin)}) { ${script} }`
+        : script
+    await Promise.all(frames.map((frame) => this.execInFrame(wc, frame, code)))
   }
 
   async injectActiveOverlays(wc: WebContents): Promise<void> {
     const tab = this.getActiveTab()
     if (tab?.webContents !== wc) return
+    if (this.workflowOrigin && !this.allowed(tab, wc.getURL())) {
+      if (this.pickerActive) this.cancelPickerFromPage(wc)
+      if (this.recordingActive) await this.setRecordingActive(false)
+      return
+    }
     if (this.pickerActive) await this.runOnAllFrames(wc, PICKER_INJECT_SCRIPT, tab)
     if (this.recordingActive && this.recordingOwner === wc)
-      await this.runOnAllFrames(wc, buildRecorderScript(!!tab.recordOrigin), tab)
+      await this.runOnAllFrames(
+        wc,
+        buildRecorderScript(!!tab.recordOrigin || !!this.workflowOrigin),
+        tab
+      )
   }
 
   async cleanupOnTabSwitch(wc: WebContents): Promise<void> {
@@ -287,7 +309,7 @@ export class EmbeddedBrowserInspector {
       this.pickerActive = false
       this.updatePoller()
 
-      if (cancelled || !raw) {
+      if (cancelled || !raw || !this.allowed(tab, mainFrameUrl)) {
         this.onStateChanged()
         return
       }
@@ -348,7 +370,12 @@ export class EmbeddedBrowserInspector {
         if (!Array.isArray(events) || events.length === 0) continue
 
         for (const ev of events) {
-          if (!ev || !ev.payload || (tab.recordOrigin && ev.action !== 'click')) continue
+          if (
+            !ev ||
+            !ev.payload ||
+            ((tab.recordOrigin || this.workflowOrigin) && ev.action !== 'click')
+          )
+            continue
           const normalizedRaw = !frame.isMainFrame
             ? applyIframePrefixToPickedPayload(
                 ev.payload,
@@ -388,7 +415,7 @@ export class EmbeddedBrowserInspector {
     }
   }
 
-  async setPickerActive(enabled: boolean): Promise<void> {
+  async setPickerActive(enabled: boolean, workflowOrigin?: string): Promise<void> {
     const tab = this.getActiveTab()
     if (!tab || tab.webContents.isDestroyed()) {
       this.pickerActive = false
@@ -397,6 +424,7 @@ export class EmbeddedBrowserInspector {
       return
     }
     if (enabled) {
+      this.workflowOrigin = workflowOrigin
       if (!this.allowed(tab, tab.webContents.getURL())) throw new Error('请返回本站再拾取')
       if (this.recordingActive) {
         this.recordingActive = false
@@ -418,7 +446,7 @@ export class EmbeddedBrowserInspector {
     }
   }
 
-  async setRecordingActive(enabled: boolean): Promise<void> {
+  async setRecordingActive(enabled: boolean, workflowOrigin?: string): Promise<void> {
     const tab = this.getActiveTab()
     if (!tab || tab.webContents.isDestroyed()) {
       this.recordingActive = false
@@ -427,6 +455,7 @@ export class EmbeddedBrowserInspector {
       return
     }
     if (enabled) {
+      this.workflowOrigin = workflowOrigin
       const start = tab.recordOrigin
         ? lessonUrl(tab.webContents.getURL(), tab.recordOrigin)
         : undefined
@@ -440,7 +469,11 @@ export class EmbeddedBrowserInspector {
       if (this.recordingOwner !== tab.webContents) this.recordedSteps = []
       if (!this.recordedSteps.length) this.recordingStartUrl = start
       this.recordingOwner = tab.webContents
-      await this.runOnAllFrames(tab.webContents, buildRecorderScript(!!tab.recordOrigin), tab)
+      await this.runOnAllFrames(
+        tab.webContents,
+        buildRecorderScript(!!tab.recordOrigin || !!this.workflowOrigin),
+        tab
+      )
       this.updatePoller()
       this.onStateChanged()
     } else {
@@ -462,6 +495,7 @@ export class EmbeddedBrowserInspector {
       clearInterval(this.interactivePollTimer)
       this.interactivePollTimer = null
     }
+    this.workflowOrigin = undefined
     this.pickerActive = false
     this.recordingActive = false
     if (clearSteps) {

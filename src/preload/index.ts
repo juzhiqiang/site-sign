@@ -3,6 +3,10 @@ import { IPC_CHANNELS, type SiteSignApi } from '../shared/ipc'
 import type { LiveProgressEvent } from '../shared/types'
 
 const api: SiteSignApi = {
+  confirmWorkflowRedirect: (tabId, origin) =>
+    ipcRenderer.invoke(IPC_CHANNELS.CONFIRM_WORKFLOW_REDIRECT, tabId, origin),
+  startWorkflowCapture: (tabId, kind) =>
+    ipcRenderer.invoke(IPC_CHANNELS.START_WORKFLOW_CAPTURE, tabId, kind),
   saveWorkflows: (tabId, set) => ipcRenderer.invoke(IPC_CHANNELS.SAVE_WORKFLOWS, tabId, set),
   runSavedWorkflow: (tabId, flow) =>
     ipcRenderer.invoke(IPC_CHANNELS.RUN_WORKFLOW, tabId, null, { flow }),

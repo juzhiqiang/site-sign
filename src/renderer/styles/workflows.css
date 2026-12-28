@@ -315,3 +315,20 @@
     min-width: 76px;
   }
 }
+
+.wf-origin {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border-control);
+  color: var(--status-warn-fg);
+}
+.wf-origin span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wf-origin button {
+  flex-shrink: 0;
+}

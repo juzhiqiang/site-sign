@@ -631,6 +631,8 @@ export interface EmbeddedBrowserAutoLoginResult {
 }
 
 export interface EmbeddedBrowserState {
+  /** Confirmable, observed main-frame redirect. Only origins cross the bridge. */
+  workflowRedirect?: { from: string; to: string }
   open: boolean
   visible: boolean
   activeTabId?: string

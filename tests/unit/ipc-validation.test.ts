@@ -85,3 +85,19 @@ describe('IPC boundary', () => {
     ).toThrow()
   })
 })
+
+it('only accepts a workflow tab plus an origin or capture operation', () => {
+  const confirm = IPC_CHANNELS.CONFIRM_WORKFLOW_REDIRECT
+  expect(() => validateIpcArguments(confirm, ['tab', 'https://demo.test'])).not.toThrow()
+  for (const bad of [
+    'https://demo.test/login',
+    'https://user@demo.test',
+    'file:///tmp',
+    'javascript:1'
+  ]) {
+    expect(() => validateIpcArguments(confirm, ['tab', bad])).toThrow()
+  }
+  expect(() =>
+    validateIpcArguments(IPC_CHANNELS.START_WORKFLOW_CAPTURE, ['tab', 'bogus'])
+  ).toThrow()
+})

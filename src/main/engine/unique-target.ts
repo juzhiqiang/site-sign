@@ -1,3 +1,4 @@
+import { isWorkflowPage } from '../../shared/workflow-origin'
 import type { WebContents } from 'electron'
 import { parseIframeSelector, orderFramesForSelector } from '../../shared/selector-utils'
 import { DOM_ELEMENT_HELPER_JS, SHADOW_DOM_QUERY_HELPER_JS } from './dom-scripts'
@@ -35,14 +36,10 @@ export async function uniqueTarget(
 ) {
   const frames = getInteractableFrames(wc).filter((frame) => {
     if (!options.allowedOrigin) return true
-    try {
-      return (
-        new URL(frame.url).origin === options.allowedOrigin &&
-        new URL(wc.getURL()).origin === options.allowedOrigin
-      )
-    } catch {
-      return false
-    }
+    return (
+      isWorkflowPage(options.allowedOrigin, frame.url) &&
+      isWorkflowPage(options.allowedOrigin, wc.getURL())
+    )
   })
   const primary = parseIframeSelector(selector)
   const rules = [

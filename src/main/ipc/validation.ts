@@ -24,6 +24,19 @@ export function validateIpcArguments(channel: string, args: unknown[]): void {
   }
   const ids = (v: unknown): boolean => Array.isArray(v) && v.length <= 2000 && v.every(id)
   switch (channel) {
+    case IPC_CHANNELS.CONFIRM_WORKFLOW_REDIRECT:
+      if (
+        args.length !== 2 ||
+        !id(first) ||
+        typeof second !== 'string' ||
+        !isHttpOrHttpsUrl(second) ||
+        new URL(second).origin !== second
+      )
+        fail()
+      break
+    case IPC_CHANNELS.START_WORKFLOW_CAPTURE:
+      if (args.length !== 2 || !id(first) || (second !== 'picker' && second !== 'recording')) fail()
+      break
     case IPC_CHANNELS.SAVE_WORKFLOWS:
     case IPC_CHANNELS.RUN_WORKFLOW: {
       if (

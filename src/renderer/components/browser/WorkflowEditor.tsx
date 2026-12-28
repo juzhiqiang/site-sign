@@ -1,3 +1,9 @@
+import {
+  isWorkflowPage,
+  rebaseSiteUrl,
+  rebaseWorkflow,
+  workflowOriginError
+} from '../../../shared/workflow-origin'
 import { useRef, useState, useEffect, useEffectEvent, type ReactNode } from 'react'
 import {
   ArrowDown,
@@ -35,7 +41,6 @@ interface Props {
   browser: EmbeddedBrowserState
   site: SiteConfig
   sites: SiteConfig[]
-  pick: (enabled: boolean) => void
   record: (enabled: boolean) => void
   editRecording: (action: 'undo' | 'clear') => void
   busy: boolean
@@ -75,7 +80,6 @@ export function WorkflowEditor({
   site,
   sites,
   browser,
-  pick,
   record,
   editRecording,
   busy,
@@ -108,15 +112,13 @@ export function WorkflowEditor({
   const selected = list[index]
   const picking = !!browser.pickerActive
   const locked = picking || busy || testing || saving
-  const currentUrl = (() => {
-    try {
-      const url = new URL(browser.url)
-      if (url.origin === new URL(site.siteUrl).origin) return url.pathname
-    } catch {
-      return '/'
-    }
-    return '/'
-  })()
+  const mismatch = workflowOriginError(site.siteUrl, browser.url)
+  const redirect = browser.workflowRedirect
+  const canUpdate =
+    redirect &&
+    redirect.from === new URL(site.siteUrl).origin &&
+    isWorkflowPage(redirect.to, browser.url)
+  const currentUrl = mismatch ? '/' : new URL(browser.url).pathname
   const reset = () => {
     notify('')
     setTrace([])
@@ -174,7 +176,10 @@ export function WorkflowEditor({
   }
   const beginPick = (id?: string) => {
     pending.current = { revision: browser.pickRevision ?? 0, id }
-    pick(true)
+    void window.siteSignApi.startWorkflowCapture(tab, 'picker').catch((e) => {
+      pending.current = undefined
+      error(e)
+    })
   }
   const applyPick = useEffectEvent(() => {
     const request = pending.current
@@ -232,6 +237,34 @@ export function WorkflowEditor({
         ? e.message.replace(/^Error invoking remote method .*?Error: /, '')
         : '操作失败'
     )
+  }
+  const updateOrigin = async () => {
+    if (!redirect || !canUpdate) return
+    reset()
+    setSaving(true)
+    try {
+      if (!(await window.siteSignApi.confirmWorkflowRedirect(tab, redirect.to))) {
+        notify('未更改站点地址')
+        return
+      }
+      const newUrl = rebaseSiteUrl(site.siteUrl, site.siteUrl, redirect.to)
+      for (const id of [undefined, ...(site.accounts ?? []).map((a) => a.id)]) {
+        const ownerKey = JSON.stringify([site.id, id])
+        const oldKey = JSON.stringify([ownerKey, site.siteUrl])
+        const draft = drafts.get(oldKey)
+        if (!draft) continue
+        onDraft(
+          JSON.stringify([ownerKey, newUrl]),
+          rebaseWorkflow(draft, site.siteUrl, redirect.to)
+        )
+        onDraft(oldKey)
+      }
+      notify('站点地址已更新，流程已保留。请核对页面后重新测试')
+    } catch (e) {
+      error(e)
+    } finally {
+      setSaving(false)
+    }
   }
   const save = async () => {
     reset()
@@ -349,11 +382,42 @@ export function WorkflowEditor({
           保存流程
         </button>
       </div>
+      {mismatch && !browser.loading && (
+        <div className="wf-origin" role="status">
+          <span>
+            {canUpdate ? '检测到站点重定向。' : ''}
+            {mismatch}
+          </span>
+          {canUpdate && !browser.loadError && (
+            <button
+              type="button"
+              className="btn-primary"
+              data-testid="workflow-update-origin"
+              disabled={locked || browser.recordingActive}
+              onClick={() => void updateOrigin()}
+            >
+              更新站点地址
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn-secondary"
+            data-testid="workflow-return-site"
+            disabled={locked || browser.recordingActive}
+            onClick={() => {
+              reset()
+              void window.siteSignApi.navigateEmbeddedBrowser(site.siteUrl).catch(error)
+            }}
+          >
+            返回配置站点
+          </button>
+        </div>
+      )}
       <div className="wf-tools">
         <button
           type="button"
           className="btn-secondary"
-          disabled={locked || browser.loading}
+          disabled={locked || browser.loading || !!mismatch}
           data-testid="workflow-pick"
           onClick={() => beginPick()}
         >
@@ -362,9 +426,12 @@ export function WorkflowEditor({
         <button
           type="button"
           className="btn-secondary"
-          disabled={locked || browser.loading}
+          disabled={locked || (!browser.recordingActive && (browser.loading || !!mismatch))}
           data-testid="workflow-record"
-          onClick={() => record(!browser.recordingActive)}
+          onClick={() => {
+            if (browser.recordingActive) record(false)
+            else void window.siteSignApi.startWorkflowCapture(tab, 'recording').catch(error)
+          }}
         >
           <span>{browser.recordingActive ? '停止录制' : '录制操作'}</span>
         </button>
@@ -522,7 +589,7 @@ export function WorkflowEditor({
             patch={(step) => update(list.map((s) => (s.id === step.id ? step : s)))}
             move={move}
             remove={remove}
-            repick={() => beginPick(selected.id)}
+            repick={mismatch || browser.loading ? undefined : () => beginPick(selected.id)}
           />
         </fieldset>
       </div>

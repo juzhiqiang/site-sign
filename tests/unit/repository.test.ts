@@ -26,6 +26,71 @@ afterEach(() => {
 })
 
 describe('AppRepository', () => {
+  it('moves only old-origin addresses with the complete account workflows and resources', () => {
+    const dir = makeTempDir()
+    const repo = new AppRepository(dir, mockCipher)
+    const old = 'https://img.demo.test'
+    const site = repo.upsertSite({
+      name: '旧站',
+      siteUrl: old + '/',
+      loginUrl: 'https://login.demo.test/sso',
+      checkinUrl: old + '/daily?lang=zh#today',
+      authType: 'manual',
+      enabled: true,
+      loginRule: { preLoginSteps: [{ type: 'goto', url: old + '/start' }] },
+      checkinRule: {
+        mode: 'manual',
+        successKeywords: [],
+        alreadySignedKeywords: [],
+        statusQuery: { url: old + '/status', jsonPath: 'ok', equals: true }
+      },
+      verify: { enabled: true, mode: 'fetch_json', url: old + '/balance', jsonPath: 'amount' },
+      steps: [
+        { type: 'goto', url: old + '/panel' },
+        { type: 'fetch', url: old + '/submit', method: 'POST' }
+      ],
+      accounts: ['a', 'b'].map((id) => ({
+        id,
+        label: id,
+        enabled: true,
+        authType: 'password',
+        username: id,
+        password: 'local-only'
+      }))
+    })
+    for (const id of ['a', 'b']) {
+      repo.saveWorkflows(site.id, id, {
+        mode: 'custom',
+        login: [],
+        balance: [],
+        checkin: [
+          { id: 'go', name: id, action: 'goto', url: old + '/daily' },
+          { id: 'relative', name: id, action: 'goto', url: '/relative' },
+          { id: 'ok', name: id, action: 'signed', selector: '#done', text: '已签到' }
+        ]
+      })
+    }
+    repo.editResource(site.id, 'a', { amount: 12 })
+    expect(() => repo.updateWorkflowOrigin(site.id, 'https://demo.test.fake')).toThrow()
+    const updated = repo.updateWorkflowOrigin(site.id, 'https://demo.test')
+    expect(updated.siteUrl).toBe('https://demo.test/')
+    expect(updated.verify?.url).toBe('https://demo.test/balance')
+    expect(updated.checkinRule.statusQuery?.url).toBe('https://demo.test/status')
+    expect(updated.loginRule.preLoginSteps?.[0]).toMatchObject({ url: 'https://demo.test/start' })
+    expect(updated.steps?.[1]).toMatchObject({ url: 'https://demo.test/submit' })
+    expect(updated.loginUrl).toBe('https://login.demo.test/sso')
+    expect(updated.checkinUrl).toBe('https://demo.test/daily?lang=zh#today')
+    expect(JSON.stringify(updated)).not.toContain('encryptedPassword')
+    const reloaded = new AppRepository(dir, mockCipher)
+    const accounts = reloaded.getSitesForRenderer()[0].accounts!
+    expect(accounts[0].resource?.observation?.value).toBe(12)
+    for (const a of accounts) {
+      expect(a.workflows?.checkin[0]).toMatchObject({ name: a.id, url: 'https://demo.test/daily' })
+      expect(a.workflows?.checkin[1].url).toBe('/relative')
+      expect(a.hasPassword).toBe(true)
+    }
+  })
+
   it('persists independent local workflows and includes custom manual accounts in scheduling', async () => {
     const { isSiteAutoCompletedToday, hasAutoCheckinTarget, formatLedgerKey } =
       await import('../../src/shared/site-utils')

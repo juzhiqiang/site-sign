@@ -968,7 +968,6 @@ export function EmbeddedBrowserView({
             site={currentSite}
             sites={sites}
             busy={busy}
-            pick={onTogglePicker}
             record={onToggleRecording}
             editRecording={onEditRecording}
           >

@@ -6,7 +6,7 @@ import { balanceQuery } from '../../shared/resources'
 import { getPartitionForSite } from '../../shared/session-utils'
 import { getConfiguredBrowserSession } from '../session/browser-session'
 import { readBalanceDirectHttp } from '../engine/balance-verifier'
-import { app, ipcMain } from 'electron'
+import { app, dialog, ipcMain } from 'electron'
 import { formatLocalDate, getNextScheduledTime } from '../../shared/date'
 import { IPC_CHANNELS } from '../../shared/ipc'
 import { formatLedgerKey } from '../../shared/site-utils'
@@ -514,10 +514,46 @@ export function registerIpcHandlers(deps: {
 
   const workflowContext = (tabId: string) => {
     const { siteId } = embeddedBrowser.getState()
-    const site = siteId && repo.getSiteByIdRaw(siteId)
+    const site = siteId && repo.getSitesReadonly().find((s) => s.id === siteId)
     if (!site) throw Error('请先选择站点')
     return { site, ...embeddedBrowser.workflowTarget(site, tabId) }
   }
+  handle(
+    IPC_CHANNELS.START_WORKFLOW_CAPTURE,
+    async (_e, tabId: string, kind: 'picker' | 'recording') => {
+      const { site } = workflowContext(tabId)
+      await embeddedBrowser.startWorkflowCapture(site, tabId, kind)
+    }
+  )
+  handle(IPC_CHANNELS.CONFIRM_WORKFLOW_REDIRECT, async (_e, tabId: string, origin: string) => {
+    const main = deps.getMainWindow()
+    if (!main || orchestrator.isRunning()) throw Error('请等待当前执行结束')
+    const { site } = workflowContext(tabId)
+    const observed = embeddedBrowser.confirmedRedirectTarget(site, tabId, origin)
+    const choice = await dialog.showMessageBox(main, {
+      type: 'warning',
+      title: '确认站点地址',
+      message: '将此站点的所有账号迁移到新地址？',
+      detail: `原地址  ${observed.from}\n新地址  ${observed.to}\n\n将更新同源的首页、登录、签到、流程和查询地址。原有账号登录和接口请求将可在新地址执行。请确认这是你信任的站点。更新不会自动签到。`,
+      buttons: ['取消', '确认更新'],
+      cancelId: 0,
+      defaultId: 0,
+      noLink: true
+    })
+    if (choice.response !== 1) return false
+    const current = workflowContext(tabId).site
+    if (
+      orchestrator.isRunning() ||
+      current !== site ||
+      embeddedBrowser.confirmedRedirectTarget(current, tabId, origin) !== observed
+    )
+      throw Error('页面或配置已变化，请重新检查')
+    const changedSite = repo.updateWorkflowOrigin(site.id, origin)
+    embeddedBrowser.applyWorkflowOrigin(changedSite)
+    emit({ type: 'state', changedSite })
+    onTrayRefresh()
+    return true
+  })
   handle(IPC_CHANNELS.SAVE_WORKFLOWS, (_e, tabId: string, set: WorkflowSet) => {
     if (orchestrator.isRunning()) throw Error('请等待当前执行结束')
     const { site, account } = workflowContext(tabId)

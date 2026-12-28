@@ -25,6 +25,8 @@ import type {
 } from './types'
 
 export const IPC_CHANNELS = {
+  CONFIRM_WORKFLOW_REDIRECT: 'sitesign:confirm-workflow-redirect',
+  START_WORKFLOW_CAPTURE: 'sitesign:start-workflow-capture',
   SAVE_WORKFLOWS: 'sitesign:save-workflows',
   RUN_WORKFLOW: 'sitesign:run-workflow',
   GET_SNAPSHOT: 'sitesign:get-snapshot',
@@ -93,6 +95,8 @@ export const IPC_CHANNELS = {
 } as const
 
 export interface SiteSignApi {
+  confirmWorkflowRedirect(tabId: string, origin: string): Promise<boolean>
+  startWorkflowCapture(tabId: string, kind: 'picker' | 'recording'): Promise<void>
   saveWorkflows(tabId: string, workflows: WorkflowSet): Promise<void>
   runSavedWorkflow(tabId: string, flow: 'login' | 'balance'): Promise<WorkflowReport>
   testWorkflow(tabId: string, workflows: WorkflowSet, run: WorkflowRun): Promise<WorkflowReport>

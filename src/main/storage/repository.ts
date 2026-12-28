@@ -1,3 +1,8 @@
+import {
+  canUpdateWorkflowOrigin,
+  rebaseSiteUrl,
+  rebaseWorkflow
+} from '../../shared/workflow-origin'
 import crypto from 'crypto'
 import { lessonUrl } from '../../shared/guided'
 import { validateWorkflows, type WorkflowSet } from '../../shared/workflows'
@@ -367,6 +372,42 @@ export class AppRepository {
       createdAt: existing?.createdAt ?? now,
       updatedAt: now
     }
+  }
+
+  updateWorkflowOrigin(siteId: string, origin: string): SiteConfig {
+    const index = this.sites.findIndex((s) => s.id === siteId)
+    const site = this.sites[index]
+    if (!site || !canUpdateWorkflowOrigin(site.siteUrl, origin)) throw Error('站点地址变更无效')
+    // A normal upsert intentionally clears workflows on a URL change. This path
+    // preserves the original record and commits all owners in one atomic write.
+    const next = structuredClone(site)
+    const move = (raw: string) => rebaseSiteUrl(raw, site.siteUrl, origin)
+    next.siteUrl = move(site.siteUrl)
+    if (new URL(next.siteUrl).origin !== origin) throw Error('站点地址格式无效')
+    if (next.loginUrl) next.loginUrl = move(next.loginUrl)
+    if (next.rules?.logoutUrl) next.rules.logoutUrl = move(next.rules.logoutUrl)
+    for (const step of next.loginRule.preLoginSteps ?? []) {
+      if (step.type === 'goto') step.url = move(step.url)
+    }
+    for (const config of [next, next.previousRule]) {
+      if (!config) continue
+      if (config.checkinUrl) config.checkinUrl = move(config.checkinUrl)
+      if (config.verify?.url) config.verify.url = move(config.verify.url)
+      const rule = config.checkinRule
+      if (rule.fetchUrl) rule.fetchUrl = move(rule.fetchUrl)
+      if (rule.statusQuery) rule.statusQuery.url = move(rule.statusQuery.url)
+      for (const step of config.steps ?? []) {
+        if (step.type === 'goto' || step.type === 'fetch') step.url = move(step.url)
+      }
+    }
+    for (const owner of [next, ...(next.accounts ?? [])]) {
+      if (!owner.workflows) continue
+      owner.workflows = rebaseWorkflow(owner.workflows, site.siteUrl, origin)
+      validateWorkflows(owner.workflows, next.siteUrl)
+    }
+    next.updatedAt = new Date().toISOString()
+    if (!isStoredSites([next])) throw Error('更新后的站点配置无效，未保存更改')
+    return this.commitSiteRecord(next, index)
   }
 
   saveWorkflows(siteId: string, accountId: string | undefined, input: WorkflowSet): SiteConfig {

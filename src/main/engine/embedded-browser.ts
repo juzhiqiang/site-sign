@@ -1,3 +1,8 @@
+import {
+  canUpdateWorkflowOrigin,
+  isWorkflowPage,
+  workflowOriginError
+} from '../../shared/workflow-origin'
 import { readDomBalance } from './balance-verifier'
 import { uniqueTarget } from './unique-target'
 import {
@@ -59,6 +64,8 @@ import {
 } from '../utils/external-protocol'
 
 interface EmbeddedTabRuntime {
+  workflowRedirect?: EmbeddedBrowserState['workflowRedirect']
+  entry: Pick<SiteConfig, 'siteUrl' | 'checkinUrl'>
   pickRevision?: number
   recordOrigin?: string
   tabId: string
@@ -140,6 +147,48 @@ export class EmbeddedBrowserManager {
     }
     guard()
     return { wc, account, guard }
+  }
+
+  async startWorkflowCapture(site: SiteConfig, tabId: string, kind: 'picker' | 'recording') {
+    const { wc } = this.workflowTarget(site, tabId)
+    this.assertWorkflowVisible(tabId)
+    if (wc.isLoadingMainFrame()) throw Error('请等待页面加载完成')
+    const error = workflowOriginError(site.siteUrl, wc.getURL())
+    if (error) throw Error(error)
+    const origin = new URL(site.siteUrl).origin
+    if (kind === 'picker') await this.inspector.setPickerActive(true, origin)
+    else await this.inspector.setRecordingActive(true, origin)
+  }
+
+  confirmedRedirectTarget(site: SiteConfig, tabId: string, origin: string) {
+    const { wc } = this.workflowTarget(site, tabId)
+    this.assertWorkflowVisible(tabId)
+    const tab = this.getActiveTab()!
+    const observed = tab.workflowRedirect
+    if (
+      !observed ||
+      observed.from !== new URL(site.siteUrl).origin ||
+      observed.to !== origin ||
+      tab.entry.siteUrl !== site.siteUrl ||
+      tab.entry.checkinUrl !== site.checkinUrl ||
+      wc.isLoadingMainFrame() ||
+      tab.loadError ||
+      !isWorkflowPage(origin, wc.getURL())
+    ) {
+      throw Error('跳转页面已变化，请返回配置站点重新检查')
+    }
+    return observed
+  }
+
+  applyWorkflowOrigin(site: SiteConfig) {
+    for (const tab of this.tabs.values()) {
+      if (tab.siteId !== site.id) continue
+      tab.entry = { siteUrl: site.siteUrl, checkinUrl: site.checkinUrl }
+      tab.recordOrigin = site.authType === 'session' ? new URL(site.siteUrl).origin : undefined
+      tab.workflowRedirect = undefined
+      tab.lastPicked = undefined
+    }
+    this.emitState()
   }
 
   async readPickedBalance(site: SiteConfig, tabId: string, revision: number, selector: string) {
@@ -301,6 +350,7 @@ export class EmbeddedBrowserManager {
       accountId: active.accountId,
       accountLabel: active.accountLabel,
       partition: active.partition,
+      workflowRedirect: active.workflowRedirect,
       url: active.url,
       title: active.title,
       loading: active.loading,
@@ -478,6 +528,7 @@ export class EmbeddedBrowserManager {
     })
 
     const tab: EmbeddedTabRuntime = {
+      entry: { siteUrl: params.site.siteUrl, checkinUrl: params.site.checkinUrl },
       tabId: params.tabId,
       siteId: params.site.id,
       recordOrigin:
@@ -593,12 +644,52 @@ export class EmbeddedBrowserManager {
       this.syncTabNavState(tab)
     })
 
-    wc.on('did-navigate', () => {
+    // Only a completed HTTP redirect from an exact entry URL may be proposed.
+    // A link click, OAuth window, iframe, or address bar navigation alone is not evidence.
+    let entry: EmbeddedTabRuntime['entry'] | undefined
+    let start: URL | undefined
+    let landing: string | undefined
+    wc.on('did-start-navigation', (event) => {
+      if (!event.isMainFrame || event.isSameDocument) return
+      tab.workflowRedirect = undefined
+      landing = undefined
+      entry = tab.entry
+      start = [entry.siteUrl, entry.checkinUrl]
+        .filter((u): u is string => !!u && isWorkflowPage(tab.entry.siteUrl, u))
+        .map((u) => new URL(u))
+        .find((u) => u.href === event.url)
+    })
+    wc.on('did-redirect-navigation', (event) => {
+      if (!event.isMainFrame || !start) return
+      const url = URL.parse(event.url)
+      if (
+        !url ||
+        url.username ||
+        url.password ||
+        url.pathname !== start.pathname ||
+        (url.search && url.search !== start.search) ||
+        (url.origin !== start.origin && !canUpdateWorkflowOrigin(start.href, url.origin))
+      ) {
+        start = undefined
+        landing = undefined
+        return
+      }
+      landing = url.href
+    })
+    wc.on('did-navigate', (_event, url, status) => {
+      if (entry === tab.entry && start && landing === url && status >= 200 && status < 300) {
+        const to = new URL(url).origin
+        if (canUpdateWorkflowOrigin(start.href, to))
+          tab.workflowRedirect = { from: start.origin, to }
+      }
+      start = undefined
+      landing = undefined
       tab.loadError = undefined
       this.syncTabNavState(tab)
     })
 
-    wc.on('did-navigate-in-page', () => {
+    wc.on('did-navigate-in-page', (_event, _url, isMainFrame) => {
+      if (isMainFrame) tab.workflowRedirect = undefined
       this.syncTabNavState(tab)
     })
 
@@ -725,6 +816,10 @@ export class EmbeddedBrowserManager {
       })
       void tab.view.webContents.loadURL(targetUrl).catch(() => {})
     } else if (tab) {
+      if (tab.entry.siteUrl !== site.siteUrl || tab.entry.checkinUrl !== site.checkinUrl) {
+        tab.workflowRedirect = undefined
+        tab.entry = { siteUrl: site.siteUrl, checkinUrl: site.checkinUrl }
+      }
       tab.siteName = site.name
       tab.recordOrigin = site.authType === 'session' ? new URL(site.siteUrl).origin : undefined
       tab.accountLabel = accountLabel

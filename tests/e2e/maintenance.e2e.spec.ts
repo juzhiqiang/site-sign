@@ -678,6 +678,165 @@ test.describe('Maintenance and IPC boundaries', () => {
     }
   })
 
+  test('workflow redirect needs a real navigation and confirmation before capture and execution', async () => {
+    let submitted = 0
+    let from = ''
+    const target = http.createServer((req, res) => {
+      if (req.url === '/collect') submitted++
+      res.setHeader('content-type', 'text/html; charset=utf-8')
+      res.end(
+        `<button id="checkinBtn" onclick="fetch('/collect').then(()=>this.innerText='今日已签到')">签到</button><iframe src="${from}/frame"></iframe>`
+      )
+    })
+    await new Promise<void>((resolve) => target.listen(0, '127.0.0.1', resolve))
+    const to = 'http://127.0.0.1:' + (target.address() as AddressInfo).port
+    const source = http.createServer((req, res) => {
+      if (req.url === '/frame') {
+        res.end('<button id="checkinBtn">other</button>')
+        return
+      }
+      res.writeHead(302, { Location: to + '/' })
+      res.end()
+    })
+    await new Promise<void>((resolve) => source.listen(0, '127.0.0.1', resolve))
+    from = 'http://127.0.0.1:' + (source.address() as AddressInfo).port
+    try {
+      const id = await page.evaluate(async (url) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        const site = await api.upsertSite({
+          name: '跳转测试',
+          siteUrl: url + '/',
+          checkinUrl: url + '/',
+          loginUrl: url + '/login',
+          authType: 'manual',
+          enabled: true,
+          loginRule: {},
+          checkinRule: { mode: 'manual', successKeywords: [], alreadySignedKeywords: [] }
+        })
+        return site.id
+      }, from)
+      const snapshot = () =>
+        page.evaluate(() =>
+          (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi.getSnapshot()
+        )
+      await page.reload()
+      await page.getByTestId('tab-resources').click()
+      await page
+        .getByTestId('resource-' + id)
+        .getByText('打开')
+        .click()
+      await page.getByTestId('workflow-toggle').click()
+      await expect.poll(async () => (await snapshot()).embeddedBrowser.url).toBe(to + '/')
+      const tab = (await snapshot()).embeddedBrowser.activeTabId!
+      await page.evaluate(async (tabId) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        const selector = '#checkinBtn'
+        await api.saveWorkflows(tabId, {
+          mode: 'custom',
+          login: [],
+          balance: [],
+          checkin: [
+            {
+              id: 'check',
+              name: '检查是否已经签到',
+              action: 'branch',
+              selector,
+              text: '已签到',
+              to: 'done',
+              otherwise: 'submit',
+              timeout: 200
+            },
+            { id: 'done', name: '已签', action: 'signed', selector, text: '已签到' },
+            { id: 'submit', name: '签到', action: 'submit', selector },
+            { id: 'success', name: '确认', action: 'success', selector, text: '今日已签到' }
+          ]
+        })
+      }, tab)
+      await page.getByLabel('步骤名称').fill('保留草稿')
+      await page.getByTestId('workflow-one').click()
+      const output = page.getByTestId('workflow-output')
+      await expect(output).toContainText('配置站点 ' + from + '，当前页面 ' + to, { timeout: 3000 })
+      await expect(page.getByTestId('workflow-pick')).toBeDisabled()
+      await expect(page.getByTestId('workflow-record')).toBeDisabled()
+      await expect(page.getByRole('button', { name: '重新标记' })).toBeDisabled()
+      await expect(
+        page.evaluate(
+          (t) =>
+            (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi.startWorkflowCapture(
+              t,
+              'picker'
+            ),
+          tab
+        )
+      ).rejects.toThrow('配置站点')
+      const update = page.getByTestId('workflow-update-origin')
+      const decide = (response: number) =>
+        app.evaluate(({ dialog }, answer) => {
+          dialog.showMessageBox = async () => ({ response: answer, checkboxChecked: false })
+        }, response)
+      await decide(0)
+      await update.click()
+      await expect(output).toContainText('未更改站点地址')
+      expect((await snapshot()).sites[0].siteUrl).toBe(from + '/')
+      await page.evaluate(
+        (url) =>
+          (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi.navigateEmbeddedBrowser(
+            url
+          ),
+        to + '/other'
+      )
+      await expect.poll(async () => (await snapshot()).embeddedBrowser.url).toBe(to + '/other')
+      await expect(update).toHaveCount(0)
+      await page.getByTestId('workflow-return-site').click()
+      await expect(update).toBeVisible()
+      const warning = page.locator('.wf-origin')
+      await expect(warning).toContainText('检测到站点重定向')
+      expect(await warning.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+      await app.evaluate(({ dialog, webContents }, origin) => {
+        dialog.showMessageBox = async () => {
+          const wc = webContents.getAllWebContents().find((w) => w.getURL() === origin + '/')!
+          await wc.loadURL(origin + '/moved')
+          return { response: 1, checkboxChecked: false }
+        }
+      }, to)
+      await update.click()
+      await expect(output).toContainText('变化')
+      expect((await snapshot()).sites[0].siteUrl).toBe(from + '/')
+      await page.getByTestId('workflow-return-site').click()
+      await expect(update).toBeVisible()
+      await decide(1)
+      await update.click()
+      await expect.poll(async () => (await snapshot()).sites[0].siteUrl).toBe(to + '/')
+      await expect(page.getByLabel('步骤名称')).toHaveValue('保留草稿')
+      await expect(page.getByTestId('workflow-pick')).toBeEnabled()
+      await page.getByRole('button', { name: '重新标记' }).click()
+      await expect.poll(async () => (await snapshot()).embeddedBrowser.pickerActive).toBe(true)
+      const foreignHasPicker = await app.evaluate(async ({ webContents }, origin) => {
+        const wc = webContents.getAllWebContents().find((w) => w.getURL() === origin + '/')!
+        const frame = wc.mainFrame.frames.find((f) => f.url.endsWith('/frame'))!
+        const active = await frame.executeJavaScript(
+          '!!document.querySelector("#__sitesign_picker_overlay")'
+        )
+        await wc.executeJavaScript('document.querySelector("#checkinBtn").click()')
+        return active
+      }, to)
+      expect(foreignHasPicker).toBe(false)
+      await expect(output).toContainText('已标记')
+      await page.getByTestId('workflow-one').click()
+      await expect(output).toContainText('不满足')
+      expect(submitted).toBe(0)
+      await page.evaluate(() =>
+        (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi.runAll()
+      )
+      await expect.poll(async () => (await snapshot()).dailyStatus[id]?.status).toBe('success')
+      expect(submitted).toBe(1)
+      expect((await snapshot()).sites[0].loginUrl).toBe(to + '/login')
+    } finally {
+      source.close()
+      target.close()
+    }
+  })
+
   test('account workflow editor marks without clicking, debugs, copies and runs the chosen account', async () => {
     let submitted = 0
     const server = http.createServer((req, res) => {

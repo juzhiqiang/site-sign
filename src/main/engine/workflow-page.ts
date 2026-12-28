@@ -1,3 +1,4 @@
+import { isWorkflowPage, workflowOriginError } from '../../shared/workflow-origin'
 import type { WebContents } from 'electron'
 import { resolveSameOriginHttpUrl } from '../../shared/site-utils'
 import { orderFramesForSelector, parseIframeSelector } from '../../shared/selector-utils'
@@ -80,13 +81,15 @@ export function workflowPage(ctx: PageContext): WorkflowPort['perform'] {
     const timeout = s.timeout ?? (s.action === 'manual' ? 120000 : 6000)
     const checkPage = () => {
       guard()
-      if (!resolveSameOriginHttpUrl(wc.getURL(), siteUrl)) throw Error('请返回本站后再执行')
+      const error = workflowOriginError(siteUrl, wc.getURL())
+      if (error) throw Error(error)
     }
     if (s.action === 'wait') {
       await sleep(s.ms!, signal)
       return {}
     }
     if (s.action === 'goto' || s.action === 'refresh') {
+      if (s.action === 'refresh') checkPage()
       const url = resolveSameOriginHttpUrl(s.action === 'refresh' ? wc.getURL() : s.url!, siteUrl)
       if (!url) throw Error('仅允许本站地址')
       beforeDispatch()
@@ -103,6 +106,7 @@ export function workflowPage(ctx: PageContext): WorkflowPort['perform'] {
       } catch {
         throw Error('页面加载失败或超时')
       }
+      checkPage()
       return {}
     }
     if (s.action === 'manual') ctx.show?.()
@@ -119,7 +123,7 @@ export function workflowPage(ctx: PageContext): WorkflowPort['perform'] {
     )
     do {
       guard()
-      if (!wc.isLoadingMainFrame() && resolveSameOriginHttpUrl(wc.getURL(), siteUrl)) {
+      if (!wc.isLoadingMainFrame() && isWorkflowPage(siteUrl, wc.getURL())) {
         if (s.action === 'click' || s.action === 'submit') {
           let dispatched = false
           const result = await uniqueTarget(wc, s.selector, undefined, {
@@ -139,7 +143,7 @@ export function workflowPage(ctx: PageContext): WorkflowPort['perform'] {
           if (dispatched) throw Error('目标被遮挡或已变化')
         } else {
           const frames = orderFramesForSelector(
-            getInteractableFrames(wc).filter((f) => resolveSameOriginHttpUrl(f.url, siteUrl)),
+            getInteractableFrames(wc).filter((f) => isWorkflowPage(siteUrl, f.url)),
             parsed
           )
           const results = await Promise.all(
