@@ -5,6 +5,7 @@ import {
   workflowOriginError
 } from '../../../shared/workflow-origin'
 import { useRef, useState, useEffect, useEffectEvent, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import {
   ArrowDown,
   Check,
@@ -39,6 +40,7 @@ import { WorkflowCanvas } from './WorkflowCanvas'
 import '../../styles/workflows.css'
 
 interface Props {
+  syncStageBounds: () => void
   browser: EmbeddedBrowserState
   site: SiteConfig
   sites: SiteConfig[]
@@ -78,6 +80,7 @@ function sourceOptions(sites: SiteConfig[], current: string) {
   )
 }
 export function WorkflowEditor({
+  syncStageBounds,
   site,
   sites,
   browser,
@@ -140,6 +143,7 @@ export function WorkflowEditor({
       id: crypto.randomUUID(),
       name: '确认今天已签到',
       action: 'signed',
+      frameScope: 'exact',
       selector: '',
       text: '已签到'
     }
@@ -153,6 +157,7 @@ export function WorkflowEditor({
       id: crypto.randomUUID(),
       name: '检查是否已经签到',
       action: 'branch',
+      frameScope: 'exact',
       selector: '',
       text: '已签到',
       to: finish.id,
@@ -176,7 +181,14 @@ export function WorkflowEditor({
         (flow === 'checkin' ? '。实际领取操作请改为「提交签到」' : '')
     )
   }
+  const showPage = () => {
+    if (!diagram) return
+    // The canvas hides the native view. Publish its actual bounds before sending a page command.
+    flushSync(() => setDiagram(false))
+    syncStageBounds()
+  }
   const beginPick = (id?: string) => {
+    showPage()
     pending.current = { revision: browser.pickRevision ?? 0, id }
     void window.siteSignApi.startWorkflowCapture(tab, 'picker').catch((e) => {
       pending.current = undefined
@@ -194,7 +206,7 @@ export function WorkflowEditor({
         list.map((s) =>
           s.id === request.id ||
           (pickedStep?.action === 'branch' && s.id === pickedStep.to && s.action === 'signed')
-            ? { ...s, selector: p.selector }
+            ? { ...s, selector: p.selector, frameScope: 'exact' as const }
             : s
         )
       )
@@ -286,7 +298,18 @@ export function WorkflowEditor({
       setSaving(false)
     }
   }
+  const preview = async () => {
+    showPage()
+    reset()
+    try {
+      const summary = await window.siteSignApi.previewWorkflowTarget(tab, selected)
+      notify('步骤 ' + (index + 1) + ' · ' + selected.name + ' · ' + summary)
+    } catch (e) {
+      error(e)
+    }
+  }
   const test = async (mode: 'one' | 'from' | 'all') => {
+    showPage()
     reset()
     const stop = window.siteSignApi.onProgress((e) => {
       if (e.type === 'log' && e.siteId === site.id && e.log) {
@@ -304,6 +327,10 @@ export function WorkflowEditor({
         single: mode === 'one'
       })
       setTrace(r.trace)
+      if (r.failedAt) {
+        choose(r.failedAt.flow)
+        select(r.failedAt.id)
+      }
       setFailed(['failed', 'interrupted', 'unverified'].includes(r.status))
       notify(
         r.message +
@@ -439,7 +466,10 @@ export function WorkflowEditor({
           data-testid="workflow-record"
           onClick={() => {
             if (browser.recordingActive) record(false)
-            else void window.siteSignApi.startWorkflowCapture(tab, 'recording').catch(error)
+            else {
+              showPage()
+              void window.siteSignApi.startWorkflowCapture(tab, 'recording').catch(error)
+            }
           }}
         >
           <span>{browser.recordingActive ? '停止录制' : '录制操作'}</span>
@@ -624,6 +654,11 @@ export function WorkflowEditor({
             move={move}
             remove={remove}
             repick={mismatch || browser.loading ? undefined : () => beginPick(selected.id)}
+            preview={
+              mismatch || browser.loading || browser.recordingActive
+                ? undefined
+                : () => void preview()
+            }
           />
         </fieldset>
       </div>

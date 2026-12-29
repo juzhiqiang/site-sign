@@ -109,8 +109,8 @@ const querySelectorAllDeep = (sel, startRoot = document, option = true) => {
   }
   return results;
 };
-const deepElementFromPoint = (x, y) => {
-  let curRoot = document;
+const deepElementFromPoint = (x, y, startRoot = document) => {
+  let curRoot = startRoot;
   let hit = null;
   for (let depth = 0; depth < 8; depth += 1) {
     const next = curRoot && typeof curRoot.elementFromPoint === 'function'
@@ -125,6 +125,22 @@ const deepElementFromPoint = (x, y) => {
     }
   }
   return hit;
+};
+`
+
+// Traverse the live embedding chain. A cross-origin or detached ancestor cannot
+// provide a trustworthy scope, even if its descendant has a same-origin URL.
+export const WORKFLOW_FRAME_PATH_JS = `
+const workflowFramePath = () => {
+  const chain = [];
+  try {
+    for (let w = window; w !== w.top; w = w.parent) {
+      const owner = w.frameElement;
+      if (!owner || !owner.isConnected || w.parent.location.origin !== location.origin) return null;
+      chain.unshift({ owner, path: w.location.pathname, name: w.name });
+    }
+    return chain;
+  } catch { return null; }
 };
 `
 
@@ -192,5 +208,14 @@ const isElementInteractable = (el, strictMode = false) => {
     !el.disabled &&
     el.getAttribute('aria-disabled') !== 'true'
   );
+};
+const isStrictClickTarget = (el) => isElementInteractable(el, true) &&
+  !el.matches('input:not([type="submit"]):not([type="button"]),textarea,iframe,[contenteditable="true"]');
+const clickReady = (el) => {
+  if (!el.isConnected || !isStrictClickTarget(el)) return false;
+  const r = el.getBoundingClientRect();
+  let hit = deepElementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  while (hit && hit !== el) hit = hit.parentElement || hit.getRootNode().host;
+  return hit === el;
 };
 `

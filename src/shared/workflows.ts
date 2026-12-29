@@ -43,6 +43,8 @@ export interface WorkflowStep {
   action: WorkflowAction
   disabled?: boolean
   selector?: string
+  /** New picks are rooted at the main document. Unscoped legacy selectors may search subframes. */
+  frameScope?: 'exact'
   text?: string
   url?: string
   ms?: number
@@ -63,7 +65,8 @@ export function workflowStepsFromRecording(recorded: RecipeStep[]): WorkflowStep
         id: crypto.randomUUID(),
         name: step.text || '点击元素',
         action: 'click',
-        selector: step.selector
+        selector: step.selector,
+        frameScope: 'exact'
       })
     } else if (step.type === 'wait')
       result.push({
@@ -82,6 +85,7 @@ export interface WorkflowRun {
   single?: boolean
 }
 export interface WorkflowReport {
+  failedAt?: { flow: FlowName; id: string }
   status:
     | 'success'
     | 'already_signed'
@@ -103,6 +107,17 @@ export function hasTarget(action: WorkflowAction) {
 }
 export function checksText(action: WorkflowAction) {
   return ['visible', 'gone', 'manual', 'branch', 'success', 'signed'].includes(action)
+}
+export function requiresProofText(action: WorkflowAction) {
+  return action === 'success' || action === 'signed'
+}
+
+export function validateProofText(list: WorkflowStep[], flow: FlowName) {
+  const index = list.findIndex((s) => !s.disabled && requiresProofText(s.action) && !s.text?.trim())
+  if (index >= 0)
+    throw Error(
+      flowNames[flow] + '第 ' + (index + 1) + ' 步「' + list[index].name + '」请填写包含文字'
+    )
 }
 function token(v: unknown): v is string {
   return typeof v === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(v)
@@ -129,7 +144,7 @@ function validateStep(raw: unknown, base: string, where: string): asserts raw is
   if (raw.retries !== undefined && !integer(raw.retries, 0, 3))
     throw Error(where + ' 重试次数应为 0 至 3 的整数')
   const allowed = ['id', 'name', 'action', 'disabled', 'timeout', 'retries', 'to', 'position']
-  if (hasTarget(action)) allowed.push('selector')
+  if (hasTarget(action)) allowed.push('selector', 'frameScope')
   if (checksText(action) || action === 'fill' || action === 'select') allowed.push('text')
   if (action === 'branch') allowed.push('otherwise')
   if (action === 'goto') allowed.push('url')
@@ -138,6 +153,7 @@ function validateStep(raw: unknown, base: string, where: string): asserts raw is
   if (action === 'extract') allowed.push('variable')
   if (
     Object.keys(raw).some((k) => !allowed.includes(k)) ||
+    (raw.frameScope !== undefined && raw.frameScope !== 'exact') ||
     (raw.disabled !== undefined && typeof raw.disabled !== 'boolean') ||
     (raw.text !== undefined && (typeof raw.text !== 'string' || raw.text.length > 512)) ||
     (raw.position !== undefined &&
@@ -166,10 +182,16 @@ function validateStep(raw: unknown, base: string, where: string): asserts raw is
     throw Error(where + ' 变量名支持英文、数字、下划线和短横线')
 }
 
+export function validateWorkflowPreview(raw: unknown): asserts raw is WorkflowStep {
+  validateStep(raw, '', '检查目标')
+  if (!hasTarget(raw.action)) throw Error('请选择有网页目标的步骤')
+}
+
 export function validateWorkflows(
   value: unknown,
   base: string,
-  activating = true
+  activating = true,
+  mode: 'edit' | 'stored' = 'edit'
 ): asserts value is WorkflowSet {
   if (
     !isRecord(value) ||
@@ -198,6 +220,7 @@ export function validateWorkflows(
       }
     }
     validateFlowGraph(list, flow)
+    if (activating && mode === 'edit') validateProofText(list, flow)
   }
   const set = value as WorkflowSet
   const visit = (flow: FlowName, stack: FlowName[]) => {
@@ -253,7 +276,7 @@ export function validateFlowGraph(list: WorkflowStep[], flow: FlowName) {
 
 export function validStoredWorkflows(value: unknown, base: string) {
   try {
-    validateWorkflows(value, base)
+    validateWorkflows(value, base, true, 'stored')
     return true
   } catch {
     return false

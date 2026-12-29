@@ -167,6 +167,11 @@ export function EmbeddedBrowserView({
     highlightState && highlightState.key === highlightLookupKey ? highlightState.result : null
 
   // Sync native WebContentsView bounds with the stage DOM box
+  const syncStageBounds = useCallback(() => {
+    if (!stageNode) return
+    const { left: x, top: y, width, height } = stageNode.getBoundingClientRect()
+    onBoundsChange({ x, y, width, height })
+  }, [onBoundsChange, stageNode])
   useEffect(() => {
     const stage = stageNode
     if (!stage) return
@@ -174,15 +179,7 @@ export function EmbeddedBrowserView({
     let rafId = 0
     const syncBounds = (): void => {
       cancelAnimationFrame(rafId)
-      rafId = requestAnimationFrame(() => {
-        const rect = stage.getBoundingClientRect()
-        onBoundsChange({
-          x: rect.left,
-          y: rect.top,
-          width: rect.width,
-          height: rect.height
-        })
-      })
+      rafId = requestAnimationFrame(syncStageBounds)
     }
 
     syncBounds()
@@ -195,7 +192,7 @@ export function EmbeddedBrowserView({
       observer.disconnect()
       window.removeEventListener('resize', syncBounds)
     }
-  }, [onBoundsChange, stageNode])
+  }, [syncStageBounds, stageNode])
 
   // Focus find input whenever Ctrl+F or button opens the find bar
   useEffect(() => {
@@ -207,7 +204,7 @@ export function EmbeddedBrowserView({
 
   // Real-time highlight verification whenever picked element / alternative selector changes
   useEffect(() => {
-    if (!selectedSelector || browser.pickerActive || !browser.lastPicked) return
+    if (workflowOpen || !selectedSelector || browser.pickerActive || !browser.lastPicked) return
     let active = true
     const key = `${browser.activeTabId ?? ''}|${selectedSelector}`
     void onHighlightSelector(selectedSelector).then((res) => {
@@ -223,6 +220,7 @@ export function EmbeddedBrowserView({
     browser.lastPicked,
     browser.pickerActive,
     onHighlightSelector,
+    workflowOpen,
     selectedSelector
   ])
 
@@ -950,6 +948,7 @@ export function EmbeddedBrowserView({
         {workflowOpen && currentSite && !chooseAccount && browser.activeTabId ? (
           <WorkflowEditor
             key={browser.activeTabId}
+            syncStageBounds={syncStageBounds}
             drafts={drafts}
             onDraft={(key, value) =>
               setDrafts((prev) => {

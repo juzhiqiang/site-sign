@@ -88,7 +88,7 @@ describe('account-level batch and recovery', () => {
       mode: 'custom',
       login: [],
       balance: [],
-      checkin: [{ id: 'a', action: 'success', selector: '#ok', name: '确认结果' }]
+      checkin: [{ id: 'a', action: 'success', selector: '#ok', name: '确认结果', text: '成功' }]
     })
     const record = await orchestrator.runAll('scheduled')
     expect(execute.mock.calls.map(([ctx]) => ctx.account.id)).toEqual(['b'])
@@ -101,7 +101,7 @@ describe('account-level batch and recovery', () => {
       mode: 'custom',
       login: [],
       balance: [],
-      checkin: [{ id: 'ok', action: 'success', selector: '#ok', name: '确认' }]
+      checkin: [{ id: 'ok', action: 'success', selector: '#ok', name: '确认', text: '成功' }]
     })
     repo.setSiteDailyStatus({
       date: formatLocalDate(),

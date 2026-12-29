@@ -1,4 +1,10 @@
-import { validateWorkflows, type WorkflowSet, type WorkflowRun } from '../../shared/workflows'
+import {
+  validateWorkflows,
+  type WorkflowSet,
+  type WorkflowRun,
+  type WorkflowStep
+} from '../../shared/workflows'
+import { workflowTarget } from '../engine/workflow-targets'
 import { runWorkflow } from '../engine/workflow-runner'
 import { workflowPage } from '../engine/workflow-page'
 import { requiresReconciliation } from '../engine/retry-policy'
@@ -562,6 +568,15 @@ export function registerIpcHandlers(deps: {
     onTrayRefresh()
   })
   let debugging = false
+  handle(IPC_CHANNELS.PREVIEW_WORKFLOW_TARGET, async (_e, tabId: string, step: WorkflowStep) => {
+    if (debugging || orchestrator.isRunning()) throw Error('请等待当前执行结束')
+    const { site, wc, guard } = workflowContext(tabId)
+    embeddedBrowser.assertWorkflowVisible(tabId)
+    if (wc.isLoadingMainFrame()) throw Error('请等待页面加载完成')
+    const { summary } = await workflowTarget(wc, site.siteUrl, step).inspect(true)
+    guard()
+    return summary
+  })
   handle(
     IPC_CHANNELS.RUN_WORKFLOW,
     async (_e, tabId: string, draft: WorkflowSet | null, run: WorkflowRun) => {

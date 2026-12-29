@@ -678,6 +678,226 @@ test.describe('Maintenance and IPC boundaries', () => {
     }
   })
 
+  test('workflow targets filter status text, bind nested pages and never replay ambiguous submissions', async () => {
+    const server = http.createServer((req, res) => {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8')
+      const route = req.url?.split('?')[0]
+      if (route === '/outer' || route === '/second') {
+        res.end('<iframe src="/inner?token=PRIVATE_QUERY"></iframe>')
+      } else if (route === '/inner') {
+        res.end(`<div id="host"></div><script>
+          document.querySelector('#host').attachShadow({mode:'open'}).innerHTML='<button id="proof">已签到</button>'
+          document.querySelector('#host').shadowRoot.querySelector('button').onclick=()=>top.nestedCalls.push(parent.location.pathname)
+        </script>`)
+      } else if (route === '/other') {
+        res.end('<button id="check">已签到</button><button id="wrong">已签到</button>')
+      } else {
+        res.end(`<section><button>领取</button><button disabled>今日已签到</button><button hidden>已签到</button></section>
+          <button id="check">领取</button>
+          <div id="busy"><button>领取</button><button>领取</button></div>
+          <iframe src="/other"></iframe><iframe src="/outer"></iframe><iframe src="/second"></iframe>
+          <script>window.nestedCalls=[];window.calls=0;document.addEventListener('click',()=>window.calls++)</script>`)
+      }
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const url = 'http://127.0.0.1:' + (server.address() as AddressInfo).port + '/'
+      const id = await page.evaluate(async (siteUrl) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        return (
+          await api.upsertSite({
+            name: '目标诊断',
+            siteUrl,
+            enabled: true,
+            authType: 'manual',
+            loginRule: {},
+            checkinRule: { mode: 'manual', successKeywords: [], alreadySignedKeywords: [] }
+          })
+        ).id
+      }, url)
+      await page.reload()
+      await page.getByTestId('tab-resources').click()
+      await page
+        .getByTestId('resource-' + id)
+        .getByText('打开')
+        .click()
+      await page.getByTestId('workflow-toggle').click()
+      await expect(page.getByTestId('workflow-pick')).toBeEnabled()
+      const web = (code: string) =>
+        app.evaluate(
+          ({ webContents }, args) =>
+            webContents
+              .getAllWebContents()
+              .find((w) => w.getURL() === args.url)!
+              .executeJavaScript(args.code),
+          { url, code }
+        )
+      const run = (checkin: import('../../src/shared/workflows').WorkflowStep[]) =>
+        page.evaluate(async (steps) => {
+          const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+          const tab = (await api.getSnapshot()).embeddedBrowser.activeTabId!
+          return api.testWorkflow(
+            tab,
+            { mode: 'custom', login: [], balance: [], checkin: steps },
+            { flow: 'checkin' }
+          )
+        }, checkin)
+      const proof = {
+        id: 'status',
+        name: '今日已签',
+        action: 'signed' as const,
+        selector: 'section button',
+        text: '已签到',
+        timeout: 400
+      }
+      const click = {
+        id: 'click',
+        name: '点击',
+        action: 'click' as const,
+        selector: '#busy button',
+        timeout: 400
+      }
+      const branch = {
+        ...proof,
+        id: 'branch',
+        name: '判断',
+        action: 'branch' as const,
+        otherwise: null
+      }
+      expect.soft((await run([proof])).status).toBe('already_signed')
+      expect
+        .soft((await run([{ ...proof, selector: 'iframe[src*="/missing"] >>> #wrong' }])).status)
+        .toBe('failed')
+      expect
+        .soft((await run([{ ...proof, selector: 'iframe[src*="/other"] >>> #check' }])).status)
+        .toBe('already_signed')
+      await web(
+        "document.querySelector('#busy button').onclick=()=>{};setTimeout(()=>document.querySelector('#busy button:last-child').remove(),220)"
+      )
+      expect.soft((await run([{ ...click, timeout: 1200 }])).status).toBe('unverified')
+      expect.soft(await web('window.calls')).toBe(1)
+      await web("document.querySelector('section button').textContent='已签到'")
+      expect(
+        (
+          await run([
+            branch,
+            { ...proof, action: 'visible', id: 'wait' },
+            { ...proof, action: 'gone', id: 'gone', text: '领取' }
+          ])
+        ).status
+      ).toBe('unverified')
+      const conflict = await run([proof])
+      expect(conflict.message).toContain('目标不唯一')
+      expect(conflict.message).toContain('符合 2')
+      expect(conflict.message).toContain('主页面')
+      expect(conflict.message).not.toContain('PRIVATE_QUERY')
+      expect(
+        (await run([{ ...click, selector: proof.selector, action: 'balance' }])).message
+      ).toContain('目标不唯一')
+      const pick = async (code: string) => {
+        await page.getByTestId('workflow-pick').click()
+        await expect
+          .poll(() => web("Boolean(document.getElementById('__sitesign_picker_overlay'))"))
+          .toBe(true)
+        await web(code)
+        await expect(page.getByTestId('workflow-output')).toContainText('已标记')
+      }
+      await pick("document.querySelector('#check').click()")
+      const action = page.getByLabel('步骤操作')
+      await action.selectOption('signed')
+      await page.getByLabel('包含文字').fill('已签到')
+      await page.getByLabel('超时 (秒)').fill('0.4')
+      await page.getByTestId('workflow-one').click()
+      const output = page.getByTestId('workflow-output')
+      await expect(output).toContainText('等待超时')
+      await page.getByLabel('目标元素', { exact: true }).fill('section button')
+      await page.getByTestId('workflow-view-toggle').click()
+      await expect(page.getByTestId('workflow-diagram')).toBeVisible()
+      await page.getByTestId('workflow-preview').click()
+      await expect(output).toContainText('符合 2', { timeout: 2500 })
+      await expect(page.getByTestId('workflow-list')).toBeVisible()
+      expect(
+        await web("document.querySelectorAll('#__sitesign_highlight_layer > div').length")
+      ).toBe(2)
+      expect(await web('window.calls')).toBe(1)
+      const nested =
+        "document.querySelector('[src=\\\"/outer\\\"]').contentDocument.querySelector('iframe').contentDocument.querySelector('#host').shadowRoot.querySelector('button')"
+      await pick(nested + '.click()')
+      const selected = await page.getByLabel('目标元素', { exact: true }).inputValue()
+      expect(selected).toContain('/outer')
+      expect(selected).toContain('/inner')
+      expect(selected).toContain('#host >>> #proof')
+      expect(selected).not.toContain('PRIVATE_QUERY')
+      expect(await web('window.nestedCalls')).toEqual([])
+      const nestedClick = { ...click, selector: selected, frameScope: 'exact' as const }
+      await web(
+        "document.body.insertAdjacentHTML('beforeend','<div id=cover style=position:fixed;inset:0;z-index:999></div>')"
+      )
+      expect(await run([{ ...nestedClick, action: 'submit' }])).toMatchObject({
+        status: 'failed',
+        submitted: false,
+        message: expect.stringContaining('遮挡')
+      })
+      expect(await web('window.nestedCalls')).toEqual([])
+      await web("document.querySelector('#cover').remove()")
+      expect((await run([nestedClick])).status).toBe('unverified')
+      expect(await web('window.nestedCalls')).toEqual(['/outer'])
+      await action.selectOption('signed')
+      await page.getByLabel('包含文字').fill('已签到')
+      await page.getByLabel('超时 (秒)').fill('0.4')
+      await page.getByTestId('workflow-one').click()
+      await expect(output).toContainText('已确认今日已签')
+      // Identical embedding paths must not silently switch to the sibling with matching text.
+      await web(
+        nested +
+          ".textContent='领取'; document.querySelector('[src=\"/second\"]').src='/outer?copy=1'"
+      )
+      await expect
+        .poll(() =>
+          web(
+            `(() => {
+              const copy = document.querySelector('[src*="copy=1"]').contentDocument
+              if (copy.location.search !== '?copy=1' || copy.readyState !== 'complete') return
+              return copy.querySelector('iframe')?.contentDocument.querySelector('#host')?.shadowRoot?.querySelector('button')?.innerText
+            })()`
+          )
+        )
+        .toBe('已签到')
+      const duplicated = { ...proof, selector: selected, frameScope: 'exact' as const }
+      expect((await run([duplicated])).message).toContain('嵌入页不唯一')
+      expect((await run([nestedClick])).status).toBe('failed')
+      expect(await web('window.nestedCalls')).toEqual(['/outer'])
+      await web(
+        nested + ".textContent='已签到';document.querySelector('[src*=\"copy=1\"]').remove()"
+      )
+      await page.getByTestId('workflow-record').click()
+      await expect(page.getByTestId('workflow-record')).toHaveText('停止录制')
+      await web(nested + '.click()')
+      await expect(page.getByTestId('workflow-import-recording')).toBeVisible()
+      await page.getByTestId('workflow-record').click()
+      await page.getByTestId('workflow-import-recording').click()
+      await expect(page.getByLabel('目标元素', { exact: true })).toHaveValue(selected)
+      await page.getByTestId('workflow-node-1').click()
+      await web('document.querySelector(\'[src=\\"/outer\\"]\').hidden=true')
+      await page.getByTestId('workflow-one').click()
+      await expect(output).toContainText('等待超时')
+      await web(
+        "document.querySelector('section button').disabled=false;document.querySelector('section button:nth-child(2)').disabled=false"
+      )
+      const submit = { ...click, action: 'submit' as const, selector: proof.selector, retries: 1 }
+      expect(await run([submit])).toMatchObject({ status: 'failed', submitted: false })
+      expect(await web('window.calls')).toBe(1)
+      const sent = await run([
+        { ...submit, selector: '#busy button' },
+        { ...proof, action: 'success', retries: 1 }
+      ])
+      expect(sent).toMatchObject({ status: 'interrupted', submitted: true })
+      expect(await web('window.calls')).toBe(2)
+    } finally {
+      server.close()
+    }
+  })
+
   test('repeated picks read the same button before and after it becomes disabled', async () => {
     const server = http.createServer((_req, res) => {
       res.setHeader('Content-Type', 'text/html; charset=utf-8')
@@ -1384,7 +1604,14 @@ test.describe('Maintenance and IPC boundaries', () => {
         ],
         checkin: [
           { id: 'submit', name: '提交签到', action: 'submit', selector: '#claim' },
-          { id: 'yes', name: '确认结果', action: 'success', selector: '#missing', timeout: 200 }
+          {
+            id: 'yes',
+            name: '确认结果',
+            action: 'success',
+            selector: '#missing',
+            timeout: 200,
+            text: '成功'
+          }
         ],
         balance: [
           { id: 'wait', name: '手工确认', action: 'manual', selector: '#pending', timeout: 30000 }

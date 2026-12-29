@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { splitIframeSelector } from '../../../shared/selector-utils'
 import { ArrowDown, ArrowUp, Crosshair, Trash2 } from 'lucide-react'
 import {
   actionNames,
@@ -6,6 +7,7 @@ import {
   flows,
   flowNames,
   hasTarget,
+  requiresProofText,
   type FlowName,
   type WorkflowAction,
   type WorkflowStep
@@ -26,7 +28,10 @@ export function changeAction(
     position: old?.position,
     to: old?.to
   }
-  if (hasTarget(action)) step.selector = old?.selector ?? ''
+  if (hasTarget(action)) {
+    step.selector = old?.selector ?? ''
+    step.frameScope = old?.frameScope ?? (old?.selector ? undefined : 'exact')
+  }
   if (action === 'goto') step.url = url
   if (action === 'wait') step.ms = 500
   if (action === 'call') step.flow = flow === 'login' ? 'balance' : 'login'
@@ -40,11 +45,22 @@ interface Props {
   flow: FlowName
   url: string
   repick?: () => void
+  preview?: () => void
   patch: (step: WorkflowStep) => void
   remove: () => void
   move: (from: number, to: number) => void
 }
-export function WorkflowProperties({ list, index, flow, url, repick, patch, remove, move }: Props) {
+export function WorkflowProperties({
+  list,
+  index,
+  flow,
+  url,
+  repick,
+  preview,
+  patch,
+  remove,
+  move
+}: Props) {
   const [adjusted, setAdjusted] = useState<{ id: string; seconds: number }>()
   const step = list[index]
   if (!step)
@@ -136,10 +152,27 @@ export function WorkflowProperties({ list, index, flow, url, repick, patch, remo
               onChange={(e) => update({ selector: e.target.value })}
             />
           </label>
-          <button className="btn-secondary" disabled={!repick} onClick={repick}>
-            <Crosshair size={14} />
-            重新标记
-          </button>
+          <div className="wf-row">
+            <button className="btn-secondary" disabled={!repick} onClick={repick}>
+              <Crosshair size={14} />
+              重新标记
+            </button>
+            <button
+              className="btn-secondary"
+              data-testid="workflow-preview"
+              disabled={!preview || !step.selector?.trim()}
+              onClick={preview}
+            >
+              高亮目标
+            </button>
+          </div>
+          <p>
+            {splitIframeSelector(step.selector).frames.length
+              ? '仅在指定的嵌入页内查找'
+              : step.frameScope === 'exact'
+                ? '仅在主页面查找'
+                : '沿用旧版同源搜索，重新标记可限定页面'}
+          </p>
         </>
       )}
       {a === 'goto' && (
@@ -167,11 +200,13 @@ export function WorkflowProperties({ list, index, flow, url, repick, patch, remo
           包含文字
           <input
             value={step.text ?? ''}
-            placeholder="留空只判断元素"
+            aria-required={requiresProofText(a)}
+            placeholder={requiresProofText(a) ? '必填，例如已签到' : '留空只判断元素'}
             onChange={(e) => update({ text: e.target.value })}
           />
         </label>
       )}
+      {requiresProofText(a) && <p>必须填写状态文字，只有一个可见目标符合时才确认。</p>}
       {(a === 'fill' || a === 'select') && (
         <label>
           {a === 'select' ? '选项文字或值' : '普通文本，请勿填写密码'}

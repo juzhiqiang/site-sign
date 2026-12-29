@@ -1,4 +1,4 @@
-import { SHADOW_DOM_QUERY_HELPER_JS } from './dom-scripts'
+import { SHADOW_DOM_QUERY_HELPER_JS, WORKFLOW_FRAME_PATH_JS } from './dom-scripts'
 
 export const EMBEDDED_ISOLATED_WORLD_ID = 99
 export const PICKER_CAPTURED_SENTINEL = '__SITESIGN_PICKER_CAPTURED__'
@@ -23,6 +23,18 @@ const SHARED_DOM_SELECTOR_UTILS = `
     : String(v).replace(/([ !"#$%&'()*+,./:;<=>?@[\\\\\\]^\`{|}~])/g, '\\\\$1');
   const attrEsc = (v) => String(v).replace(/\\\\/g, '\\\\\\\\').replace(/"/g, '\\\\"');
 ${SHADOW_DOM_QUERY_HELPER_JS}
+  ${WORKFLOW_FRAME_PATH_JS}
+  const workflowFramePrefix = () => {
+    const chain = workflowFramePath();
+    if (!chain) return;
+    return chain.map(({owner, path, name}) => {
+      if (owner.id && !isDynamicId(owner.id) && /^[a-zA-Z_][a-zA-Z0-9_-]*$/.test(owner.id))
+        return 'iframe#' + owner.id + ' >>> ';
+      if (name && !isDynamicId(name) && /^[a-zA-Z_][a-zA-Z0-9_-]{0,39}$/.test(name))
+        return 'iframe[name="' + name + '"] >>> ';
+      return 'iframe[src="' + attrEsc(path) + '"] >>> ';
+    }).join('');
+  };
   const isUnique = (sel, precollectedRoots) => {
     try { return querySelectorAllDeep(sel, document, precollectedRoots).length === 1; } catch { return false; }
   };
@@ -176,6 +188,7 @@ ${SHADOW_DOM_QUERY_HELPER_JS}
     const fallbackPath = shadowPrefix + localFallback;
     pushCand(localFallback, 'path');
     return {
+      workflowFramePrefix: workflowFramePrefix(),
       tagName: tag,
       id: el.id || undefined,
       role: el.getAttribute('role') || undefined,
@@ -360,38 +373,45 @@ export const CLEAR_HIGHLIGHT_SCRIPT = `(() => {
   if (host) host.remove();
 })()`
 
+export const HIGHLIGHT_MATCHES_JS = `
+const highlightMatches = (matched, pageLabel = '') => {
+  if (matched.length === 0) return;
+  const layer = document.createElement('div');
+  layer.id = '__sitesign_highlight_layer';
+  layer.dataset.sitesignHighlight = '1';
+  layer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483645;';
+  const limit = Math.min(matched.length, 16);
+  for (let i = 0; i < limit; i += 1) {
+    const el = matched[i];
+    if (!el || typeof el.getBoundingClientRect !== 'function') continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    const box = document.createElement('div');
+    box.dataset.sitesignHighlight = '1';
+    box.style.cssText = 'position:fixed;left:' + Math.round(rect.left) + 'px;top:' + Math.round(rect.top) + 'px;width:' + Math.round(rect.width) + 'px;height:' + Math.round(rect.height) + 'px;border:2px solid #16a34a;background:rgba(22,163,74,0.16);border-radius:6px;box-sizing:border-box;pointer-events:none;';
+    const tag = document.createElement('span');
+    tag.dataset.sitesignHighlight = '1';
+    tag.textContent = pageLabel + '#' + (i + 1);
+    tag.style.cssText = 'position:absolute;top:-20px;left:0;background:#16a34a;color:#fff;font:600 13px/1.2 ui-monospace,SFMono-Regular,Consolas,monospace;padding:2px 6px;border-radius:999px;white-space:nowrap;';
+    if (rect.top < 20) tag.style.top = '0';
+    box.appendChild(tag);
+    layer.appendChild(box);
+  }
+  document.documentElement.appendChild(layer);
+  if (pageLabel) setTimeout(() => layer.remove(), 5000);
+};`
+
 export function buildHighlightSelectorScript(innerSelector: string): string {
   const encodedSelector = JSON.stringify(innerSelector)
   return `(() => {
-    const prev = document.getElementById('__sitesign_highlight_layer');
-    if (prev) prev.remove();
+    ${CLEAR_HIGHLIGHT_SCRIPT};
     const sel = ${encodedSelector};
     if (!sel || !sel.trim()) return { matchCount: 0 };
     ${SHARED_DOM_SELECTOR_UTILS}
+    ${HIGHLIGHT_MATCHES_JS}
     try {
       const matched = querySelectorAllDeep(sel, document);
-      if (matched.length === 0) return { matchCount: 0 };
-      const layer = document.createElement('div');
-      layer.id = '__sitesign_highlight_layer';
-      layer.dataset.sitesignHighlight = '1';
-      layer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483645;';
-      const limit = Math.min(matched.length, 16);
-      for (let i = 0; i < limit; i += 1) {
-        const el = matched[i];
-        if (!el || typeof el.getBoundingClientRect !== 'function') continue;
-        const rect = el.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) continue;
-        const box = document.createElement('div');
-        box.dataset.sitesignHighlight = '1';
-        box.style.cssText = 'position:fixed;left:' + Math.round(rect.left) + 'px;top:' + Math.round(rect.top) + 'px;width:' + Math.round(rect.width) + 'px;height:' + Math.round(rect.height) + 'px;border:2px solid #16a34a;background:rgba(22,163,74,0.16);border-radius:6px;box-sizing:border-box;pointer-events:none;';
-        const tag = document.createElement('span');
-        tag.dataset.sitesignHighlight = '1';
-        tag.textContent = '#' + (i + 1);
-        tag.style.cssText = 'position:absolute;top:-20px;left:0;background:#16a34a;color:#fff;font:600 11px/1.2 ui-monospace,SFMono-Regular,Consolas,monospace;padding:2px 6px;border-radius:999px;white-space:nowrap;';
-        box.appendChild(tag);
-        layer.appendChild(box);
-      }
-      document.documentElement.appendChild(layer);
+      highlightMatches(matched);
       return { matchCount: matched.length };
     } catch (err) {
       return { matchCount: 0, error: String(err && err.message ? err.message : err) };
