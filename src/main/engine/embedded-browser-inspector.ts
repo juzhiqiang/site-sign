@@ -22,7 +22,12 @@ import {
   READ_PICKER_STATE_SCRIPT,
   buildRecorderScript
 } from './embedded-browser-scripts'
-import { getInteractableFrames, safeExecuteInFrame, type ExecutableFrame } from './frame-utils'
+import {
+  getInteractableFrames,
+  isVerificationFrame,
+  safeExecuteInFrame,
+  type ExecutableFrame
+} from './frame-utils'
 
 interface RawRecordedEvent {
   action: 'click' | 'fill'
@@ -98,17 +103,16 @@ export class EmbeddedBrowserInspector {
     )
   }
 
-  private wrapWebFrameMain(frame: WebFrameMain, isMainFrame: boolean): ExecutableFrame {
-    return {
-      id: frame.frameTreeNodeId,
-      url: frame.url || '',
-      name: frame.name || '',
-      isMainFrame,
-      detached: frame.detached,
-      isDestroyed: () => frame.isDestroyed(),
-      executeJavaScript: (code: string, userGesture: boolean = true) =>
-        frame.executeJavaScript(code, userGesture)
+  // Console notifications only prioritize an eligible frame. They must never
+  // add a frame the picker or recorder would have excluded during polling.
+  private frames(wc: WebContents, inspect: boolean, source?: WebFrameMain) {
+    const inspection = inspect && !this.workflowOrigin && !this.getActiveTab()?.recordOrigin
+    const frames = getInteractableFrames(wc, inspection ? 'inspection' : 'automation')
+    if (source && !source.isDestroyed() && !source.detached) {
+      const index = frames.findIndex((f) => f.id === source.frameTreeNodeId)
+      if (index > 0) frames.unshift(...frames.splice(index, 1))
     }
+    return frames
   }
 
   private async execInFrame<T>(
@@ -137,7 +141,11 @@ export class EmbeddedBrowserInspector {
     scope?: InspectorTargetTab
   ): Promise<void> {
     if (wc.isDestroyed()) return
-    const frames = getInteractableFrames(wc).filter((f) => !scope || this.allowed(scope, f.url))
+    const inspect =
+      script === PICKER_INJECT_SCRIPT ||
+      script === CLEANUP_PICKER_SCRIPT ||
+      script === CLEAR_HIGHLIGHT_SCRIPT
+    const frames = this.frames(wc, inspect).filter((f) => !scope || this.allowed(scope, f.url))
     // The frame can navigate after enumeration but before script execution.
     const code =
       scope && this.workflowOrigin
@@ -209,8 +217,13 @@ export class EmbeddedBrowserInspector {
 
     const wc = tab.webContents
     const parsed = parseIframeSelector(clean)
-    const allFrames = getInteractableFrames(wc)
-    const targetFrames = orderFramesForSelector(allFrames, parsed)
+    const allFrames = this.frames(wc, true)
+    const targetFrames = orderFramesForSelector(allFrames, parsed).filter(
+      (frame) =>
+        frame.isMainFrame ||
+        !isVerificationFrame(frame.url) ||
+        parsed.frameUrlHints.includes(new URL(frame.url).host)
+    )
     const targetSet = new Set(targetFrames)
 
     await Promise.all(
@@ -256,7 +269,12 @@ export class EmbeddedBrowserInspector {
       ? raw.workflowFramePrefix
       : buildIframeSelectorPrefix(subframe.url, mainUrl, subframe.name)
     if (!prefix) return
-    return buildPickedElementResult(applyIframePrefixToPickedPayload(raw, prefix))
+    const picked = buildPickedElementResult(applyIframePrefixToPickedPayload(raw, prefix))
+    if (isVerificationFrame(subframe.url)) {
+      picked.inspectionOnly = true
+      picked.warning = '验证组件仅供手动检查。请手动完成验证后，在流程中标记本站的结果元素。'
+    }
+    return picked
   }
 
   async collectPickedElement(sourceFrame?: WebFrameMain): Promise<void> {
@@ -273,40 +291,20 @@ export class EmbeddedBrowserInspector {
       let cancelled = false
       let subframe: { url: string; name: string } | undefined
 
-      const readState = async (
-        frame: ExecutableFrame
-      ): Promise<{ payload: RawPickedElementPayload | null; cancelled: boolean } | undefined> =>
-        !this.allowed(tab, frame.url)
-          ? Promise.resolve(undefined)
-          : this.execInFrame<{ payload: RawPickedElementPayload | null; cancelled: boolean }>(
-              wc,
-              frame,
-              READ_PICKER_STATE_SCRIPT
-            )
-
-      if (sourceFrame && !sourceFrame.isDestroyed() && !sourceFrame.detached) {
-        const isMain = Boolean(mainFrame && sourceFrame === mainFrame)
-        const res = await readState(this.wrapWebFrameMain(sourceFrame, isMain))
+      for (const frame of this.frames(wc, true, sourceFrame)) {
+        if (!this.allowed(tab, frame.url)) continue
+        const res = await this.execInFrame<{
+          payload: RawPickedElementPayload | null
+          cancelled: boolean
+        }>(wc, frame, READ_PICKER_STATE_SCRIPT)
         if (res?.payload) {
           raw = res.payload
-          if (!isMain) subframe = { url: sourceFrame.url, name: sourceFrame.name }
-        } else if (res?.cancelled) {
-          cancelled = true
+          if (!frame.isMainFrame) subframe = frame
+          break
         }
-      }
-
-      if (!raw && !cancelled) {
-        for (const frame of getInteractableFrames(wc)) {
-          const res = await readState(frame)
-          if (res?.payload) {
-            raw = res.payload
-            if (!frame.isMainFrame) subframe = frame
-            break
-          }
-          if (res?.cancelled) {
-            cancelled = true
-            break
-          }
+        if (res?.cancelled) {
+          cancelled = true
+          break
         }
       }
 
@@ -351,13 +349,7 @@ export class EmbeddedBrowserInspector {
       const wc = tab.webContents
       const mainFrame = wc.mainFrame
       const mainFrameUrl = mainFrame?.url || wc.getURL() || ''
-      const frames: ExecutableFrame[] =
-        sourceFrame && !sourceFrame.isDestroyed() && !sourceFrame.detached
-          ? [
-              this.wrapWebFrameMain(sourceFrame, Boolean(mainFrame && sourceFrame === mainFrame)),
-              ...getInteractableFrames(wc).filter((f) => f.id !== sourceFrame.frameTreeNodeId)
-            ]
-          : getInteractableFrames(wc)
+      const frames = this.frames(wc, false, sourceFrame)
 
       let added = false
       for (const frame of frames) {
@@ -455,7 +447,6 @@ export class EmbeddedBrowserInspector {
       return
     }
     if (enabled) {
-      this.workflowOrigin = workflowOrigin
       const start = tab.recordOrigin
         ? lessonUrl(tab.webContents.getURL(), tab.recordOrigin)
         : undefined
@@ -465,6 +456,7 @@ export class EmbeddedBrowserInspector {
         await this.runOnAllFrames(tab.webContents, CLEANUP_PICKER_SCRIPT)
       }
       await this.runOnAllFrames(tab.webContents, CLEAR_HIGHLIGHT_SCRIPT)
+      this.workflowOrigin = workflowOrigin
       this.recordingActive = true
       if (this.recordingOwner !== tab.webContents) this.recordedSteps = []
       if (!this.recordedSteps.length) this.recordingStartUrl = start

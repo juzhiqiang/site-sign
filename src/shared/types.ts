@@ -550,6 +550,7 @@ export interface ActiveRunState {
 }
 
 export interface PickedElementResult {
+  inspectionOnly?: boolean
   selector: string
   alternatives: string[]
   tagName: string

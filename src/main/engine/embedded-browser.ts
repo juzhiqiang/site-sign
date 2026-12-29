@@ -197,6 +197,7 @@ export class EmbeddedBrowserManager {
     if (
       !tab ||
       !picked ||
+      picked.inspectionOnly ||
       tab.tabId !== tabId ||
       tab.siteId !== site.id ||
       tab.pickRevision !== revision ||
