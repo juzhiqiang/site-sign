@@ -108,11 +108,10 @@ export function workflowPage(ctx: PageContext): WorkflowPort['perform'] {
         checkPage()
         inspectedUrl = pageUrl
         last = match
-        if (match.complete && !match.ambiguousScope) {
-          // Existence checks do not consume an element. A disappeared iframe
-          // also satisfies "gone", but must not route a branch into a claim.
+        if (s.action === 'gone' && match.scope === 'missing') return {}
+        if (match.scope === 'present') {
           if (s.action === 'gone' && !match.count) return {}
-          if (s.action === 'branch' && match.scoped && match.count > 0)
+          if (s.action === 'branch' && match.count > 0)
             return { matched: true, summary: match.summary }
           if ((s.action === 'visible' || s.action === 'manual') && match.count > 0) return {}
           if (match.frame && !match.blocked) {
@@ -177,18 +176,15 @@ export function workflowPage(ctx: PageContext): WorkflowPort['perform'] {
     // complete observation from the requested page, never a stale miss during navigation.
     if (
       s.action === 'branch' &&
-      last?.complete &&
-      last.scoped &&
-      !last.ambiguousScope &&
+      (last?.scope === 'present' || (s.condition === 'popup' && last?.scope === 'missing')) &&
       !last.count &&
       inspectedUrl === wc.getURL() &&
       !wc.isLoadingMainFrame()
     )
       return { matched: false, summary: last.summary }
     if (last?.blocked) throw Error('按钮仍被遮挡，未执行点击')
-    if (last?.ambiguousScope && last.complete)
-      throw Error(last.summary + '。请限定嵌入页的名称或上级页面')
-    if (last?.complete && last.count > 1 && s.action !== 'gone')
+    if (last?.scope === 'ambiguous') throw Error(last.summary + '。请限定嵌入页的名称或上级页面')
+    if (last?.scope === 'present' && last.count > 1 && s.action !== 'gone')
       throw Error('目标不唯一，' + last.summary + '。请限定页面、容器或文字条件')
     throw Error('等待超时，请核对元素或文字' + (last ? ' · ' + last.summary : ''))
   }

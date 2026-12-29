@@ -104,6 +104,87 @@ it.each([
   }
 })
 
+const popup: WorkflowStep = {
+  id: 'popup',
+  name: '弹窗是否出现',
+  action: 'branch',
+  condition: 'popup',
+  frameScope: 'exact',
+  selector: 'iframe#panel >>> #title',
+  timeout: 300,
+  to: 'done',
+  otherwise: null
+}
+
+it('stores and previews the popup condition only on branches', () => {
+  const flow = set(proof)
+  flow.checkin.unshift(popup)
+  expect(validStoredWorkflows(flow, url)).toBe(true)
+  expect(() => validateWorkflows(flow, url)).not.toThrow()
+  const preview = (step: unknown) =>
+    validateIpcArguments(IPC_CHANNELS.PREVIEW_WORKFLOW_TARGET, ['tab', step])
+  expect(() => preview(popup)).not.toThrow()
+  expect(() => preview({ ...popup, condition: 'unknown' })).toThrow()
+  expect(() => preview({ ...proof, condition: 'popup' })).toThrow()
+})
+
+it.each(['absent', 'unreadable', 'no reply', 'loading', 'cancel', 'missing evidence'] as const)(
+  'routes an optional popup only on a confirmed absence (%s)',
+  async (scenario) => {
+    vi.useFakeTimers()
+    try {
+      const started = Date.now()
+      const controller = new AbortController()
+      const executeJavaScript = vi.fn(async () => {
+        const later = Date.now() > started
+        if (later && scenario === 'no reply') return new Promise<never>(() => {})
+        if (scenario === 'missing evidence') return undefined
+        return {
+          excluded: true,
+          visible: 0,
+          count: 0,
+          popupParent: { depth: 0, children: later && scenario === 'unreadable' ? 1 : 0 }
+        }
+      })
+      const wc = {
+        isDestroyed: () => false,
+        isLoadingMainFrame: () => scenario === 'loading' && Date.now() > started,
+        getURL: () => url,
+        executeJavaScript
+      } as unknown as WebContents
+      const flow = set(proof)
+      flow.checkin = [popup, proof]
+      const { signal } = controller
+      const finish = vi.fn()
+      const result = runWorkflow(
+        flow,
+        { flow: 'checkin' },
+        { signal, perform: workflowPage({ wc, siteUrl: url, signal }) }
+      ).then((report) => {
+        finish()
+        return report
+      })
+      await vi.advanceTimersByTimeAsync(160)
+      expect(finish).not.toHaveBeenCalled()
+      if (scenario === 'cancel') controller.abort()
+      await vi.advanceTimersByTimeAsync(150)
+      expect(finish).toHaveBeenCalledOnce()
+      const report = await result
+      expect(executeJavaScript).toHaveBeenCalled()
+      expect(report.submitted).toBe(false)
+      if (scenario === 'absent') {
+        expect(report.trace.join(' ')).toContain('不满足')
+        expect(report.trace.join(' ')).toContain('弹窗未出现')
+      } else {
+        expect(report.status).toBe(scenario === 'cancel' ? 'cancelled' : 'failed')
+        expect(report.trace.join(' ')).not.toContain('不满足')
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  }
+)
+
 it('opens the configured start page only for a full check-in without a leading navigation', async () => {
   const openCheckinPage = vi.fn(async () => {})
   const port = { openCheckinPage, perform: vi.fn(async () => ({})) }

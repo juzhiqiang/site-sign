@@ -5,12 +5,12 @@
  * hosts per URL to avoid scanning thousands of light-DOM nodes on every poll tick.
  */
 export const SHADOW_DOM_QUERY_HELPER_JS = `
-const collectShadowRoots = (root) => {
+const collectShadowRoots = (root, maxAgeMs = Infinity) => {
   const roots = [root];
-  if (root === document) {
-    const href = window.location.href || '';
+  const href = window.location.href || '';
+  if (root === document && maxAgeMs > 0) {
     const cached = window.__sitesignShadowHostCache;
-    const cacheTtl = cached && cached.hosts.length === 0 ? 8000 : 3500;
+    const cacheTtl = Math.min(maxAgeMs, cached && cached.hosts.length === 0 ? 8000 : 3500);
     if (cached && cached.href === href && Date.now() - cached.scannedAt < cacheTtl) {
       const seen = new Set();
       // Always include direct children of documentElement/body in O(k) to catch late-mounted widgets
@@ -31,23 +31,8 @@ const collectShadowRoots = (root) => {
       }
       return roots;
     }
-    const foundHosts = [];
-    const stack = [document];
-    while (stack.length > 0) {
-      const cur = stack.pop();
-      let all = [];
-      try { all = cur.querySelectorAll('*'); } catch {}
-      for (const node of all) {
-        if (node && node.shadowRoot) {
-          foundHosts.push(node);
-          roots.push(node.shadowRoot);
-          stack.push(node.shadowRoot);
-        }
-      }
-    }
-    window.__sitesignShadowHostCache = { href, scannedAt: Date.now(), hosts: foundHosts };
-    return roots;
   }
+  const foundHosts = [];
   const stack = [root];
   while (stack.length > 0) {
     const cur = stack.pop();
@@ -55,11 +40,14 @@ const collectShadowRoots = (root) => {
     try { all = cur.querySelectorAll('*'); } catch {}
     for (const node of all) {
       if (node && node.shadowRoot) {
+        foundHosts.push(node);
         roots.push(node.shadowRoot);
         stack.push(node.shadowRoot);
       }
     }
   }
+  // A fresh popup probe must also refresh the roots used by the next step.
+  if (root === document) window.__sitesignShadowHostCache = { href, scannedAt: Date.now(), hosts: foundHosts };
   return roots;
 };
 const querySelectorAllDeep = (sel, startRoot = document, option = true) => {
@@ -96,7 +84,7 @@ const querySelectorAllDeep = (sel, startRoot = document, option = true) => {
   }
   const results = [];
   const seen = new Set();
-  const roots = precollectedRoots || collectShadowRoots(startRoot);
+  const roots = precollectedRoots || collectShadowRoots(startRoot, option?.maxAgeMs);
   for (const r of roots) {
     try {
       for (const el of r.querySelectorAll(sel)) {

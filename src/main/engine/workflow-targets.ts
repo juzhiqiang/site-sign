@@ -23,13 +23,12 @@ interface FrameMatch {
   excluded?: boolean
   invalid?: boolean
   blocked?: boolean
+  popupParent?: { depth: number; children: number }
 }
 
 export interface WorkflowMatches {
   count: number
-  complete: boolean
-  scoped: boolean
-  ambiguousScope: boolean
+  scope: 'present' | 'missing' | 'ambiguous' | 'unknown'
   summary: string
   frame?: ExecutableFrame
   text?: string
@@ -46,17 +45,36 @@ const visible = el => {
 const chain = workflowFramePath();
 const excluded = {excluded:true,visible:0,count:0};
 if (!chain || chain.some(f => !visible(f.owner))) return excluded;
-const rules = cfg.frames;
+const rules = cfg.popup ? cfg.frames.slice(0,chain.length) : cfg.frames;
 if ((cfg.exact && chain.length !== rules.length) || chain.length < rules.length) return excluded;
-for (let i = 0; i < rules.length; i++) {
-  const {css,attr,op,value} = rules[i];
-  const {owner,path,name} = chain[chain.length - rules.length + i];
-  if (!owner.matches(css)) return excluded;
-  if (!attr) continue;
+const matchesFrame = ({css,attr,op,value}, {owner,path,name}) => {
+  if (!owner.matches(css)) return false;
+  if (!attr) return true;
   const actual = attr === 'name' ? name : (value.startsWith('/') ? path : location.origin + path);
-  const ok = op === '*' ? actual.includes(value) : op === '^' ? actual.startsWith(value) :
+  return op === '*' ? actual.includes(value) : op === '^' ? actual.startsWith(value) :
     op === '$' ? actual.endsWith(value) : actual === value;
-  if (!ok) return excluded;
+};
+if (!rules.every((rule,i) => matchesFrame(rule,chain[chain.length - rules.length + i]))) return excluded;
+`
+
+// A missing WebFrameMain is not proof that a popup is closed. Each parent in the
+// exact path reports its visible containers. Only the target frame reads the marker.
+const POPUP_PARENT_JS = `
+if (document.readyState === 'loading' || !document.body) return;
+if (chain.length < cfg.frames.length) {
+  const rule = cfg.frames[chain.length];
+  const children = querySelectorAllDeep(rule.css, document, {maxAgeMs:0}).filter(owner => {
+    if (!visible(owner)) return false;
+    if (!rule.attr) return true;
+    const child = owner.contentDocument;
+    if (child && child.location.origin === cfg.origin &&
+        matchesFrame(rule,{owner,path:child.location.pathname,name:child.defaultView.name})) return true;
+    // A loading, inaccessible or redirected container may still be the requested
+    // one. Its declared identity can veto a miss, never establish a positive match.
+    if (rule.attr === 'src' && !owner.getAttribute('src')) return !child || child.location.origin !== cfg.origin;
+    return matchesFrame(rule,{owner,path:new URL(owner.src || 'about:blank').pathname,name:owner.name});
+  }).length;
+  return {...excluded,popupParent:{depth:chain.length,children}};
 }
 `
 
@@ -100,6 +118,26 @@ function pageLabel(frame: ExecutableFrame) {
   return frame.isMainFrame ? '主页面' : '嵌入页 ' + frame.id
 }
 
+// Require a continuous path from the main page. Conflicting observations during
+// a mount or navigation must be polled again, never treated as a closed dialog.
+function popupScope(
+  results: (FrameMatch | undefined)[],
+  depth: number,
+  pages: number
+): WorkflowMatches['scope'] {
+  const parents = results.flatMap((result) => result?.popupParent ?? [])
+  parents.sort((a, b) => a.depth - b.depth)
+  for (let i = 0; i < depth; i++) {
+    const parent = parents[i]
+    if (parent?.depth !== i) return 'unknown'
+    if (parent.children > 1) return 'ambiguous'
+    if (parent.children === 0)
+      return parents.length === i + 1 && pages === 0 ? 'missing' : 'unknown'
+  }
+  if (parents.length !== depth || pages === 0) return 'unknown'
+  return pages === 1 ? 'present' : 'ambiguous'
+}
+
 export function workflowTarget(
   wc: WebContents,
   siteUrl: string,
@@ -109,7 +147,8 @@ export function workflowTarget(
 ) {
   const origin = new URL(siteUrl).origin
   const { frames, innerSelector } = splitIframeSelector(step.selector)
-  const exact = step.frameScope === 'exact'
+  const popup = step.action === 'branch' && step.condition === 'popup'
+  const exact = popup || step.frameScope === 'exact'
   const clicking = step.action === 'click' || step.action === 'submit'
   const read = step.action === 'extract' || step.action === 'balance'
   const config = JSON.stringify({
@@ -117,6 +156,7 @@ export function workflowTarget(
     deadline,
     frames,
     exact,
+    popup,
     selector: innerSelector,
     text: checksText(step.action) ? step.text?.trim() : undefined
   })
@@ -129,12 +169,19 @@ export function workflowTarget(
     ${WORKFLOW_FRAME_PATH_JS}
     ${SCOPE_JS}
     ${SHADOW_DOM_QUERY_HELPER_JS}
+    try {
+      const empty = document.createDocumentFragment();
+      for (const part of cfg.selector.split('>>>')) empty.querySelector(part.trim());
+      if (cfg.popup) for (const rule of cfg.frames) empty.querySelector(rule.css);
+    } catch {return {invalid:true};}
+    ${popup ? POPUP_PARENT_JS : ''}
     ${STATE_JS}
     ${clicking ? DOM_ELEMENT_HELPER_JS : ''}
-    try {
-      for (const part of cfg.selector.split('>>>')) document.querySelector(part.trim());
-    } catch {return {invalid:true};}
-    const nodes = querySelectorAllDeep(cfg.selector).filter(el=>visible(el) && !el.closest('[data-sitesign-highlight="1"]'));
+    // After an opener runs, a new shadow host can appear between polls. Bound
+    // cached roots to two polling intervals and the remaining step budget.
+    const maxAgeMs = cfg.popup ? 0 : Math.min(240, cfg.deadline - Date.now());
+    const nodes = querySelectorAllDeep(cfg.selector, document, {maxAgeMs})
+      .filter(el=>visible(el) && !el.closest('[data-sitesign-highlight="1"]'));
     const matches = ${clicking ? 'nodes.filter(isStrictClickTarget)' : 'cfg.text ? nodes.filter(el => normalize(state(el)).includes(normalize(cfg.text))) : nodes'};
     const result = {visible:nodes.length, count:matches.length};
     ${body}
@@ -184,7 +231,7 @@ export function workflowTarget(
     const candidates = getInteractableFrames(wc).filter(
       (f) =>
         isWorkflowPage(siteUrl, f.url) &&
-        (preview || (frames.length ? !f.isMainFrame : !exact || f.isMainFrame))
+        (preview || (frames.length ? popup || !f.isMainFrame : !exact || f.isMainFrame))
     )
     const remaining = Math.max(0, deadline - Date.now())
     const results = await withRequestDeadline(
@@ -203,9 +250,7 @@ export function workflowTarget(
     if (!results)
       return {
         count: 0,
-        complete: false,
-        scoped: false,
-        ambiguousScope: false,
+        scope: 'unknown',
         summary: '页面未响应，请检查嵌入页是否已加载'
       }
     if (results.some((r) => r?.invalid)) throw Error('元素定位规则无效')
@@ -224,29 +269,35 @@ export function workflowTarget(
         details.push(pageLabel(candidates[i]) + ' 符合 ' + r.count + '/' + r.visible)
       }
     }
-    const complete =
-      results.every(Boolean) && !wc.isLoadingMainFrame() && isWorkflowPage(siteUrl, wc.getURL())
-    const scoped = pageCount > 0
-    const ambiguousScope =
-      pageCount > 1 && frames.some((f) => exact || f.attr || f.css !== 'iframe')
-    const unique = count === 1 && complete && !ambiguousScope ? results[index] : undefined
-    const summary = !complete
-      ? '页面正在变化，请稍后检查'
-      : !scoped && frames.length
-        ? '未找到指定的可见嵌入页'
-        : (ambiguousScope ? '嵌入页不唯一，匹配 ' + pageCount + ' 页。' : '') +
-          '可见 ' +
-          visible +
-          '，符合 ' +
-          count +
-          (details.length
-            ? '（' + details.slice(0, 6).join('，') + (details.length > 6 ? ' 等' : '') + '）'
-            : '')
+    let scope: WorkflowMatches['scope']
+    if (results.some((r) => !r) || wc.isLoadingMainFrame() || !isWorkflowPage(siteUrl, wc.getURL()))
+      scope = 'unknown'
+    else if (popup) scope = popupScope(results, frames.length, pageCount)
+    else if (pageCount > 1 && frames.some((f) => exact || f.attr || f.css !== 'iframe'))
+      scope = 'ambiguous'
+    else scope = pageCount ? 'present' : 'missing'
+    const unique = count === 1 && scope === 'present' ? results[index] : undefined
+    let summary =
+      '可见 ' +
+      visible +
+      '，符合 ' +
+      count +
+      (details.length
+        ? '（' + details.slice(0, 6).join('，') + (details.length > 6 ? ' 等' : '') + '）'
+        : '')
+    if (scope === 'unknown')
+      summary = popup ? '无法确认弹窗状态，请检查页面是否已加载且同源' : '页面正在变化，请稍后检查'
+    else if (scope === 'ambiguous')
+      summary = popup
+        ? '嵌入页不唯一，弹窗路径匹配到多个页面'
+        : '嵌入页不唯一，匹配 ' + pageCount + ' 页。' + summary
+    else if (popup)
+      summary =
+        (count ? '弹窗已出现，' : visible ? '弹窗标识文字未匹配，' : '弹窗未出现，') + summary
+    else if (scope === 'missing' && frames.length) summary = '未找到指定的可见嵌入页'
     return {
       count,
-      complete,
-      scoped,
-      ambiguousScope,
+      scope,
       summary,
       frame: unique ? candidates[index] : undefined,
       text: unique?.text,

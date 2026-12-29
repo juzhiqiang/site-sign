@@ -142,6 +142,20 @@ export function WorkflowProperties({
           ))}
         </select>
       </label>
+      {a === 'branch' && (
+        <label>
+          判断方式
+          <select
+            value={step.condition ?? 'element'}
+            onChange={(e) =>
+              update({ condition: e.target.value === 'popup' ? 'popup' : undefined })
+            }
+          >
+            <option value="element">元素或文字匹配</option>
+            <option value="popup">弹窗是否出现</option>
+          </select>
+        </label>
+      )}
       {hasTarget(a) && (
         <>
           <label>
@@ -170,7 +184,7 @@ export function WorkflowProperties({
           <p>
             {splitIframeSelector(step.selector).frames.length
               ? '仅在指定的嵌入页内查找'
-              : step.frameScope === 'exact'
+              : step.frameScope === 'exact' || step.condition === 'popup'
                 ? '仅在主页面查找'
                 : '沿用旧版同源搜索，重新标记可限定页面'}
           </p>
@@ -243,7 +257,13 @@ export function WorkflowProperties({
       {a === 'submit' && <p>这是实际提交。请在后续步骤标记签到成功的依据。</p>}
       {a === 'click' && flow === 'checkin' && <p>领取按钮请选「提交签到」，以防重复领取。</p>}
       {a === 'manual' && <p>请标记人工操作完成后出现的元素。运行时将打开页面等待你处理。</p>}
-      {a === 'branch' && <p>找到符合条件的元素立即走「满足」。等到超时仍未命中才走「不满足」。</p>}
+      {a === 'branch' && (
+        <p>
+          {step.condition === 'popup'
+            ? '请标记弹窗内固定可见的标题或关闭按钮。出现时走「满足」，超时未出现走「不满足」，可连接到打开弹窗的步骤。'
+            : '找到符合条件的元素立即走「满足」。等到超时仍未命中才走「不满足」。'}
+        </p>
+      )}
       {a === 'branch' ? (
         <div className="wf-paths">
           {jump('满足时前往', 'to')}

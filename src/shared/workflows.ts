@@ -51,6 +51,8 @@ export interface WorkflowStep {
   selector?: string
   /** New picks are rooted at the main document. Unscoped legacy selectors may search subframes. */
   frameScope?: 'exact'
+  /** A popup branch checks the full path, including whether a parent has mounted its iframe. */
+  condition?: 'popup'
   text?: string
   url?: string
   ms?: number
@@ -61,6 +63,10 @@ export interface WorkflowStep {
   otherwise?: string | null
   variable?: string
   position?: WorkflowPosition
+}
+
+export function workflowActionLabel(step: WorkflowStep) {
+  return step.condition === 'popup' ? '弹窗是否出现' : actionNames[step.action]
 }
 
 export function workflowStepsFromRecording(recorded: RecipeStep[]): WorkflowStep[] {
@@ -152,13 +158,14 @@ function validateStep(raw: unknown, base: string, where: string): asserts raw is
   const allowed = ['id', 'name', 'action', 'disabled', 'timeout', 'retries', 'to', 'position']
   if (hasTarget(action)) allowed.push('selector', 'frameScope')
   if (checksText(action) || action === 'fill' || action === 'select') allowed.push('text')
-  if (action === 'branch') allowed.push('otherwise')
+  if (action === 'branch') allowed.push('otherwise', 'condition')
   if (action === 'goto') allowed.push('url')
   if (action === 'call') allowed.push('flow')
   if (action === 'wait') allowed.push('ms')
   if (action === 'extract') allowed.push('variable')
   if (
     Object.keys(raw).some((k) => !allowed.includes(k)) ||
+    (raw.condition !== undefined && raw.condition !== 'popup') ||
     (raw.frameScope !== undefined && raw.frameScope !== 'exact') ||
     (raw.disabled !== undefined && typeof raw.disabled !== 'boolean') ||
     (raw.text !== undefined && (typeof raw.text !== 'string' || raw.text.length > 512)) ||

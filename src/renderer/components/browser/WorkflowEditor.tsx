@@ -27,6 +27,7 @@ import {
   type WorkflowSet,
   type WorkflowStep,
   type WorkflowAction,
+  workflowActionLabel,
   workflowStepsFromRecording
 } from '../../../shared/workflows'
 import type {
@@ -63,7 +64,7 @@ function nodeDetail(step: WorkflowStep) {
   if (step.disabled) return '已停用'
   if (step.flow) return flowNames[step.flow]
   if (step.action === 'wait') return step.ms + ' 毫秒'
-  if (step.name !== actionNames[step.action]) return actionNames[step.action]
+  if (step.name !== workflowActionLabel(step)) return workflowActionLabel(step)
   if (step.action === 'goto') return step.url
   if (step.action === 'password' || step.action === 'username') return '当前账号'
   if (step.action === 'submit') return '每日一次'
@@ -205,7 +206,10 @@ export function WorkflowEditor({
       update(
         list.map((s) =>
           s.id === request.id ||
-          (pickedStep?.action === 'branch' && s.id === pickedStep.to && s.action === 'signed')
+          (pickedStep?.action === 'branch' &&
+            pickedStep.condition !== 'popup' &&
+            s.id === pickedStep.to &&
+            s.action === 'signed')
             ? { ...s, selector: p.selector, frameScope: 'exact' as const }
             : s
         )

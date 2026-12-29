@@ -17,6 +17,7 @@ import '@xyflow/react/dist/style.css'
 import {
   actionNames,
   flowNames,
+  workflowActionLabel,
   type FlowName,
   type WorkflowAction,
   type WorkflowStep
@@ -66,7 +67,7 @@ const WorkflowNode = memo(function WorkflowNode({ data, selected }: NodeProps<Ca
       <Handle type="target" position={Position.Left} id="in" />
       <div className="wf-canvas-node-kicker">
         <span>{String(index + 1).padStart(2, '0')}</span>
-        <span>{actionNames[step.action]}</span>
+        <span>{workflowActionLabel(step)}</span>
       </div>
       <strong>{step.name || '待命名'}</strong>
       <span className="wf-canvas-node-detail">{detail(step)}</span>
