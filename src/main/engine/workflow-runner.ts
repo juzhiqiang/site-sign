@@ -1,5 +1,6 @@
 import {
   flowNames,
+  validateProofText,
   type WorkflowReport,
   type WorkflowRun,
   type WorkflowSet,
@@ -44,6 +45,7 @@ export async function runWorkflow(
     budget = 300
   let before: number | undefined, after: number | undefined
   let position = ''
+  let currentStep: WorkflowReport['failedAt']
   const report = (status: WorkflowReport['status'], message: string): WorkflowReport => {
     const balance =
       before === undefined && after === undefined
@@ -96,12 +98,14 @@ export async function runWorkflow(
       if (--budget < 0) throw Error('执行超过 300 步')
       if (port.signal?.aborted) throw Error('CANCELLED')
       position = flowNames[flow] + ' ' + (i + 1) + ' · ' + s.name
+      currentStep = { flow, id: s.id }
       const current = position
       log(current)
       let next: string | null | undefined = s.to
       if (s.action === 'call' && s.flow) {
         await execute(s.flow, [...stack, flow])
         position = current
+        currentStep = { flow, id: s.id }
       } else if (s.action === 'end') return
       else if (s.action === 'fail') throw new DeclaredFailure('命中失败分支')
       else {
@@ -139,6 +143,17 @@ export async function runWorkflow(
   }
 
   try {
+    // Older persisted flows may contain empty confirmation text. Check before any dispatch.
+    const checked = new Set<FlowName>()
+    const preflight = (flow: FlowName) => {
+      if (checked.has(flow)) return
+      checked.add(flow)
+      validateProofText(set[flow], flow)
+      for (const s of set[flow]) {
+        if (!s.disabled && s.action === 'call' && s.flow) preflight(s.flow)
+      }
+    }
+    preflight(run.flow)
     await execute(run.flow, [])
     if (already) return report('already_signed', '已确认今日已签')
     if (confirmed) return report('success', '已命中签到成功标识')
@@ -147,9 +162,11 @@ export async function runWorkflow(
     return report('completed', '测试完成')
   } catch (error) {
     if (port.signal?.aborted) return report(submitted ? 'interrupted' : 'cancelled', '已停止流程')
-    return report(
+    const failure = report(
       submitted && !(error instanceof DeclaredFailure) ? 'interrupted' : 'failed',
-      position + ' · ' + (error instanceof Error ? error.message : '执行失败')
+      (position ? position + ' · ' : '') + (error instanceof Error ? error.message : '执行失败')
     )
+    if (currentStep) failure.failedAt = currentStep
+    return failure
   }
 }

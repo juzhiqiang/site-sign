@@ -246,6 +246,19 @@ export class EmbeddedBrowserInspector {
     }
   }
 
+  private pickedElement(
+    raw: RawPickedElementPayload,
+    mainUrl: string,
+    subframe?: { url: string; name: string }
+  ) {
+    if (!subframe) return buildPickedElementResult(raw)
+    const prefix = this.workflowOrigin
+      ? raw.workflowFramePrefix
+      : buildIframeSelectorPrefix(subframe.url, mainUrl, subframe.name)
+    if (!prefix) return
+    return buildPickedElementResult(applyIframePrefixToPickedPayload(raw, prefix))
+  }
+
   async collectPickedElement(sourceFrame?: WebFrameMain): Promise<void> {
     if (this.collectingPicker) return
     const tab = this.getActiveTab()
@@ -258,9 +271,7 @@ export class EmbeddedBrowserInspector {
       const mainFrameUrl = mainFrame?.url || wc.getURL() || ''
       let raw: RawPickedElementPayload | null = null
       let cancelled = false
-      let pickedFromSubframe = false
-      let pickedFrameUrl = ''
-      let pickedFrameName = ''
+      let subframe: { url: string; name: string } | undefined
 
       const readState = async (
         frame: ExecutableFrame
@@ -278,9 +289,7 @@ export class EmbeddedBrowserInspector {
         const res = await readState(this.wrapWebFrameMain(sourceFrame, isMain))
         if (res?.payload) {
           raw = res.payload
-          pickedFromSubframe = !isMain
-          pickedFrameUrl = sourceFrame.url || ''
-          pickedFrameName = sourceFrame.name || ''
+          if (!isMain) subframe = { url: sourceFrame.url, name: sourceFrame.name }
         } else if (res?.cancelled) {
           cancelled = true
         }
@@ -291,9 +300,7 @@ export class EmbeddedBrowserInspector {
           const res = await readState(frame)
           if (res?.payload) {
             raw = res.payload
-            pickedFromSubframe = !frame.isMainFrame
-            pickedFrameUrl = frame.url
-            pickedFrameName = frame.name
+            if (!frame.isMainFrame) subframe = frame
             break
           }
           if (res?.cancelled) {
@@ -314,13 +321,7 @@ export class EmbeddedBrowserInspector {
         return
       }
 
-      const normalizedRaw = pickedFromSubframe
-        ? applyIframePrefixToPickedPayload(
-            raw,
-            buildIframeSelectorPrefix(pickedFrameUrl, mainFrameUrl, pickedFrameName)
-          )
-        : raw
-      tab.setLastPicked(buildPickedElementResult(normalizedRaw))
+      tab.setLastPicked(this.pickedElement(raw, mainFrameUrl, subframe))
       this.onStateChanged()
     } catch {
       this.pickerActive = false
@@ -376,13 +377,12 @@ export class EmbeddedBrowserInspector {
             ((tab.recordOrigin || this.workflowOrigin) && ev.action !== 'click')
           )
             continue
-          const normalizedRaw = !frame.isMainFrame
-            ? applyIframePrefixToPickedPayload(
-                ev.payload,
-                buildIframeSelectorPrefix(frame.url, mainFrameUrl, frame.name)
-              )
-            : ev.payload
-          const picked = buildPickedElementResult(normalizedRaw)
+          const picked = this.pickedElement(
+            ev.payload,
+            mainFrameUrl,
+            frame.isMainFrame ? undefined : frame
+          )
+          if (!picked) continue
           const step: RecipeStep =
             ev.action === 'fill'
               ? {

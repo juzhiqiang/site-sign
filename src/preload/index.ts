@@ -7,6 +7,8 @@ const api: SiteSignApi = {
     ipcRenderer.invoke(IPC_CHANNELS.CONFIRM_WORKFLOW_REDIRECT, tabId, origin),
   startWorkflowCapture: (tabId, kind) =>
     ipcRenderer.invoke(IPC_CHANNELS.START_WORKFLOW_CAPTURE, tabId, kind),
+  previewWorkflowTarget: (tabId, step) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PREVIEW_WORKFLOW_TARGET, tabId, step),
   saveWorkflows: (tabId, set) => ipcRenderer.invoke(IPC_CHANNELS.SAVE_WORKFLOWS, tabId, set),
   runSavedWorkflow: (tabId, flow) =>
     ipcRenderer.invoke(IPC_CHANNELS.RUN_WORKFLOW, tabId, null, { flow }),

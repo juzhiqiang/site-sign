@@ -35,7 +35,13 @@ describe('account workflows', () => {
         { type: 'wait', ms: 500 }
       ])
     ).toEqual([
-      { id: expect.any(String), name: '领取', action: 'click', selector: '#claim' },
+      {
+        id: expect.any(String),
+        name: '领取',
+        action: 'click',
+        selector: '#claim',
+        frameScope: 'exact'
+      },
       { id: expect.any(String), name: '等待 500 毫秒', action: 'wait', ms: 500 }
     ])
   })
@@ -105,7 +111,7 @@ describe('account workflows', () => {
     const set = flows()
     set.checkin = [
       step('submit', 'submit', { selector: '#submit', to: null }),
-      step('proof', 'success', { selector: '#success' })
+      step('proof', 'success', { selector: '#success', text: '成功' })
     ]
     const performed: string[] = []
     const result = await runWorkflow(
@@ -213,7 +219,7 @@ describe('account workflows', () => {
     const set = flows()
     set.checkin = [
       step('skip', 'fail', { disabled: true }),
-      step('done', 'signed', { selector: '#done', retries: 1 }),
+      step('done', 'signed', { selector: '#done', retries: 1, text: '已签到' }),
       ...set.checkin
     ]
     const perform = vi.fn().mockRejectedValueOnce(new Error('未出现')).mockResolvedValue({})
@@ -232,7 +238,7 @@ describe('account workflows', () => {
       }),
       step('already', 'signed', { selector: '#status', text: '已签到' }),
       step('claim', 'submit', { selector: '#claim' }),
-      step('success', 'success', { selector: '#success' })
+      step('success', 'success', { selector: '#success', text: '成功' })
     ]
     const result = await runWorkflow(
       set,

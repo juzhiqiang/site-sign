@@ -77,8 +77,7 @@ export async function uniqueTarget(
  const style=getComputedStyle(el)
  // Generic check-in labels may also appear on navigation links and floating widget launchers.
  if(cfg.generic&&(el.matches('a:not([role="button"])')||style.position==='fixed'))return false
- if(!isElementInteractable(el, true))return false
- if(el.matches('input:not([type="submit"]):not([type="button"]),textarea,iframe,[contenteditable="true"]'))return false
+ if(!isStrictClickTarget(el))return false
  return (cfg.common?['立即签到','每日签到','确认签到','今日签到','点击签到'].includes(label(el)):!cfg.text||label(el)===normalizeElementText(cfg.text))&&!cfg.exclude.some(s=>normalizeElementText(s)&&label(el).includes(normalizeElementText(s)))
  })
  if(matches.length!==1)return {count:matches.length}
@@ -87,17 +86,10 @@ export async function uniqueTarget(
  // Check before reserving a submission, and again in the dispatch script.
  // Keep covered matches in the count so ambiguity cannot silently disappear.
  el.scrollIntoView({block:'center',behavior:'instant'})
- const ready=()=>{
-   if(!el.isConnected || !isElementInteractable(el,true))return false
-   const r=el.getBoundingClientRect()
-   let hit=deepElementFromPoint(r.left+r.width/2,r.top+r.height/2)
-   while(hit && hit!==el) hit=hit.parentElement || hit.getRootNode().host
-   return hit===el
- }
- if(!ready())return {...result,blocked:true}
+ if(!clickReady(el))return {...result,blocked:true}
  if(${commit}){
    const original=label(el)
-   result.clicked=dispatchDomClick(el,()=>ready() && label(el)===original)
+   result.clicked=dispatchDomClick(el,()=>clickReady(el) && label(el)===original)
  }
  return result
  })()`

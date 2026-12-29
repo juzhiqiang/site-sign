@@ -403,7 +403,7 @@ export class AppRepository {
     for (const owner of [next, ...(next.accounts ?? [])]) {
       if (!owner.workflows) continue
       owner.workflows = rebaseWorkflow(owner.workflows, site.siteUrl, origin)
-      validateWorkflows(owner.workflows, next.siteUrl)
+      validateWorkflows(owner.workflows, next.siteUrl, true, 'stored')
     }
     next.updatedAt = new Date().toISOString()
     if (!isStoredSites([next])) throw Error('更新后的站点配置无效，未保存更改')

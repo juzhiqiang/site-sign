@@ -9,6 +9,7 @@ export interface SelectorCandidate {
 }
 
 export interface RawPickedElementPayload {
+  workflowFramePrefix?: string
   tagName: string
   id?: string
   role?: string
@@ -184,58 +185,34 @@ export interface ParsedIframeSelector {
 const IFRAME_SEGMENT_RE =
   /^iframe(?:[#.][^[\s>]+)?(?:\[\s*(src|name)\s*(?:\*|\^|\$)?=\s*(?:"([^"]*)"|'([^']*)')\s*\])?$/i
 
+/** Keep each ancestor rule separate. URL matching uses the live document path. */
+export function splitIframeSelector(selector?: string) {
+  const parts = (selector ?? '').split('>>>').map((s) => s.trim())
+  const frames = []
+  while (parts.length > 1) {
+    const match = parts[0].match(IFRAME_SEGMENT_RE)
+    if (!match) break
+    const segment = parts.shift()!
+    const attr = match[1]?.toLowerCase()
+    const value = (match[2] ?? match[3] ?? '').trim()
+    const css = attr ? segment.slice(0, segment.indexOf('[')) : segment
+    const op = segment.match(/([*^$]?)=/)?.[1] ?? ''
+    frames.push({ css, attr, value, op })
+  }
+  return { frames, innerSelector: parts.join(' >>> ') }
+}
+
 /**
  * Parse optional leading `iframe[src*="..."] >>> ` / `iframe >>> ` prefixes without ever
  * mistaking Shadow DOM piercing selectors (e.g. `#ck-widget-host >>> #fab`) for iframes.
  */
 export function parseIframeSelector(selector?: string): ParsedIframeSelector {
-  const raw = (selector ?? '').trim()
-  if (!raw || !raw.includes('>>>')) {
-    return {
-      isIframeScoped: false,
-      frameUrlHints: [],
-      frameNameHints: [],
-      innerSelector: raw
-    }
-  }
-
-  const segments = raw
-    .split('>>>')
-    .map((s) => s.trim())
-    .filter(Boolean)
-
-  let consumed = 0
-  const frameUrlHints: string[] = []
-  const frameNameHints: string[] = []
-
-  // Never consume the final segment (it is the element selector inside the iframe)
-  while (consumed < segments.length - 1) {
-    const match = segments[consumed].match(IFRAME_SEGMENT_RE)
-    if (!match) break
-    const attrName = match[1]?.toLowerCase()
-    const attrVal = (match[2] ?? match[3] ?? '').trim()
-    if (attrName === 'src' && attrVal) {
-      frameUrlHints.push(attrVal)
-    } else if (attrName === 'name' && attrVal) {
-      frameNameHints.push(attrVal)
-    }
-    consumed += 1
-  }
-
-  if (consumed === 0) {
-    return {
-      isIframeScoped: false,
-      frameUrlHints: [],
-      frameNameHints: [],
-      innerSelector: raw
-    }
-  }
-
+  const { frames, innerSelector } = splitIframeSelector(selector)
   return {
-    isIframeScoped: true,
-    frameUrlHints,
-    frameNameHints,
-    innerSelector: segments.slice(consumed).join(' >>> ')
+    isIframeScoped: frames.length > 0,
+    frameUrlHints: frames.filter((f) => f.attr === 'src' && f.value).map((f) => f.value),
+    frameNameHints: frames.filter((f) => f.attr === 'name' && f.value).map((f) => f.value),
+    innerSelector: frames.length ? innerSelector : (selector ?? '').trim()
   }
 }
 
@@ -329,8 +306,7 @@ export function orderFramesForSelector<
     const frameName = (frame.name || '').trim()
     const urlOk = parsed.frameUrlHints.every((hint) => lowerUrl.includes(hint.toLowerCase()))
     const nameOk =
-      parsed.frameNameHints.length === 0 ||
-      parsed.frameNameHints.some((hint) => frameName === hint)
+      parsed.frameNameHints.length === 0 || parsed.frameNameHints.some((hint) => frameName === hint)
     if (urlOk && nameOk) {
       matched.push(frame)
     } else {

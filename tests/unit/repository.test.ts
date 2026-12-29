@@ -115,7 +115,7 @@ describe('AppRepository', () => {
       mode: 'custom',
       login: [],
       balance: [],
-      checkin: [{ id: 'a', action: 'success', selector: '#ok', name: '确认结果' }]
+      checkin: [{ id: 'a', action: 'success', selector: '#ok', name: '确认结果', text: '成功' }]
     } satisfies import('../../src/shared/workflows').WorkflowSet
     expect(() => repo.saveWorkflows(site.id, undefined, set)).toThrow()
     const saved = repo.saveWorkflows(site.id, 'a', set)

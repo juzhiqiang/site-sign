@@ -1,4 +1,4 @@
-import type { WorkflowSet, WorkflowRun, WorkflowReport } from './workflows'
+import type { WorkflowSet, WorkflowRun, WorkflowReport, WorkflowStep } from './workflows'
 import type {
   AppSettings,
   AppSnapshot,
@@ -27,6 +27,7 @@ import type {
 export const IPC_CHANNELS = {
   CONFIRM_WORKFLOW_REDIRECT: 'sitesign:confirm-workflow-redirect',
   START_WORKFLOW_CAPTURE: 'sitesign:start-workflow-capture',
+  PREVIEW_WORKFLOW_TARGET: 'sitesign:preview-workflow-target',
   SAVE_WORKFLOWS: 'sitesign:save-workflows',
   RUN_WORKFLOW: 'sitesign:run-workflow',
   GET_SNAPSHOT: 'sitesign:get-snapshot',
@@ -97,6 +98,7 @@ export const IPC_CHANNELS = {
 export interface SiteSignApi {
   confirmWorkflowRedirect(tabId: string, origin: string): Promise<boolean>
   startWorkflowCapture(tabId: string, kind: 'picker' | 'recording'): Promise<void>
+  previewWorkflowTarget(tabId: string, step: WorkflowStep): Promise<string>
   saveWorkflows(tabId: string, workflows: WorkflowSet): Promise<void>
   runSavedWorkflow(tabId: string, flow: 'login' | 'balance'): Promise<WorkflowReport>
   testWorkflow(tabId: string, workflows: WorkflowSet, run: WorkflowRun): Promise<WorkflowReport>

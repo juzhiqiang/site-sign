@@ -1,4 +1,4 @@
-import { flows } from '../../shared/workflows'
+import { flows, validateWorkflowPreview } from '../../shared/workflows'
 import { validateResourceEdit } from '../../shared/resources'
 import { IPC_CHANNELS } from '../../shared/ipc'
 import { isHttpOrHttpsUrl } from '../../shared/site-utils'
@@ -33,6 +33,10 @@ export function validateIpcArguments(channel: string, args: unknown[]): void {
         new URL(second).origin !== second
       )
         fail()
+      break
+    case IPC_CHANNELS.PREVIEW_WORKFLOW_TARGET:
+      if (args.length !== 2 || !id(first)) fail()
+      validateWorkflowPreview(second)
       break
     case IPC_CHANNELS.START_WORKFLOW_CAPTURE:
       if (args.length !== 2 || !id(first) || (second !== 'picker' && second !== 'recording')) fail()
