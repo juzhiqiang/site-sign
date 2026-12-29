@@ -27,6 +27,106 @@ const set = (step: WorkflowStep): WorkflowSet => ({
   checkin: [{ id: 'send', name: '提交', action: 'submit', selector: '#btn' }, step]
 })
 
+it.each([
+  'appears',
+  'changes',
+  'short timeout',
+  'absent',
+  'loading',
+  'missing frame',
+  'cancel',
+  'no reply'
+] as const)('waits for a reliable branch observation when the target is %s', async (scenario) => {
+  vi.useFakeTimers()
+  try {
+    const started = Date.now()
+    const controller = new AbortController()
+    const executeJavaScript = vi.fn(async () => {
+      const elapsed = Date.now() - started
+      if (scenario === 'no reply' && elapsed > 0) return new Promise<never>(() => {})
+      const matches =
+        scenario === 'short timeout'
+          ? elapsed >= 60
+          : ['appears', 'changes'].includes(scenario) && elapsed >= 250
+      return { visible: scenario === 'changes' || matches ? 1 : 0, count: matches ? 1 : 0 }
+    })
+    const wc = {
+      isDestroyed: () => false,
+      isLoadingMainFrame: () => scenario === 'loading' && Date.now() > started,
+      getURL: () => url,
+      executeJavaScript
+    } as unknown as WebContents
+    const flow = set(proof)
+    flow.checkin = [
+      {
+        id: 'test',
+        name: '判断',
+        action: 'branch',
+        text: '已签到',
+        selector: scenario === 'missing frame' ? 'iframe#absent >>> #state' : '#state',
+        timeout: scenario === 'short timeout' ? 100 : 500,
+        to: 'done',
+        otherwise: null
+      },
+      proof
+    ]
+    const { signal } = controller
+    const finish = vi.fn()
+    const result = runWorkflow(
+      flow,
+      { flow: 'checkin' },
+      { signal, perform: workflowPage({ wc, siteUrl: url, signal }) }
+    ).then((r) => {
+      finish()
+      return r
+    })
+    await vi.advanceTimersByTimeAsync(50)
+    expect.soft(finish).not.toHaveBeenCalled()
+    if (scenario === 'cancel') controller.abort()
+    await vi.advanceTimersByTimeAsync(460)
+    expect(finish).toHaveBeenCalledOnce()
+    const report = await result
+    const hit = scenario === 'appears' || scenario === 'changes' || scenario === 'short timeout'
+    expect(report.status).toBe(
+      hit
+        ? 'already_signed'
+        : scenario === 'absent'
+          ? 'unverified'
+          : scenario === 'cancel'
+            ? 'cancelled'
+            : 'failed'
+    )
+    if (hit || scenario === 'absent')
+      expect(report.trace.join(' ')).toContain(hit ? '可见 1，符合 1' : '可见 0，符合 0')
+    else expect(report.trace.join(' ')).not.toContain('不满足')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('opens the configured start page only for a full check-in without a leading navigation', async () => {
+  const openCheckinPage = vi.fn(async () => {})
+  const port = { openCheckinPage, perform: vi.fn(async () => ({})) }
+  const flow = set(proof)
+  flow.checkin = [{ id: 'login', name: '调用登录', action: 'call', flow: 'login' }, proof]
+  flow.login = [{ id: 'read', name: '已登录', action: 'visible', selector: '#ready' }]
+  await runWorkflow(flow, { flow: 'checkin' }, port)
+  expect(openCheckinPage).toHaveBeenCalledOnce()
+  expect(openCheckinPage.mock.invocationCallOrder[0]).toBeLessThan(
+    port.perform.mock.invocationCallOrder[0]
+  )
+  openCheckinPage.mockClear()
+  await runWorkflow(flow, { flow: 'login' }, port)
+  await runWorkflow(flow, { flow: 'checkin', startId: 'login' }, port)
+  await runWorkflow(flow, { flow: 'checkin', startId: 'done', single: true }, port)
+  flow.checkin.unshift(
+    { ...proof, id: 'skip', disabled: true },
+    { id: 'goto', name: '入口', action: 'goto', url: '/other' }
+  )
+  await runWorkflow(flow, { flow: 'checkin' }, port)
+  expect(openCheckinPage).not.toHaveBeenCalled()
+})
+
 it.each(['probe', 'cancel', 'dispatch'])(
   'limits a missing frame reply during %s',
   async (phase) => {

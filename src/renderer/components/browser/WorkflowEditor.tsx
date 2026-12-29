@@ -698,14 +698,19 @@ export function WorkflowEditor({
               </button>
             </>
           )}
-          <span className="wf-warning">测试会实际操作网页</span>
+          <span className="wf-warning">
+            {flow === 'checkin' ? '完整测试会重开起始页并实际操作' : '测试会实际操作网页'}
+          </span>
         </div>
         <div
           className={failed ? 'wf-error' : 'wf-result'}
           data-testid="workflow-output"
           role="status"
         >
-          {message || '在当前页面测试，正式签到从站点首页或首步网址开始'}
+          {message ||
+            (flow === 'checkin'
+              ? '完整测试与列表签到从站点首页或首步网址开始。单步和从此步测试沿用当前页面。'
+              : '在当前页面测试')}
           {trace.length > 0 && (
             <details>
               <summary>执行记录 ({trace.length})</summary>

@@ -8,6 +8,7 @@ import {
   flowNames,
   hasTarget,
   requiresProofText,
+  workflowTimeoutMs,
   type FlowName,
   type WorkflowAction,
   type WorkflowStep
@@ -242,7 +243,7 @@ export function WorkflowProperties({
       {a === 'submit' && <p>这是实际提交。请在后续步骤标记签到成功的依据。</p>}
       {a === 'click' && flow === 'checkin' && <p>领取按钮请选「提交签到」，以防重复领取。</p>}
       {a === 'manual' && <p>请标记人工操作完成后出现的元素。运行时将打开页面等待你处理。</p>}
-      {a === 'branch' && <p>立即检查可见元素。页面加载较慢时，请先添加等待步骤。</p>}
+      {a === 'branch' && <p>找到符合条件的元素立即走「满足」。等到超时仍未命中才走「不满足」。</p>}
       {a === 'branch' ? (
         <div className="wf-paths">
           {jump('满足时前往', 'to')}
@@ -251,7 +252,7 @@ export function WorkflowProperties({
       ) : (
         !['signed', 'end', 'fail'].includes(a) && jump('完成后前往', 'to')
       )}
-      {(hasTarget(a) || a === 'goto' || a === 'refresh') && a !== 'branch' && (
+      {(hasTarget(a) || a === 'goto' || a === 'refresh') && (
         <div className="wf-pair">
           <label>
             超时 (秒)
@@ -261,7 +262,7 @@ export function WorkflowProperties({
               max={300}
               step={0.001}
               title="0.1 至 300 秒，1 秒等于 1000 毫秒"
-              placeholder={a === 'manual' ? '120' : hasTarget(a) ? '6' : '30'}
+              placeholder={String(workflowTimeoutMs(a) / 1000)}
               value={step.timeout === undefined ? '' : step.timeout / 1000}
               onChange={(e) => {
                 setAdjusted(undefined)
@@ -291,7 +292,7 @@ export function WorkflowProperties({
           </label>
         </div>
       )}
-      {(hasTarget(a) || a === 'goto' || a === 'refresh') && a !== 'branch' && (
+      {(hasTarget(a) || a === 'goto' || a === 'refresh') && (
         <p role="status">
           {adjusted?.id === step.id && step.timeout === adjusted.seconds * 1000
             ? `超时已调整为 ${adjusted.seconds} 秒`

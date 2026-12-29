@@ -13,10 +13,13 @@ class DeclaredFailure extends Error {}
 
 interface Observation {
   matched?: boolean
+  summary?: string
   amount?: number
   text?: string
 }
 export interface WorkflowPort {
+  /** Only top-level check-in entry points provide this. Recipes keep their live page. */
+  openCheckinPage?: () => Promise<void>
   perform: (
     step: WorkflowStep,
     beforeDispatch: () => void,
@@ -116,7 +119,10 @@ export async function runWorkflow(
             current +
               (observation.matched ? ' · 满足' : ' · 不满足') +
               ' → ' +
-              (list.find((t) => t.id === next)?.name ?? '下一步')
+              (next === null
+                ? '结束当前路径'
+                : (list.find((t) => t.id === next)?.name ?? '下一步')) +
+              (observation.summary ? ' · ' + observation.summary : '')
           )
         }
         if (s.action === 'extract' && s.variable && observation.text !== undefined) {
@@ -154,6 +160,14 @@ export async function runWorkflow(
       }
     }
     preflight(run.flow)
+    if (port.signal?.aborted) throw Error('CANCELLED')
+    if (port.openCheckinPage && run.flow === 'checkin' && !run.startId && !run.single) {
+      const first = set.checkin.find((step) => !step.disabled)
+      if (first && first.action !== 'goto') {
+        log('打开自定义流程起始页')
+        await port.openCheckinPage()
+      }
+    }
     await execute(run.flow, [])
     if (already) return report('already_signed', '已确认今日已签')
     if (confirmed) return report('success', '已命中签到成功标识')

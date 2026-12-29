@@ -33,6 +33,12 @@ export const actionNames = {
   end: '结束流程'
 }
 export type WorkflowAction = keyof typeof actionNames
+export function workflowTimeoutMs(action: WorkflowAction): number {
+  if (action === 'manual') return 120000
+  if (action === 'branch') return 2000
+  if (action === 'goto' || action === 'refresh') return 30000
+  return 6000
+}
 export interface WorkflowPosition {
   x: number
   y: number

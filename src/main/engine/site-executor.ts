@@ -663,10 +663,6 @@ export class SiteExecutor {
     const executeInWindow = async (): Promise<SiteRunResult> => {
       if (custom) {
         const wc = win.webContents
-        if (workflows.checkin.find((s) => !s.disabled)?.action !== 'goto') {
-          updateStatus('navigating', '打开自定义流程起始页')
-          await this.runner.navigate(win, effectiveSite.siteUrl, undefined, signal)
-        }
         const perform = workflowPage({
           wc,
           siteUrl: effectiveSite.siteUrl,
@@ -683,6 +679,8 @@ export class SiteExecutor {
           { flow: 'checkin' },
           {
             signal,
+            openCheckinPage: () =>
+              this.runner.navigate(win, effectiveSite.siteUrl, undefined, signal),
             unit: (ctx.account ?? ctx.site).resource?.unit ?? ctx.site.verify?.unitLabel,
             onTrace: (message) => updateStatus('checking_in', message),
             onSubmit: () => {
