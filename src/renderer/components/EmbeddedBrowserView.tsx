@@ -907,7 +907,7 @@ export function EmbeddedBrowserView({
             site={currentSite}
             sites={sites}
             browser={browser}
-            picked={activePicked}
+            picked={activePicked?.inspectionOnly ? undefined : activePicked}
             busy={busy}
             save={onSaveSite}
             record={onToggleRecording}

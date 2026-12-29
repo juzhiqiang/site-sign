@@ -11,7 +11,6 @@ export interface ExecutableFrame {
 }
 
 const EXCLUDED_SUBFRAME_PATTERNS = [
-  'challenges.cloudflare.com',
   'hcaptcha.com',
   'recaptcha.net',
   'google.com/recaptcha',
@@ -24,11 +23,14 @@ const EXCLUDED_SUBFRAME_PATTERNS = [
   'googlesyndication.com'
 ]
 
-/**
- * Exclude anti-bot challenge, CAPTCHA, tracker, and browser-internal error subframes
- * from both picker injection and DOM automation.
- */
-export function isExcludedSubframeUrl(url: string): boolean {
+type FramePurpose = 'automation' | 'inspection'
+
+export function isVerificationFrame(url: string): boolean {
+  return URL.canParse(url) && new URL(url).hostname === 'challenges.cloudflare.com'
+}
+
+/** Only the browser's manual inspector may include a Turnstile frame. */
+export function isExcludedSubframeUrl(url: string, purpose: FramePurpose = 'automation'): boolean {
   const lower = (url || '').trim().toLowerCase()
   if (!lower) return false
   if (
@@ -38,7 +40,10 @@ export function isExcludedSubframeUrl(url: string): boolean {
   ) {
     return true
   }
-  return EXCLUDED_SUBFRAME_PATTERNS.some((pattern) => lower.includes(pattern))
+  return (
+    (purpose !== 'inspection' && isVerificationFrame(url)) ||
+    EXCLUDED_SUBFRAME_PATTERNS.some((pattern) => lower.includes(pattern))
+  )
 }
 
 function wrapWebFrameMain(frame: WebFrameMain, isMainFrame: boolean): ExecutableFrame {
@@ -55,11 +60,14 @@ function wrapWebFrameMain(frame: WebFrameMain, isMainFrame: boolean): Executable
 }
 
 /**
- * Return mainFrame followed by all interactable non-CAPTCHA descendant iframes
+ * Return mainFrame followed by the descendant frames allowed for this operation
  * (both same-origin and cross-origin). Gracefully falls back to webContents.executeJavaScript
  * for lightweight unit-test mocks that do not populate `mainFrame`.
  */
-export function getInteractableFrames(webContents: WebContents): ExecutableFrame[] {
+export function getInteractableFrames(
+  webContents: WebContents,
+  purpose: FramePurpose = 'automation'
+): ExecutableFrame[] {
   try {
     const mainFrame = webContents.mainFrame
     if (mainFrame && Array.isArray(mainFrame.framesInSubtree)) {
@@ -73,7 +81,7 @@ export function getInteractableFrames(webContents: WebContents): ExecutableFrame
         if (!frame || frame === mainFrame) continue
         if (frame.isDestroyed() || frame.detached) continue
         if (seen.has(frame.frameTreeNodeId)) continue
-        if (isExcludedSubframeUrl(frame.url || '')) continue
+        if (isExcludedSubframeUrl(frame.url || '', purpose)) continue
         seen.add(frame.frameTreeNodeId)
         result.push(wrapWebFrameMain(frame, false))
       }
@@ -90,7 +98,8 @@ export function getInteractableFrames(webContents: WebContents): ExecutableFrame
       name: '',
       isMainFrame: true,
       detached: false,
-      isDestroyed: () => (typeof webContents.isDestroyed === 'function' ? webContents.isDestroyed() : false),
+      isDestroyed: () =>
+        typeof webContents.isDestroyed === 'function' ? webContents.isDestroyed() : false,
       executeJavaScript: (code: string, userGesture: boolean = true) =>
         webContents.executeJavaScript(code, userGesture)
     }

@@ -678,6 +678,386 @@ test.describe('Maintenance and IPC boundaries', () => {
     }
   })
 
+  test('browser quick setup inspects a locally simulated Turnstile frame without activating or applying it', async () => {
+    const server = http.createServer((_req, res) => {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8')
+      res.end('<div id="host"></div>')
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const url = 'http://127.0.0.1:' + (server.address() as AddressInfo).port + '/'
+      const id = await page.evaluate(async (siteUrl) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        return (
+          await api.upsertSite({
+            name: '模拟检查',
+            siteUrl,
+            enabled: true,
+            authType: 'password',
+            loginRule: {},
+            checkinRule: { mode: 'visit', successKeywords: [], alreadySignedKeywords: [] }
+          })
+        ).id
+      }, url)
+      await page.reload()
+      await page.getByTestId('btn-open-site-' + id).click()
+      await expect(page.getByTestId('btn-browser-picker')).toBeVisible()
+      await expect
+        .poll(() =>
+          app.evaluate(
+            ({ webContents }, address) =>
+              webContents
+                .getAllWebContents()
+                .some((w) => w.getURL() === address && !w.isLoadingMainFrame()),
+            url
+          )
+        )
+        .toBe(true)
+      await app.evaluate(async ({ webContents }, address) => {
+        const wc = webContents.getAllWebContents().find((w) => w.getURL() === address)!
+        // Intercept the entire HTTPS scheme in this isolated fixture before mounting the iframe.
+        wc.session.protocol.handle(
+          'https',
+          () =>
+            new Response('<button id="sample" onclick="this.textContent=123">sample</button>', {
+              headers: { 'content-type': 'text/html' }
+            })
+        )
+        await wc.executeJavaScript(
+          `document.querySelector('#host').innerHTML='<iframe src="https://challenges.cloudflare.com/fixture?test=PRIVATE_QUERY"></iframe>'`
+        )
+      }, url)
+      const frame = (code: string) =>
+        app.evaluate(
+          ({ webContents }, args) =>
+            webContents
+              .getAllWebContents()
+              .find((w) => w.getURL() === args.url)
+              ?.mainFrame.frames[0]?.executeJavaScript(args.code),
+          { url, code }
+        )
+      await expect
+        .poll(() => frame("document.querySelector('#sample')?.textContent"))
+        .toBe('sample')
+      await page.getByTestId('btn-browser-picker').click()
+      const active = "!!document.querySelector('#__sitesign_picker_overlay')"
+      await expect.poll(() => frame(active)).toBe(true)
+      await frame("document.querySelector('#sample').click()")
+      await expect(page.getByTestId('picked-selector-value')).toHaveText(
+        'iframe[src*="challenges.cloudflare.com"] >>> #sample'
+      )
+      await expect(page.getByTestId('picker-match-count')).toContainText('唯一命中')
+      await expect(page.getByText(/验证组件仅供手动检查/)).toBeVisible()
+      await expect(page.getByTestId('btn-apply-checkin-btn')).toHaveCount(0)
+      expect(await frame("document.querySelector('#sample').textContent")).toBe('sample')
+      await page.getByTestId('workflow-toggle').click()
+      await page.getByTestId('workflow-pick').click()
+      await expect(page.getByTestId('workflow-pick')).toBeDisabled()
+      expect(await frame(active)).toBe(false)
+    } finally {
+      server.close()
+    }
+  })
+
+  test('full workflow test and list run both start fresh and wait for successive button states', async () => {
+    let visits = 0
+    let claims = 0
+    let wrongClicks = 0
+    const server = http.createServer((req, res) => {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8')
+      res.setHeader('Cache-Control', 'no-store')
+      if (req.url === '/claim') {
+        claims++
+        return res.end('完成')
+      }
+      if (req.url === '/wrong') wrongClicks++
+      if (req.url !== '/start') return res.end()
+      visits++
+      res.end(`<button id="open">打开面板</button>
+        <button id="fallback" onclick="fetch('/wrong')">领取</button>
+        <script>
+          const delay = ${visits === 1 ? 0 : claims ? 210 : 430}
+          document.querySelector('#open').onclick = () => {
+            const button = document.createElement('button')
+            button.id = 'play'
+            button.textContent = '加载中'
+            button.onclick = async () => {button.textContent = await (await fetch('/claim')).text()}
+            setTimeout(() => document.body.append(button), delay)
+            setTimeout(() => button.textContent = '${visits === 1 || claims > 0 ? '今日已签' : '抽一次'}', delay * 2)
+          }
+        </script>`)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const url = 'http://127.0.0.1:' + (server.address() as AddressInfo).port + '/start'
+      const id = await page.evaluate(async (siteUrl) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        return (
+          await api.upsertSite({
+            name: '延迟面板',
+            siteUrl,
+            enabled: true,
+            authType: 'manual',
+            loginRule: {},
+            checkinRule: { mode: 'manual', successKeywords: [], alreadySignedKeywords: [] }
+          })
+        ).id
+      }, url)
+      await page.reload()
+      await page.getByTestId('tab-resources').click()
+      await page
+        .getByTestId('resource-' + id)
+        .getByText('打开')
+        .click()
+      await page.getByTestId('workflow-toggle').click()
+      await expect(page.getByTestId('workflow-pick')).toBeEnabled()
+      await page.evaluate(async () => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        const tab = (await api.getSnapshot()).embeddedBrowser.activeTabId!
+        await api.saveWorkflows(tab, {
+          mode: 'custom',
+          login: [],
+          balance: [],
+          checkin: [
+            { id: 'open', name: '打开面板', action: 'click', selector: '#open' },
+            {
+              id: 'done',
+              name: '判断已签',
+              action: 'branch',
+              selector: '#play',
+              frameScope: 'exact',
+              text: '今日已签',
+              to: 'signed',
+              timeout: 600
+            },
+            {
+              id: 'ready',
+              name: '判断可领取',
+              action: 'branch',
+              selector: '#play',
+              text: '抽一次',
+              to: 'play'
+            },
+            { id: 'other', name: '错误分支', action: 'click', selector: '#fallback', to: 'failed' },
+            { id: 'failed', name: '不应走到这里', action: 'fail' },
+            { id: 'play', name: '领取', action: 'submit', selector: '#play' },
+            {
+              id: 'success',
+              name: '完成',
+              action: 'success',
+              selector: '#play',
+              text: '完成',
+              to: null
+            },
+            {
+              id: 'signed',
+              name: '今日已签',
+              action: 'signed',
+              selector: '#play',
+              text: '今日已签'
+            }
+          ]
+        })
+      })
+      const output = page.getByTestId('workflow-output')
+      await page.getByTestId('workflow-all').click()
+      await expect(page.getByTestId('workflow-one')).toBeVisible()
+      await expect.soft(output).toContainText('已命中签到成功标识', { timeout: 3500 })
+      expect.soft(visits).toBe(2)
+      await page.getByRole('tab', { name: '站点工作台' }).click()
+      await page.getByTestId('btn-run-single-' + id).click()
+      await expect
+        .soft(page.getByTestId('site-status-' + id))
+        .toHaveText('今日已签', { timeout: 5000 })
+      expect.soft(visits).toBe(3)
+      expect.soft(wrongClicks).toBe(0)
+      expect.soft(claims).toBe(1)
+      await page.getByTestId('tab-embedded-browser').click()
+      if (!(await page.getByTestId('workflow-list').isVisible()))
+        await page.getByTestId('workflow-toggle').click()
+      await page.getByTestId('workflow-node-1').click()
+      await expect(page.getByLabel('超时 (秒)')).toHaveValue('0.6', { timeout: 1500 })
+      await page.getByTestId('workflow-one').click()
+      await expect(output).toContainText('可见 1，符合 0')
+      expect(visits).toBe(3)
+    } finally {
+      server.close()
+    }
+  })
+
+  test('workflow popup condition opens a missing dialog once and waits for automatic popups', async () => {
+    let automatic = false
+    const server = http.createServer((req, res) => {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8')
+      res.setHeader('Cache-Control', 'no-store')
+      if (req.url === '/outer') return res.end('<iframe src="/inner"></iframe>')
+      if (req.url === '/inner')
+        return res.end(`<div id="host"></div><script>
+          document.querySelector('#host').attachShadow({mode:'open'}).innerHTML='<b id="title">已签到</b>'
+        </script>`)
+      res.end(`<button id="open">打开</button><dialog><b id="title">已签到</b></dialog>
+        <div id="slot"></div>
+        <script>
+          window.opens=0
+          window.mount=()=>document.querySelector('#slot').innerHTML='<iframe id="panel" src="/outer"></iframe>'
+          document.querySelector('#open').onclick=()=>{window.opens++;window.mount()}
+          if (${automatic}) {
+            document.querySelector('#open').remove()
+            setTimeout(window.mount, 120)
+          }
+        </script>`)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const url = 'http://127.0.0.1:' + (server.address() as AddressInfo).port + '/'
+      const id = await page.evaluate(async (siteUrl) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        return (
+          await api.upsertSite({
+            name: '可选弹窗',
+            siteUrl,
+            enabled: true,
+            authType: 'manual',
+            loginRule: {},
+            checkinRule: { mode: 'manual', successKeywords: [], alreadySignedKeywords: [] }
+          })
+        ).id
+      }, url)
+      await page.reload()
+      await page.getByTestId('tab-resources').click()
+      await page
+        .getByTestId('resource-' + id)
+        .getByText('打开')
+        .click()
+      await page.getByTestId('workflow-toggle').click()
+      await expect(page.getByTestId('workflow-pick')).toBeEnabled()
+      const web = (code: string) =>
+        app.evaluate(
+          ({ webContents }, args) =>
+            webContents
+              .getAllWebContents()
+              .find((w) => w.getURL() === args.url)!
+              .executeJavaScript(args.code),
+          { url, code }
+        )
+      const selector = 'iframe#panel >>> iframe[src="/inner"] >>> #host >>> #title'
+      await page.evaluate(async (target) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        const tab = (await api.getSnapshot()).embeddedBrowser.activeTabId!
+        await api.saveWorkflows(tab, {
+          mode: 'custom',
+          login: [],
+          balance: [],
+          checkin: [
+            {
+              id: 'test',
+              name: '检查面板',
+              action: 'branch',
+              selector: target,
+              frameScope: 'exact',
+              timeout: 500,
+              to: 'proof',
+              otherwise: 'open'
+            },
+            {
+              id: 'open',
+              name: '打开面板',
+              action: 'click',
+              selector: '#open',
+              frameScope: 'exact'
+            },
+            {
+              id: 'proof',
+              name: '检查结果',
+              action: 'signed',
+              selector: target,
+              text: '已签到',
+              frameScope: 'exact',
+              timeout: 1500
+            }
+          ]
+        })
+      }, selector)
+      const run = (target?: string) =>
+        page.evaluate(async (marker) => {
+          const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+          const snapshot = await api.getSnapshot()
+          const flow = snapshot.sites[0].workflows!
+          if (marker) flow.checkin[0].selector = flow.checkin[2].selector = marker
+          return api.testWorkflow(snapshot.embeddedBrowser.activeTabId!, flow, {
+            flow: 'checkin',
+            startId: 'test'
+          })
+        }, target)
+      // An ordinary status check must still stop when its page cannot be located.
+      expect((await run()).status).toBe('failed')
+      expect(await web('window.opens')).toBe(0)
+      await page.getByTestId('workflow-node-0').click()
+      await expect(page.getByLabel('判断方式')).toBeVisible({ timeout: 2000 })
+      await page.getByLabel('判断方式').selectOption('popup')
+      await page.getByTestId('workflow-view-toggle').click()
+      await expect(page.getByTestId('workflow-diagram')).toContainText('弹窗是否出现')
+      await page.getByTestId('workflow-preview').click()
+      await expect(page.getByTestId('workflow-output')).toContainText('弹窗未出现')
+      await page.getByTestId('workflow-save').click()
+      await expect(page.getByTestId('workflow-output')).toContainText('已保存')
+      const missing = await run()
+      expect(missing.status).toBe('already_signed')
+      expect(missing.trace.join(' ')).toContain('不满足 → 打开面板')
+      expect(await web('window.opens')).toBe(1)
+      expect((await run()).status).toBe('already_signed')
+      await web('document.querySelector("#panel").remove(); setTimeout(window.mount, 120)')
+      expect((await run()).status).toBe('already_signed')
+      expect(await web('window.opens')).toBe(1)
+      await web('document.querySelector("#panel").hidden=true')
+      expect((await run()).status).toBe('already_signed')
+      await web('document.querySelector("#panel").contentDocument.querySelector("iframe").remove()')
+      expect((await run()).status).toBe('already_signed')
+      expect(await web('window.opens')).toBe(3)
+      await web(
+        'document.querySelector("#panel").insertAdjacentElement("afterend",document.querySelector("#panel").cloneNode())'
+      )
+      expect((await run()).message).toContain('嵌入页不唯一')
+      await web(
+        `document.querySelector('#slot').innerHTML='<iframe id="panel" sandbox src="/outer"></iframe>'`
+      )
+      expect((await run()).status).toBe('failed')
+      await web('document.querySelector("#slot").replaceChildren()')
+      expect((await run('iframe#panel >>> #[')).message).toContain('定位规则无效')
+      expect(await web('window.opens')).toBe(3)
+      // A closed native dialog is absent even when its marker remains in the DOM.
+      await web('window.mount=()=>document.querySelector("dialog").showModal(); void 0')
+      expect((await run('dialog #title')).status).toBe('already_signed')
+      expect((await run('dialog #title')).status).toBe('already_signed')
+      expect(await web('window.opens')).toBe(4)
+      await web(`document.querySelector('dialog').close()
+        setTimeout(() => {
+          const host = document.querySelector('#slot').appendChild(document.createElement('div'))
+          host.attachShadow({mode:'open'}).innerHTML='<b id="late">已签到</b>'
+        }, 100)`)
+      const late = await run('#late')
+      expect(late.trace.join(' ')).toContain(' · 满足 → 检查结果')
+      expect(late.status).toBe('already_signed')
+      expect(await web('window.opens')).toBe(4)
+      await web(`window.mount = () => setTimeout(() => {
+        const host = document.querySelector('#slot').appendChild(document.createElement('div'))
+        host.attachShadow({mode:'open'}).innerHTML='<b id="manual">已签到</b>'
+      }, 180); void 0`)
+      const manual = await run('#manual')
+      expect(manual.trace.join(' ')).toContain('不满足 → 打开面板')
+      expect(manual.status).toBe('already_signed')
+      expect(await web('window.opens')).toBe(5)
+
+      // Use the actual saved configuration in a new list run with no manual opener.
+      automatic = true
+      await page.getByRole('tab', { name: '站点工作台' }).click()
+      await page.getByTestId('btn-run-single-' + id).click()
+      await expect(page.getByTestId('site-status-' + id)).toHaveText('今日已签', { timeout: 5000 })
+    } finally {
+      server.close()
+    }
+  })
+
   test('workflow targets filter status text, bind nested pages and never replay ambiguous submissions', async () => {
     const server = http.createServer((req, res) => {
       res.setHeader('Content-Type', 'text/html; charset=utf-8')
@@ -732,6 +1112,7 @@ test.describe('Maintenance and IPC boundaries', () => {
               .executeJavaScript(args.code),
           { url, code }
         )
+      // Inspect the live fixture, including the DOM changes made between assertions.
       const run = (checkin: import('../../src/shared/workflows').WorkflowStep[]) =>
         page.evaluate(async (steps) => {
           const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
@@ -739,7 +1120,7 @@ test.describe('Maintenance and IPC boundaries', () => {
           return api.testWorkflow(
             tab,
             { mode: 'custom', login: [], balance: [], checkin: steps },
-            { flow: 'checkin' }
+            { flow: 'checkin', startId: steps[0].id }
           )
         }, checkin)
       const proof = {
@@ -1001,9 +1382,12 @@ test.describe('Maintenance and IPC boundaries', () => {
         document.body.append(cover)
         setTimeout(()=>cover.remove(), 800)
       })()`)
-      await page.getByTestId('workflow-all').click()
+      // Keep the temporary cover on the live document for this interaction test.
+      await page.getByTestId('workflow-node-0').click()
+      await page.getByTestId('workflow-from').click()
       await expect(page.getByTestId('workflow-output')).toContainText('已命中签到成功标识')
       const afterSubmit = await web('window.calls')
+      await page.getByTestId('workflow-node-1').click()
       await pick(true)
       await expect(action).toHaveValue('success')
       await expect(page.getByLabel('包含文字')).toHaveValue('今日已签到')

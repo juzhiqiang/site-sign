@@ -6,7 +6,8 @@ import {
 } from '../../shared/workflows'
 import { workflowTarget } from '../engine/workflow-targets'
 import { runWorkflow } from '../engine/workflow-runner'
-import { workflowPage } from '../engine/workflow-page'
+import { navigateWorkflowPage, workflowPage } from '../engine/workflow-page'
+import { workflowOriginError } from '../../shared/workflow-origin'
 import { requiresReconciliation } from '../engine/retry-policy'
 import { balanceQuery } from '../../shared/resources'
 import { getPartitionForSite } from '../../shared/session-utils'
@@ -608,6 +609,13 @@ export function registerIpcHandlers(deps: {
         let reserved: string | undefined
         const result = await runWorkflow(set, run, {
           signal,
+          openCheckinPage: async () => {
+            check()
+            const error = workflowOriginError(site.siteUrl, wc.getURL())
+            if (error) throw Error(error)
+            await navigateWorkflowPage(wc, site.siteUrl, signal)
+            check()
+          },
           unit: (account ?? site).resource?.unit ?? site.verify?.unitLabel,
           perform: workflowPage({
             wc,

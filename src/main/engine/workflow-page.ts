@@ -1,7 +1,7 @@
 import { isWorkflowPage, workflowOriginError } from '../../shared/workflow-origin'
 import type { WebContents } from 'electron'
 import { resolveSameOriginHttpUrl } from '../../shared/site-utils'
-import type { WorkflowStep } from '../../shared/workflows'
+import { workflowTimeoutMs, type WorkflowStep } from '../../shared/workflows'
 import { navigateWebContents, sleep } from './site-executor-utils'
 import { workflowTarget, type WorkflowMatches } from './workflow-targets'
 import { parseSingleAmount } from './balance-verifier'
@@ -47,6 +47,27 @@ function editScript(s: WorkflowStep, value: string) {
  return true`
 }
 
+export async function navigateWorkflowPage(
+  wc: WebContents,
+  url: string,
+  signal: AbortSignal,
+  timeoutMs = workflowTimeoutMs('goto')
+) {
+  try {
+    await navigateWebContents(
+      {
+        webContents: wc,
+        isDestroyed: () => wc.isDestroyed(),
+        loadURL: (address) => wc.loadURL(address)
+      },
+      url,
+      { signal, timeoutMs }
+    )
+  } catch {
+    throw Error('页面加载失败或超时')
+  }
+}
+
 export function workflowPage(ctx: PageContext): WorkflowPort['perform'] {
   const { wc, signal, siteUrl } = ctx
   const guard = () => {
@@ -55,7 +76,7 @@ export function workflowPage(ctx: PageContext): WorkflowPort['perform'] {
   }
   return async (s, beforeDispatch, variables) => {
     guard()
-    const timeout = s.timeout ?? (s.action === 'manual' ? 120000 : 6000)
+    const timeout = s.timeout ?? workflowTimeoutMs(s.action)
     const checkPage = () => {
       guard()
       const error = workflowOriginError(siteUrl, wc.getURL())
@@ -70,19 +91,7 @@ export function workflowPage(ctx: PageContext): WorkflowPort['perform'] {
       const url = resolveSameOriginHttpUrl(s.action === 'refresh' ? wc.getURL() : s.url!, siteUrl)
       if (!url) throw Error('仅允许本站地址')
       beforeDispatch()
-      try {
-        await navigateWebContents(
-          {
-            webContents: wc,
-            isDestroyed: () => wc.isDestroyed(),
-            loadURL: (address) => wc.loadURL(address)
-          },
-          url.href,
-          { signal, timeoutMs: s.timeout ?? 30000 }
-        )
-      } catch {
-        throw Error('页面加载失败或超时')
-      }
+      await navigateWorkflowPage(wc, url.href, signal, timeout)
       checkPage()
       return {}
     }
@@ -90,17 +99,20 @@ export function workflowPage(ctx: PageContext): WorkflowPort['perform'] {
     const deadline = Date.now() + timeout
     const target = workflowTarget(wc, siteUrl, s, signal, deadline)
     let last: WorkflowMatches | undefined
+    let inspectedUrl: string | undefined
     do {
       guard()
-      if (!wc.isLoadingMainFrame() && isWorkflowPage(siteUrl, wc.getURL())) {
+      const pageUrl = wc.getURL()
+      if (!wc.isLoadingMainFrame() && isWorkflowPage(siteUrl, pageUrl)) {
         const match = await target.inspect()
         checkPage()
+        inspectedUrl = pageUrl
         last = match
-        if (match.complete && !match.ambiguousScope) {
-          // Existence checks do not consume an element. A disappeared iframe
-          // also satisfies "gone", but must not route a branch into a claim.
+        if (s.action === 'gone' && match.scope === 'missing') return {}
+        if (match.scope === 'present') {
           if (s.action === 'gone' && !match.count) return {}
-          if (s.action === 'branch' && match.scoped) return { matched: match.count > 0 }
+          if (s.action === 'branch' && match.count > 0)
+            return { matched: true, summary: match.summary }
           if ((s.action === 'visible' || s.action === 'manual') && match.count > 0) return {}
           if (match.frame && !match.blocked) {
             const { frame, text } = match
@@ -151,16 +163,28 @@ export function workflowPage(ctx: PageContext): WorkflowPort['perform'] {
             }
           }
         }
-      }
+      } else last = undefined
       const remaining = deadline - Date.now()
       if (remaining <= 0) break
-      await sleep(Math.min(120, remaining), signal)
+      // Leave time for a fresh observation even with a 100 ms branch timeout.
+      const interval =
+        s.action === 'branch' && remaining > 40 ? Math.ceil(remaining / 2) : remaining
+      await sleep(Math.min(120, interval), signal)
     } while (Date.now() < deadline)
     checkPage()
+    // A negative condition can lead directly to a real submission. Only use a
+    // complete observation from the requested page, never a stale miss during navigation.
+    if (
+      s.action === 'branch' &&
+      (last?.scope === 'present' || (s.condition === 'popup' && last?.scope === 'missing')) &&
+      !last.count &&
+      inspectedUrl === wc.getURL() &&
+      !wc.isLoadingMainFrame()
+    )
+      return { matched: false, summary: last.summary }
     if (last?.blocked) throw Error('按钮仍被遮挡，未执行点击')
-    if (last?.ambiguousScope && last.complete)
-      throw Error(last.summary + '。请限定嵌入页的名称或上级页面')
-    if (last?.complete && last.count > 1 && s.action !== 'gone')
+    if (last?.scope === 'ambiguous') throw Error(last.summary + '。请限定嵌入页的名称或上级页面')
+    if (last?.scope === 'present' && last.count > 1 && s.action !== 'gone')
       throw Error('目标不唯一，' + last.summary + '。请限定页面、容器或文字条件')
     throw Error('等待超时，请核对元素或文字' + (last ? ' · ' + last.summary : ''))
   }

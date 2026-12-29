@@ -87,7 +87,7 @@ export const BrowserPickerBar = memo(function BrowserPickerBar({
             <Copy size={13} strokeWidth={1.9} aria-hidden="true" />
             <span>复制</span>
           </button>
-          {currentSite && (
+          {currentSite && !activePicked.inspectionOnly && (
             <>
               <button
                 type="button"
