@@ -696,7 +696,7 @@ export function registerIpcHandlers(deps: {
               'query'
             )
             emit({ type: 'state', changedSite })
-            result.message = '余额 ' + amount + (result.balance?.unit ?? '') + ' · 已更新资源中心'
+            result.message = '余额 ' + amount + (result.balance?.unit ?? '') + ' · 已更新账号余额'
           } else result.message = '登录流程已执行完成'
         }
         return result

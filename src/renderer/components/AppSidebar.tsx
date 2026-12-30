@@ -1,6 +1,5 @@
 import { memo } from 'react'
 import {
-  Wallet,
   FileText,
   Globe,
   LayoutList,
@@ -125,19 +124,6 @@ export const AppSidebar = memo(function AppSidebar({
           {!isRail && <span className="sidebar-nav-count tabular">{sites.length}</span>}
         </button>
 
-        <button
-          type="button"
-          role="tab"
-          className="nav-tab"
-          aria-selected={activeView === 'resources'}
-          aria-label="资源中心"
-          title="资源中心"
-          data-testid="tab-resources"
-          onClick={() => onSelectView('resources')}
-        >
-          <Wallet size={16} strokeWidth={1.85} />
-          <span className={isRail ? 'sr-only' : 'nav-tab-label'}>资源中心</span>
-        </button>
         <button
           type="button"
           role="tab"

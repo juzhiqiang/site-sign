@@ -1812,9 +1812,15 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
 
       // 1. Sites workspace
       await mainPage.getByRole('tab', { name: '站点工作台' }).click()
-      await expect(mainPage.locator('h1.page-title')).toHaveText('站点签到列表')
+      await expect(mainPage.locator('h1.page-title')).toHaveText('站点工作台')
       await assertDesignSpecOnPage(mainPage, `workspace-${tag}`)
       await mainPage.screenshot({ path: path.join(SCREENSHOT_DIR, `workspace-${tag}.png`) })
+
+      await mainPage.getByRole('tab', { name: '资源管理' }).click()
+      await expect(mainPage.getByTestId('resource-center')).toBeVisible()
+      await assertDesignSpecOnPage(mainPage, `resources-${tag}`)
+      await mainPage.screenshot({ path: path.join(SCREENSHOT_DIR, `resources-${tag}.png`) })
+      await mainPage.getByRole('tab', { name: '签到管理' }).click()
 
       // 2. Add site drawer
       await mainPage.getByTestId('btn-add-site').click()
@@ -1870,6 +1876,10 @@ test.describe.serial('SiteSign Electron E2E & Visual Audit', () => {
     await mainPage.waitForTimeout(250)
     await assertDesignSpecOnPage(mainPage, 'workspace-dark-1200x780')
     await mainPage.screenshot({ path: path.join(SCREENSHOT_DIR, 'workspace-dark-1200x780.png') })
+    await mainPage.getByRole('tab', { name: '资源管理' }).click()
+    await assertDesignSpecOnPage(mainPage, 'resources-dark')
+    await mainPage.screenshot({ path: path.join(SCREENSHOT_DIR, 'resources-dark-1200x780.png') })
+    await mainPage.getByRole('tab', { name: '签到管理' }).click()
 
     await mainPage.getByRole('tab', { name: '执行日志' }).click()
     await mainPage.waitForTimeout(150)

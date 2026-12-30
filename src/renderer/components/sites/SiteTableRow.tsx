@@ -1,6 +1,8 @@
 import { memo } from 'react'
 import { AlertTriangle, Check, ExternalLink, Pencil, Play, Trash2 } from 'lucide-react'
 import { formatLocalTimeWithSeconds } from '../../../shared/date'
+import { formatBalance, resourceName, resourceWarnings } from '../resources/resource-display'
+import type { ResourceRow } from '../../../shared/resources'
 import type { SiteHealthSummary } from '../../../shared/health-utils'
 import {
   canAutomate,
@@ -14,6 +16,8 @@ import { getAuthTypeLabel, getSiteStatusMeta, getVerificationBadge } from '../st
 interface SiteTableRowProps {
   today: string
   site: SiteConfig
+  resources: ResourceRow[]
+  onEditBalance: (key: string) => void
   selected: boolean
   onSelectSite: (siteId: string, selected: boolean) => void
   dailyStatus: Record<string, SiteDailyStatus>
@@ -75,7 +79,21 @@ function isRowRunning(siteId: string, activeRun: ActiveRunState): boolean {
 }
 
 function areSiteRowPropsEqual(prev: SiteTableRowProps, next: SiteTableRowProps): boolean {
-  if (prev.site !== next.site) return false
+  if (prev.site !== next.site || prev.onEditBalance !== next.onEditBalance) return false
+  if (
+    prev.resources !== next.resources &&
+    prev.resources.some((row, index) => {
+      const nextRow = next.resources[index]
+      return (
+        row.value !== nextRow.value ||
+        row.unit !== nextRow.unit ||
+        row.low !== nextRow.low ||
+        row.expiry !== nextRow.expiry ||
+        row.stale !== nextRow.stale
+      )
+    })
+  )
+    return false
   if (prev.selected !== next.selected) return false
   if (
     prev.health?.consecutiveFailures !== next.health?.consecutiveFailures ||
@@ -114,9 +132,31 @@ function areSiteRowPropsEqual(prev: SiteTableRowProps, next: SiteTableRowProps):
   )
 }
 
+function BalanceButton({ row, edit }: { row: ResourceRow; edit: (key: string) => void }) {
+  const label = row.value === undefined ? '登记余额' : '余额 ' + formatBalance(row)
+  const warnings = row.enabled ? resourceWarnings(row) : []
+  return (
+    <button
+      type="button"
+      className="result-balance tabular"
+      aria-label={'登记余额 ' + resourceName(row)}
+      aria-description={[label, ...warnings].join('，')}
+      aria-haspopup="dialog"
+      onClick={() => edit(row.key)}
+    >
+      {label}
+      {warnings.map((warning) => (
+        <span key={warning}>{warning}</span>
+      ))}
+    </button>
+  )
+}
+
 function SiteTableRowInner({
   today,
   site,
+  resources,
+  onEditBalance,
   selected,
   onSelectSite,
   dailyStatus,
@@ -273,12 +313,6 @@ function SiteTableRowInner({
         {record?.updatedAt && (
           <div className="result-time tabular">
             {formatLocalTimeWithSeconds(record.updatedAt)}
-            {(record.balance?.after ?? record.balance?.before) !== undefined && (
-              <span className="result-balance">
-                余额 {record.balance?.after ?? record.balance?.before}
-                {record.balance?.unit ? ` ${record.balance.unit}` : ''}
-              </span>
-            )}
             {verificationBadge && (
               <span
                 className={`verify-inline-note ${verificationBadge.tone}`}
@@ -295,10 +329,13 @@ function SiteTableRowInner({
             )}
           </div>
         )}
+        {!site.accounts?.length && <BalanceButton row={resources[0]} edit={onEditBalance} />}
         {enabledAccounts.length > 0 && (
           <div className="account-status-chips">
-            {enabledAccounts.map((acct) => {
-              const acctRec = dailyStatus[formatLedgerKey(site.id, acct.id)]
+            {resources.map((row) => {
+              const acct = row.account
+              if (!acct?.enabled) return null
+              const acctRec = dailyStatus[row.key]
               const acctMeta = getSiteStatusMeta(acctRec?.status)
               return (
                 <span
@@ -310,6 +347,7 @@ function SiteTableRowInner({
                   <span>
                     {acct.label}: {acctMeta.label}
                   </span>
+                  <BalanceButton row={row} edit={onEditBalance} />
                   {site.enabled &&
                     (isManual || !canAutomate(acct)) &&
                     !['success', 'already_signed'].includes(acctRec?.status ?? '') && (

@@ -211,7 +211,7 @@ export class EmbeddedBrowserManager {
       (site.accounts?.length ? !account : tab.accountId !== undefined) ||
       tab.partition !== getPartitionForSite(site, account)
     )
-      throw new Error('请从资源中心打开具体账号再拾取')
+      throw new Error('请在站点工作台的「资源管理」中打开具体账号再拾取')
     const wc = tab.view.webContents
     const url = wc.getURL()
     if (
