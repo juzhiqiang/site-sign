@@ -24,7 +24,6 @@ import { ActionBanner } from './components/ActionBanner'
 import { AppSidebar } from './components/AppSidebar'
 import type { PickedApplyTarget } from './components/EmbeddedBrowserView'
 import type { SettingsCategoryId } from './components/settings/settings-search'
-import { GuidedSetup } from './components/sites/GuidedSetup'
 import { SitesWorkspace } from './components/sites/SitesWorkspace'
 import { TopBar, type AppView } from './components/TopBar'
 import { getSiteStatusMeta } from './components/status-meta'
@@ -35,9 +34,6 @@ import { appendRecordedStepsToSite, applyPickedElementToSite } from './utils/sit
 
 const EmbeddedBrowserView = lazy(() =>
   import('./components/EmbeddedBrowserView').then((m) => ({ default: m.EmbeddedBrowserView }))
-)
-const ResourceCenter = lazy(() =>
-  import('./components/resources/ResourceCenter').then((m) => ({ default: m.ResourceCenter }))
 )
 const LogsView = lazy(() =>
   import('./components/logs/LogsView').then((m) => ({ default: m.LogsView }))
@@ -493,7 +489,7 @@ export function App() {
       store.acceptSite(saved)
       return amount === undefined
         ? '已设为余额验账元素，仅保存规则。请拾取单个金额以记录余额'
-        : '已设为余额验账元素，资源中心已记录 ' + amount
+        : '已设为余额验账元素，已记录余额 ' + amount
     }
     await store.upsertSite(applyPickedElementToSite(site, target, picked))
   }
@@ -512,17 +508,15 @@ export function App() {
   }
 
   const viewTitle =
-    activeView === 'resources'
-      ? '资源中心'
-      : activeView === 'sites'
-        ? '站点签到列表'
-        : activeView === 'prompts'
-          ? 'AI 提示词库'
-          : activeView === 'logs'
-            ? '执行日志与历史批次'
-            : activeView === 'settings'
-              ? '定时与系统设置'
-              : snapshot.embeddedBrowser.siteName || '内置浏览'
+    activeView === 'sites'
+      ? '站点工作台'
+      : activeView === 'prompts'
+        ? 'AI 提示词库'
+        : activeView === 'logs'
+          ? '执行日志与历史批次'
+          : activeView === 'settings'
+            ? '定时与系统设置'
+            : snapshot.embeddedBrowser.siteName || '内置浏览'
 
   const viewSubtitle =
     activeView === 'sites'
@@ -610,13 +604,6 @@ export function App() {
           </div>
         )}
 
-        {activeView === 'sites' && (
-          <GuidedSetup
-            sites={snapshot.sites}
-            create={store.saveSite}
-            open={handleOpenSiteEmbedded}
-          />
-        )}
         <SitesWorkspace
           hidden={activeView !== 'sites'}
           sites={snapshot.sites}
@@ -627,6 +614,8 @@ export function App() {
           doneDailyStatus={store.doneDailyStatus}
           healthBySiteId={healthBySiteId}
           activeRun={interfaceRun}
+          onCreateSite={store.saveSite}
+          onResourceChanged={store.acceptSite}
           onAddSite={handleOpenAddSite}
           onEditSite={handleOpenEditSite}
           onDeleteSite={handleDeleteSite}
@@ -641,14 +630,6 @@ export function App() {
         />
 
         <Suspense fallback={null}>
-          {activeView === 'resources' && (
-            <ResourceCenter
-              snapshot={snapshot}
-              open={handleOpenSiteEmbedded}
-              edit={handleOpenEditSite}
-              changed={store.acceptSite}
-            />
-          )}
           {activeView === 'browser' && snapshot.embeddedBrowser.open && (
             <EmbeddedBrowserView
               repair={

@@ -132,7 +132,7 @@ export const BrowserPickerBar = memo(function BrowserPickerBar({
                 type="button"
                 className="btn-ghost"
                 onClick={() => onApply('balance_selector', '设为余额验账元素')}
-                title="保存验账规则，并将唯一金额记录到当前账号的资源中心"
+                title="保存验账规则，并为当前账号记录唯一金额"
                 data-testid="btn-apply-balance-sel"
               >
                 <span>余额验账</span>

@@ -1,11 +1,11 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useState } from 'react'
 import { ArrowUpRight, Wallet, RefreshCw, SlidersHorizontal } from 'lucide-react'
-import type { AppSnapshot, ResourceEdit, SiteConfig } from '../../../shared/types'
-import { balanceQuery, resourceRows, type ResourceRow } from '../../../shared/resources'
+import type { SiteConfig } from '../../../shared/types'
+import { balanceQuery, type ResourceRow } from '../../../shared/resources'
 import { getSiteStatusMeta } from '../status-meta'
+import { formatBalance, resourceName, resourceWarnings } from './resource-display'
 import '../../styles/resources.css'
 
-const amount = (value: number) => value.toLocaleString('zh-CN', { maximumFractionDigits: 6 })
 const source = { manual: '手录', query: '查询', picker: '网页拾取', checkin: '签到读取' }
 const dateTime = (iso: string) =>
   new Date(iso).toLocaleString('zh-CN', {
@@ -32,147 +32,44 @@ function matches(row: ResourceRow, filter: string) {
       return true
   }
 }
-function ResourceForm({
-  row,
-  save,
-  close,
-  busy
-}: {
-  row: ResourceRow
-  save: (edit: ResourceEdit) => void
-  close: () => void
-  busy: boolean
-}) {
-  const { profile, site } = row
-  const [clear, setClear] = useState(false)
-  const submit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault()
-    const data = new FormData(e.currentTarget)
-    const value = (key: string) => String(data.get(key) ?? '').trim()
-    save({
-      label: value('label'),
-      unit: value('unit') || site.verify?.unitLabel,
-      expiresOn: value('expiry') || undefined,
-      low: value('low') ? Number(value('low')) : undefined,
-      amount: clear ? null : value('amount') ? Number(value('amount')) : undefined
-    })
-  }
-  return (
-    <form className="resource-form" onSubmit={submit}>
-      <label>
-        资源用途
-        <input
-          className="text-input"
-          name="label"
-          maxLength={64}
-          defaultValue={profile.label}
-          placeholder="例如绘图或模型调用"
-        />
-      </label>
-      <label>
-        手动登记余额
-        <input
-          className="text-input"
-          type="number"
-          step="any"
-          name="amount"
-          placeholder="留空保留原记录"
-          disabled={clear}
-        />
-      </label>
-      <label>
-        单位
-        <input
-          className="text-input"
-          name="unit"
-          maxLength={16}
-          defaultValue={site.verify?.unitLabel || profile.unit || row.unit}
-          readOnly={!!site.verify?.unitLabel}
-          placeholder="积分、USD 等"
-        />
-      </label>
-      <label>
-        余额预警线
-        <input
-          className="text-input"
-          type="number"
-          step="any"
-          min="0"
-          name="low"
-          defaultValue={profile.low}
-          placeholder="低于或等于时提醒"
-        />
-      </label>
-      <label>
-        到期日
-        <input className="text-input" type="date" name="expiry" defaultValue={profile.expiresOn} />
-      </label>
-      <div className="resource-actions">
-        <button className="btn-primary" disabled={busy}>
-          保存资源
-        </button>
-        <button type="button" className="btn-ghost" disabled={busy} onClick={close}>
-          取消
-        </button>
-      </div>
-      <div className="resource-note">
-        {profile.observation && (
-          <label>
-            <input type="checkbox" checked={clear} onChange={(e) => setClear(e.target.checked)} />{' '}
-            清除本地登记值，回到签到记录
-          </label>
-        )}
-        信息仅保存在本机。更改单位时请重新登记余额，旧记录保留原单位。手录与刷新只更新余额记录。请勿填写密钥。
-      </div>
-    </form>
-  )
-}
 interface Props {
-  snapshot: AppSnapshot
+  active: boolean
+  rows: ResourceRow[]
+  matchedRows: ResourceRow[]
+  running: boolean
   open: (id: string, account?: string) => Promise<void>
   edit: (s: SiteConfig) => void
+  editBalance: (key: string) => void
   changed: (s: SiteConfig) => void
 }
-export function ResourceCenter({ snapshot, open, edit, changed }: Props) {
-  const { sites, runs, dailyStatus, today } = snapshot
-  const rows = useMemo(
-    () => resourceRows(sites, runs, dailyStatus, today),
-    [sites, runs, dailyStatus, today]
-  )
+
+export function ResourceCenter({
+  active,
+  rows,
+  matchedRows,
+  running,
+  open,
+  edit,
+  editBalance,
+  changed
+}: Props) {
   const [filter, setFilter] = useState<string>('全部')
-  const [search, setSearch] = useState('')
-  const [editing, setEditing] = useState('')
   const [busy, setBusy] = useState('')
   const [notice, setNotice] = useState('')
   const [unit, setUnit] = useState('')
+  if (!active) return null
   const units = [...new Set(rows.map((r) => r.unit).filter((x): x is string => !!x))]
-  const visible = rows.filter(
-    (row) =>
-      matches(row, filter) &&
-      (!unit || unit === row.unit) &&
-      [
-        row.site.name,
-        new URL(row.site.siteUrl).hostname,
-        row.profile.label,
-        row.account?.label,
-        row.unit
-      ]
-        .join(' ')
-        .toLowerCase()
-        .includes(search.toLowerCase().trim())
-  )
+  const selectedUnit = units.includes(unit) ? unit : ''
+  const scoped = selectedUnit ? matchedRows.filter((r) => r.unit === selectedUnit) : matchedRows
+  const visible = scoped.filter((row) => matches(row, filter))
   const enabled = rows.filter((r) => r.enabled)
-  const update = async (row: ResourceRow, fields?: ResourceEdit) => {
+  const refresh = async (row: ResourceRow) => {
     if (busy) return
     setBusy(row.key)
     setNotice('')
     try {
-      const s = fields
-        ? await window.siteSignApi.editResource(row.site.id, row.account?.id, fields)
-        : await window.siteSignApi.refreshResource(row.site.id, row.account?.id)
-      changed(s)
-      setEditing('')
-      setNotice(row.site.name + (fields ? ' · 已保存' : ' · 余额已刷新'))
+      changed(await window.siteSignApi.refreshResource(row.site.id, row.account?.id))
+      setNotice(resourceName(row) + ' · 余额已刷新')
     } catch (err) {
       setNotice(err instanceof Error ? err.message : String(err))
     } finally {
@@ -180,28 +77,24 @@ export function ResourceCenter({ snapshot, open, edit, changed }: Props) {
     }
   }
   return (
-    <main className="workspace resource-view" data-testid="resource-center">
-      <div className="resource-summary">
-        <div>
-          <span>已有余额记录</span>
-          <strong>
-            {enabled.filter((r) => r.value !== undefined).length} / {enabled.length} 个账号
-          </strong>
-        </div>
-      </div>
+    <div className="resource-view" data-testid="resource-center">
       <div className="resource-toolbar">
-        <input
-          type="search"
-          className="text-input"
-          aria-label="搜索资源"
-          placeholder="搜索用途、站点、账号"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
+        <div className="segmented" role="group" aria-label="按资源状态筛选">
+          {filters.map((f) => (
+            <button
+              key={f}
+              className="segmented-item tabular"
+              aria-pressed={filter === f}
+              onClick={() => setFilter(f)}
+            >
+              {f} {scoped.filter((r) => matches(r, f)).length}
+            </button>
+          ))}
+        </div>
         <select
           className="text-input"
           aria-label="筛选单位"
-          value={unit}
+          value={selectedUnit}
           onChange={(e) => setUnit(e.target.value)}
         >
           <option value="">全部单位</option>
@@ -209,18 +102,6 @@ export function ResourceCenter({ snapshot, open, edit, changed }: Props) {
             <option key={u}>{u}</option>
           ))}
         </select>
-        <div className="resource-actions">
-          {filters.map((f) => (
-            <button
-              key={f}
-              className="btn-ghost"
-              aria-pressed={filter === f}
-              onClick={() => setFilter(f)}
-            >
-              {f} {rows.filter((r) => matches(r, f)).length}
-            </button>
-          ))}
-        </div>
       </div>
       {notice && (
         <p role="status" className="resource-note">
@@ -235,10 +116,7 @@ export function ResourceCenter({ snapshot, open, edit, changed }: Props) {
             <article className="resource-item" key={row.key} data-testid={'resource-' + row.key}>
               <div className="resource-line">
                 <div>
-                  <strong>
-                    {site.name}
-                    {account ? ' · ' + account.label : ''}
-                  </strong>
+                  <strong>{resourceName(row)}</strong>
                   <span>{profile.label || new URL(site.siteUrl).hostname}</span>
                   <span className={'status-cell ' + meta.tone} title={row.last?.message}>
                     {row.enabled ? (row.status ? meta.label : '无签到记录') : '已停用'}
@@ -246,11 +124,7 @@ export function ResourceCenter({ snapshot, open, edit, changed }: Props) {
                   </span>
                 </div>
                 <div>
-                  <strong className="tabular">
-                    {row.value === undefined
-                      ? '余额未记录'
-                      : amount(row.value) + ' ' + (row.unit || '')}
-                  </strong>
+                  <strong className="tabular">{formatBalance(row)}</strong>
                   <span>
                     {reading
                       ? source[reading.source] + ' · ' + dateTime(reading.at)
@@ -258,13 +132,11 @@ export function ResourceCenter({ snapshot, open, edit, changed }: Props) {
                         ? '已设网页验账，可打开站点重新拾取余额'
                         : '可手录或配置验账'}
                   </span>
-                  <span>当前余额以右侧记录为准</span>
                 </div>
                 <div>
-                  {row.low && <b>余额不足</b>}
-                  {row.stale && <b>余额超过 7 天未更新</b>}
-                  {row.expiry === 'soon' && <b>7 天内到期</b>}
-                  {row.expiry === 'expired' && <b>已过期</b>}
+                  {resourceWarnings(row).map((warning) => (
+                    <b key={warning}>{warning}</b>
+                  ))}
                   <span>{profile.expiresOn ? '到期 ' + profile.expiresOn : '未设置到期日'}</span>
                 </div>
                 <div className="resource-actions">
@@ -275,9 +147,9 @@ export function ResourceCenter({ snapshot, open, edit, changed }: Props) {
                   <button
                     className="btn-ghost"
                     aria-label="编辑资源"
-                    aria-expanded={editing === row.key}
+                    aria-haspopup="dialog"
                     disabled={!!busy}
-                    onClick={() => setEditing(editing === row.key ? '' : row.key)}
+                    onClick={() => editBalance(row.key)}
                   >
                     <SlidersHorizontal size={14} />
                     登记
@@ -285,8 +157,8 @@ export function ResourceCenter({ snapshot, open, edit, changed }: Props) {
                   {balanceQuery(site) ? (
                     <button
                       className="btn-ghost"
-                      disabled={!row.enabled || !!busy || snapshot.activeRun.running}
-                      onClick={() => void update(row)}
+                      disabled={!row.enabled || !!busy || running}
+                      onClick={() => void refresh(row)}
                     >
                       <RefreshCw size={14} />
                       {busy === row.key ? '处理中' : '刷新余额'}
@@ -298,14 +170,6 @@ export function ResourceCenter({ snapshot, open, edit, changed }: Props) {
                   )}
                 </div>
               </div>
-              {editing === row.key && (
-                <ResourceForm
-                  row={row}
-                  busy={!!busy}
-                  save={(fields) => void update(row, fields)}
-                  close={() => setEditing('')}
-                />
-              )}
             </article>
           )
         })}
@@ -317,8 +181,9 @@ export function ResourceCenter({ snapshot, open, edit, changed }: Props) {
         )}
       </div>
       <p className="resource-note">
-        余额为最近一次读取记录，可能已变化。需要最新数值时可点击“刷新余额”。
+        启用账号中已有余额记录 {enabled.filter((r) => r.value !== undefined).length} /{' '}
+        {enabled.length}。余额为最近一次记录，刷新余额不会触发签到。
       </p>
-    </main>
+    </div>
   )
 }
