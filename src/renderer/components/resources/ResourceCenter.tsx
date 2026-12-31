@@ -112,9 +112,10 @@ export function ResourceCenter({
         {visible.map((row) => {
           const { site, account, profile, snapshot: reading } = row
           const meta = getSiteStatusMeta(row.status)
-          const balanceFlow = (account ?? site).workflows?.balance.some(
-            (step) => !step.disabled && step.action === 'balance'
-          )
+          const workflows = (account ?? site).workflows
+          const balanceFlow =
+            workflows?.mode === 'custom' &&
+            workflows.balance.some((step) => !step.disabled && step.action === 'balance')
           return (
             <article className="resource-item" key={row.key} data-testid={'resource-' + row.key}>
               <div className="resource-line">
@@ -176,7 +177,7 @@ export function ResourceCenter({
                       onClick={() => void open(site.id, account?.id)}
                     >
                       <ArrowUpRight size={14} />
-                      打开查余额流程
+                      打开站点运行流程
                     </button>
                   ) : (
                     <button className="btn-ghost" onClick={() => edit(site)}>

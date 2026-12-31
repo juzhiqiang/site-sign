@@ -1984,7 +1984,7 @@ test.describe('Maintenance and IPC boundaries', () => {
       await expect(accountResource).toContainText('0')
       await expect(accountResource).toContainText('查询')
       await expect(accountResource).toContainText('已配置自定义查余额流程')
-      await expect(accountResource.getByRole('button', { name: '打开查余额流程' })).toBeVisible()
+      await expect(accountResource.getByRole('button', { name: '打开站点运行流程' })).toBeVisible()
       await expect(accountResource.getByRole('button', { name: '验账设置' })).toHaveCount(0)
       const otherAccountResource = page.getByTestId('resource-' + id + '::b')
       await expect(otherAccountResource.getByRole('button', { name: '验账设置' })).toBeVisible()
