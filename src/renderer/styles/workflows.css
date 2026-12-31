@@ -47,6 +47,16 @@
   color: var(--text-secondary);
   text-align: right;
 }
+.wf-execution-state {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
 .wf-tabs {
   padding: 3px;
   background: var(--surface-recessed);

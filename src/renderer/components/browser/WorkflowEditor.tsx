@@ -36,6 +36,7 @@ import type {
   PickedElementResult,
   RecipeStep
 } from '../../../shared/types'
+import { getCheckinExecutionSource, isSiteAutoCheckinEnabled } from '../../../shared/site-utils'
 import { changeAction, WorkflowProperties } from './WorkflowProperties'
 import { WorkflowCanvas } from './WorkflowCanvas'
 import '../../styles/workflows.css'
@@ -93,7 +94,8 @@ export function WorkflowEditor({
   onDraft
 }: Props) {
   const tab = browser.activeTabId!
-  const owner = site.accounts?.find((a) => a.id === browser.accountId) ?? site
+  const account = site.accounts?.find((a) => a.id === browser.accountId)
+  const owner = account ?? site
   const key = JSON.stringify([site.id, browser.accountId])
   const sources = sourceOptions(sites, key)
   const draftKey = JSON.stringify([key, site.siteUrl])
@@ -111,6 +113,15 @@ export function WorkflowEditor({
   const [addAction, setAddAction] = useState<WorkflowAction>('wait')
   const pending = useRef<{ revision: number; id?: string } | undefined>(undefined)
   const list = set[flow]
+  const persistedExecutionSource = getCheckinExecutionSource(site, account)
+  const siteRuleLabel =
+    site.checkinRule.mode === 'steps' ? '本站共享 Recipe 动作链' : '本站共享签到规则'
+  const executionLabel = (mode: WorkflowSet['mode']) =>
+    mode === 'custom' ? (account ? '当前账号自定义流程' : '本站自定义流程') : siteRuleLabel
+  const scheduleLabel = isSiteAutoCheckinEnabled(site) ? '参与自动签到' : '不参与自动签到'
+  const executionState =
+    `已生效：${executionLabel(persistedExecutionSource === 'custom_workflow' ? 'custom' : 'builtin')} · 调度：${scheduleLabel}` +
+    (drafts.has(draftKey) ? ` · 未保存，保存后：${executionLabel(set.mode)}` : '')
   const index = Math.max(
     0,
     list.findIndex((s) => s.id === selection)
@@ -294,7 +305,7 @@ export function WorkflowEditor({
       notify(
         '已保存 · ' +
           (set.mode === 'custom' ? '自定义自动化' : '内置自动化') +
-          (site.autoCheckin === false ? ' · 本站定时签到已关闭' : '')
+          ` · 已生效：${executionLabel(set.mode)} · 调度：${scheduleLabel}`
       )
     } catch (e) {
       error(e)
@@ -401,9 +412,17 @@ export function WorkflowEditor({
           站点：{site.name} · 当前账号：{browser.accountLabel ?? site.name}
           {drafts.has(draftKey) ? ' · 未保存' : ''}
         </span>
+        <span
+          className="wf-execution-state"
+          data-testid="workflow-execution-state"
+          title="自动签到开关决定调度范围，自动化模式决定签到执行来源"
+        >
+          {executionState}
+        </span>
         <select
           disabled={locked}
           aria-label="自动化模式"
+          title="自动化模式决定签到执行来源，自动签到开关决定定时参与范围"
           value={set.mode}
           onChange={(e) =>
             edit({ ...set, mode: e.target.value === 'custom' ? 'custom' : 'builtin' })

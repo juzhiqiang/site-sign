@@ -63,13 +63,27 @@ export function isSiteAutoCheckinEnabled(site: Pick<SiteConfig, 'autoCheckin'>):
   return site.autoCheckin !== false
 }
 
+export type CheckinExecutionSource = 'custom_workflow' | 'site_rule'
+
+/**
+ * The workflow mode selects the actual check-in implementation for the owner.
+ * The site autoCheckin flag only controls whether the task enters scheduled or
+ * batch execution and must not be folded into this decision.
+ */
+export function getCheckinExecutionSource(
+  site: SiteConfig,
+  account?: SiteAccount
+): CheckinExecutionSource {
+  return (account ?? site).workflows?.mode === 'custom' ? 'custom_workflow' : 'site_rule'
+}
+
 export function canAutomate(owner: SiteConfig | SiteAccount) {
   return owner.workflows?.mode === 'custom' || owner.authType !== 'manual'
 }
 export function isAutomatedCheckin(site: SiteConfig, account?: SiteAccount) {
   const owner = account ?? site
   return (
-    owner.workflows?.mode === 'custom' ||
+    getCheckinExecutionSource(site, account) === 'custom_workflow' ||
     (owner.authType !== 'manual' && site.checkinRule.mode !== 'manual')
   )
 }

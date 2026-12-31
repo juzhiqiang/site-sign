@@ -21,14 +21,16 @@ export function CheckinActionSection({
 
       {hasCustomWorkflow && (
         <div className="field-hint workflow-scope-hint" role="note">
-          当前站点已有账号自定义流程。这里的签到按钮和动作链属于本站共享规则，只有未启用自定义自动化的账号会按此执行。要编辑当前账号流程，请在内置浏览器打开「流程」。
+          当前站点存在已保存的账号流程。流程编辑器中的「自定义自动化」决定对应账号实际执行的签到步骤。这里的签到按钮和「站点动作链（Recipe
+          DSL）」属于本站共享规则，当前执行模式为「内置自动化」时使用。Recipe
+          动作链还可以显式调用账号流程。要编辑账号流程，请在内置浏览器打开「流程」。
         </div>
       )}
 
       <div className="field-row">
         <div className="field">
           <label className="field-label" htmlFor="checkin-mode">
-            触发方式
+            {hasCustomWorkflow ? '本站共享签到规则' : '触发方式'}
           </label>
           <select
             id="checkin-mode"
@@ -40,7 +42,7 @@ export function CheckinActionSection({
             <option value="click">点击页面签到按钮</option>
             <option value="fetch">页面上下文调用接口 (fetch)</option>
             <option value="visit">登录后访问页面即签到</option>
-            <option value="steps">自定义动作链 (Recipe DSL)</option>
+            <option value="steps">自定义动作链（Recipe DSL）</option>
             <option value="manual">自动登录后手动签到</option>
           </select>
         </div>

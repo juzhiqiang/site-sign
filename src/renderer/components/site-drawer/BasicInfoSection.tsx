@@ -166,6 +166,11 @@ export function BasicInfoSection({
             <span className="field-hint">
               关闭后站点保持启用状态，仅不参与自动批量执行，仍可手动单点签到或勾选运行。
             </span>
+            {hasCustomWorkflow && (
+              <span className="field-hint">
+                此开关决定定时、漏签补跑和一键批量的参与范围，签到来源由账号自动化模式决定。
+              </span>
+            )}
           </div>
         )}
       </div>

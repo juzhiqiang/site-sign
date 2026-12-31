@@ -6,6 +6,7 @@ import {
   cookieBelongsToSiteHost,
   countConsecutiveSiteFaultDays,
   formatLedgerKey,
+  getCheckinExecutionSource,
   hasAutoCheckinTarget,
   hasInvalidOAuthClientId,
   isHttpOrHttpsUrl,
@@ -50,6 +51,27 @@ describe('site-utils multi-account & validation helpers', () => {
     expect(siteUsesProvider(multiAccountSite, 'linuxdo')).toBe(true)
     // a3 is disabled, so github should not count
     expect(siteUsesProvider(multiAccountSite, 'github')).toBe(false)
+  })
+
+  it('keeps the check-in execution source separate from the auto-checkin schedule switch', () => {
+    const customWorkflows = { mode: 'custom' as const, login: [], checkin: [], balance: [] }
+    const siteWithCustomWorkflow: SiteConfig = {
+      ...multiAccountSite,
+      id: 'site-custom-workflow',
+      autoCheckin: false,
+      workflows: customWorkflows
+    }
+
+    expect(getCheckinExecutionSource(siteWithCustomWorkflow)).toBe('custom_workflow')
+    expect(getCheckinExecutionSource({ ...siteWithCustomWorkflow, workflows: undefined })).toBe(
+      'site_rule'
+    )
+    expect(
+      getCheckinExecutionSource(siteWithCustomWorkflow, {
+        ...multiAccountSite.accounts![0],
+        workflows: { ...customWorkflows, mode: 'builtin' }
+      })
+    ).toBe('site_rule')
   })
 
   it('never masks an earlier failed account when a later account succeeds', () => {

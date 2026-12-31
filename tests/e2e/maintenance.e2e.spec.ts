@@ -1832,6 +1832,9 @@ test.describe('Maintenance and IPC boundaries', () => {
       const open = page.getByTestId('workflow-toggle')
       await expect(open).toBeVisible({ timeout: 3500 })
       await open.click()
+      const executionState = page.getByTestId('workflow-execution-state')
+      await expect(executionState).toContainText('已生效：本站共享签到规则')
+      await expect(executionState).toContainText('调度：参与自动签到')
       const act = (selector: string) =>
         app.evaluate(
           async ({ webContents }, args) => {
@@ -1933,8 +1936,10 @@ test.describe('Maintenance and IPC boundaries', () => {
       await page.getByTestId('workflow-node-0').click()
       await page.getByLabel('满足时前往', { exact: true }).selectOption({ index: 2 })
       await page.getByLabel('自动化模式').selectOption('custom')
+      await expect(executionState).toContainText('未保存，保存后：当前账号自定义流程')
       await page.getByTestId('workflow-save').click()
       await expect(output).toContainText('已保存')
+      await expect(executionState).toContainText('已生效：当前账号自定义流程')
       await expect
         .poll(async () => (await snapshot()).sites[0].accounts?.[0].workflows?.mode)
         .toBe('custom')
@@ -1991,6 +1996,24 @@ test.describe('Maintenance and IPC boundaries', () => {
       expect(accounts[0].workflows?.checkin[0].name).not.toEqual(
         accounts[1].workflows?.checkin[0].name
       )
+      const excluded = await page.evaluate(async (siteId) => {
+        const api = (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi
+        await api.toggleSiteAutoCheckin(siteId, false)
+        const site = (await api.getSnapshot()).sites.find((item) => item.id === siteId)!
+        return {
+          autoCheckin: site.autoCheckin,
+          ownerModes: site.accounts?.map((account) => account.workflows?.mode)
+        }
+      }, id)
+      expect(excluded.autoCheckin).toBe(false)
+      expect(excluded.ownerModes).toEqual(['custom', 'builtin'])
+      await page.evaluate(async (siteId) => {
+        await (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi.toggleSiteAutoCheckin(
+          siteId,
+          true
+        )
+      }, id)
+      await expect(executionState).toContainText('调度：参与自动签到')
       await page.evaluate(() =>
         (window as unknown as { siteSignApi: SiteSignApi }).siteSignApi.runAll()
       )

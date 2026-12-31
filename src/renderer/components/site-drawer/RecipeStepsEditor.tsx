@@ -83,7 +83,7 @@ export function RecipeStepsEditor({
       <div className="recipe-editor-head">
         <div className="recipe-editor-title">
           <span className="field-label">
-            {isPreLogin ? '登录前动作链 (preLoginSteps)' : '自定义动作链 (Recipe DSL)'}
+            {isPreLogin ? '登录前动作链 (preLoginSteps)' : '站点动作链（Recipe DSL）'}
           </span>
           {parsed.ok && steps.length > 0 && (
             <span className="field-hint tabular">共 {steps.length} 步</span>
