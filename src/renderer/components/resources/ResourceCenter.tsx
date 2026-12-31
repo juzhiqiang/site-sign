@@ -112,6 +112,9 @@ export function ResourceCenter({
         {visible.map((row) => {
           const { site, account, profile, snapshot: reading } = row
           const meta = getSiteStatusMeta(row.status)
+          const balanceFlow = (account ?? site).workflows?.balance.some(
+            (step) => !step.disabled && step.action === 'balance'
+          )
           return (
             <article className="resource-item" key={row.key} data-testid={'resource-' + row.key}>
               <div className="resource-line">
@@ -128,10 +131,13 @@ export function ResourceCenter({
                   <span>
                     {reading
                       ? source[reading.source] + ' · ' + dateTime(reading.at)
-                      : site.verify?.enabled && site.verify.mode === 'dom_selector'
-                        ? '已设网页验账，可打开站点重新拾取余额'
-                        : '可手录或配置验账'}
+                      : balanceFlow
+                        ? '已配置自定义查余额流程'
+                        : site.verify?.enabled && site.verify.mode === 'dom_selector'
+                          ? '已设网页验账，可打开站点重新拾取余额'
+                          : '可手录或配置验账'}
                   </span>
+                  {reading && balanceFlow && <span>已配置自定义查余额流程</span>}
                 </div>
                 <div>
                   {resourceWarnings(row).map((warning) => (
@@ -162,6 +168,15 @@ export function ResourceCenter({
                     >
                       <RefreshCw size={14} />
                       {busy === row.key ? '处理中' : '刷新余额'}
+                    </button>
+                  ) : balanceFlow ? (
+                    <button
+                      className="btn-ghost"
+                      disabled={!row.enabled}
+                      onClick={() => void open(site.id, account?.id)}
+                    >
+                      <ArrowUpRight size={14} />
+                      打开查余额流程
                     </button>
                   ) : (
                     <button className="btn-ghost" onClick={() => edit(site)}>
