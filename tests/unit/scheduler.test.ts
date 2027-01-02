@@ -52,6 +52,55 @@ describe('evaluateScheduleTick', () => {
       vi.useRealTimers()
     }
   })
+  it('consumes every passed untriggered time slot in one catch-up run', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2026, 11, 11, 22, 0, 0))
+    const keys = new Set<string>()
+    const trigger = vi.fn(async () => {})
+    const scheduler = new CheckinScheduler({
+      getContext: () => ({
+        settings: {
+          ...DEFAULT_SETTINGS,
+          scheduleTimes: ['09:00', '21:00'],
+          catchUpMissedSchedule: true
+        },
+        sites: [sampleSite],
+        dailyStatus: {},
+        isRunning: false
+      }),
+      hasTriggeredKey: (key) => keys.has(key),
+      markTriggeredKey: (key) => {
+        keys.add(key)
+      },
+      onTrigger: trigger
+    })
+    try {
+      const decision = evaluateScheduleTick({
+        now: new Date(2026, 11, 11, 22, 0, 0),
+        settings: {
+          ...DEFAULT_SETTINGS,
+          scheduleTimes: ['09:00', '21:00'],
+          catchUpMissedSchedule: true
+        },
+        sites: [sampleSite],
+        dailyStatus: {},
+        hasTriggeredKey: (key) => keys.has(key),
+        allowCatchUp: true
+      })
+      expect(decision.triggerType).toBe('catchup')
+      expect(decision.consumedKeys).toEqual(['2026-12-11@09:00', '2026-12-11@21:00'])
+
+      await scheduler.tick(true)
+      expect(trigger).toHaveBeenCalledTimes(1)
+      expect(keys.has('2026-12-11@09:00')).toBe(true)
+      expect(keys.has('2026-12-11@21:00')).toBe(true)
+      await scheduler.tick(true)
+      expect(trigger).toHaveBeenCalledTimes(1)
+    } finally {
+      scheduler.stop()
+      vi.useRealTimers()
+    }
+  })
   it('triggers on exact scheduled minute and prevents duplicate execution', () => {
     const triggered = new Set<string>()
     const now = new Date(2026, 11, 7, 9, 0, 12)

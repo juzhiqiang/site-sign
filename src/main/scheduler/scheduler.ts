@@ -15,6 +15,8 @@ export interface ScheduleDecision {
   shouldTrigger: boolean
   triggerType?: 'scheduled' | 'catchup'
   scheduleKey?: string
+  /** Every passed, untriggered slot a catch-up run covers; all are consumed together. */
+  consumedKeys?: string[]
 }
 
 export function evaluateScheduleTick(input: ScheduleEvaluationInput): ScheduleDecision {
@@ -56,7 +58,8 @@ export function evaluateScheduleTick(input: ScheduleEvaluationInput): ScheduleDe
         return {
           shouldTrigger: true,
           triggerType: 'catchup',
-          scheduleKey: `${today}@${latestPassed}`
+          scheduleKey: `${today}@${latestPassed}`,
+          consumedKeys: passedUntriggered.map((t) => `${today}@${t}`)
         }
       }
     }
@@ -155,6 +158,9 @@ export class CheckinScheduler {
       try {
         await this.onTrigger(decision.triggerType)
         this.markTriggeredKey(decision.scheduleKey)
+        for (const key of decision.consumedKeys ?? []) {
+          this.markTriggeredKey(key)
+        }
         this.failures.delete(decision.scheduleKey)
       } catch (error) {
         this.failures.set(decision.scheduleKey, {
