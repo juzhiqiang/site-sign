@@ -257,16 +257,25 @@ export function aggregateSiteDailyStatus(
   }
 
   const firstSiteFault = failedItems.map((f) => f.record?.siteFault).find(Boolean)
-  const verification =
-    doneCount === total
-      ? populated.some((r) => r.verification === 'balance_verified')
-        ? 'balance_verified'
-        : populated.some((r) => r.verification === 'action_verified')
-          ? 'action_verified'
-          : populated.some((r) => r.verification === 'passive_unverified')
-            ? 'passive_unverified'
-            : undefined
+  const verificationRank: Record<string, number> = {
+    passive_unverified: 1,
+    action_verified: 2,
+    balance_verified: 3
+  }
+  const verificationLevels = [
+    undefined,
+    'passive_unverified',
+    'action_verified',
+    'balance_verified'
+  ] as const
+  const completedRecords = records
+    .map((r) => r.record)
+    .filter((r): r is SiteDailyStatus => Boolean(r && isDoneStatus(r.status)))
+  const weakestRank =
+    doneCount === total && completedRecords.length > 0
+      ? Math.min(...completedRecords.map((r) => verificationRank[r.verification ?? ''] ?? 0))
       : undefined
+  const verification = weakestRank === undefined ? undefined : verificationLevels[weakestRank]
 
   return {
     siteId: site.id,

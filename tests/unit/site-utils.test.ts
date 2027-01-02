@@ -105,6 +105,49 @@ describe('site-utils multi-account & validation helpers', () => {
     expect(isSiteAutoCompletedToday(multiAccountSite, ledger)).toBe(false)
   })
 
+  it('reports the weakest verification level across all completed accounts', () => {
+    const base = {
+      siteId: 'site-multi',
+      date: '2026-12-08',
+      message: '签到成功',
+      updatedAt: '2026-12-08T09:00:10.000Z'
+    }
+    const mixed: Record<string, SiteDailyStatus> = {
+      'site-multi::a1': {
+        ...base,
+        accountId: 'a1',
+        accountLabel: '账号一',
+        status: 'success',
+        verification: 'action_verified',
+        updatedAt: '2026-12-08T09:00:01.000Z'
+      },
+      'site-multi::a2': {
+        ...base,
+        accountId: 'a2',
+        accountLabel: '账号二',
+        status: 'success',
+        verification: 'passive_unverified'
+      }
+    }
+    const mixedAgg = aggregateSiteDailyStatus(multiAccountSite, mixed)
+    expect(mixedAgg?.status).toBe('success')
+    expect(mixedAgg?.verification).toBe('passive_unverified')
+
+    const verified: Record<string, SiteDailyStatus> = {
+      'site-multi::a1': {
+        ...mixed['site-multi::a1'],
+        verification: 'balance_verified'
+      },
+      'site-multi::a2': {
+        ...mixed['site-multi::a2'],
+        verification: 'action_verified'
+      }
+    }
+    expect(aggregateSiteDailyStatus(multiAccountSite, verified)?.verification).toBe(
+      'action_verified'
+    )
+  })
+
   it('marks multi-account site completed only when all enabled accounts succeed and sums balance delta', () => {
     const ledger: Record<string, SiteDailyStatus> = {
       'site-multi::a1': {
