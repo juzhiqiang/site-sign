@@ -65,6 +65,11 @@ function validateStepsArray(
     for (const key of ['selector', 'text', 'value', 'body', 'saveAs', 'regex']) text(step[key], key)
     if (step.type === 'goto' || step.type === 'fetch') reference(step.url, '步骤地址')
     if (step.type === 'goto' || step.type === 'fetch') text(step.url, '步骤地址', true)
+    if (
+      step.type === 'run_workflow' &&
+      !['login', 'checkin', 'balance'].includes(String(step.flow))
+    )
+      throw new Error('步骤调用的流程无效')
     if (step.type === 'fetch') {
       enumField(step, 'method', ['GET', 'POST'])
       headers(step.headers)
@@ -245,7 +250,18 @@ export function validateSiteInput(value: unknown): asserts value is SiteUpsertIn
   }
   validateStepsArray(
     value.steps,
-    ['goto', 'wait', 'click', 'fill', 'fetch', 'logout', 'login', 'assert_text', 'extract_text'],
+    [
+      'goto',
+      'wait',
+      'click',
+      'fill',
+      'fetch',
+      'logout',
+      'login',
+      'run_workflow',
+      'assert_text',
+      'extract_text'
+    ],
     500,
     '动作链'
   )

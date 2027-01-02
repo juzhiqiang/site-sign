@@ -82,6 +82,31 @@ describe('deep runtime site validation', () => {
     for (const patch of [{ submitted: 'false' }, { nextRetryAt: 'invalid' }, { retryCount: -1 }])
       expect(isDailyStore({ byDate: { date: { s: { ...record, ...patch } } } })).toBe(false)
   })
+  it('accepts valid recipe steps that call an account workflow and rejects an unknown flow', () => {
+    expect(() =>
+      validateSiteInput({
+        ...site,
+        steps: [
+          { type: 'run_workflow', flow: 'checkin' },
+          { type: 'assert_text', keywords: ['今日已签'] }
+        ]
+      })
+    ).not.toThrow()
+    for (const step of [
+      { type: 'run_workflow' },
+      { type: 'run_workflow', flow: 'unknown' },
+      { type: 'run_workflow', flow: 1 }
+    ]) {
+      expect(() => validateSiteInput({ ...site, steps: [step] })).toThrow()
+    }
+    expect(() =>
+      validateSiteInput({
+        ...site,
+        loginRule: { preLoginSteps: [{ type: 'run_workflow', flow: 'login' }] }
+      })
+    ).toThrow()
+  })
+
   it('accepts valid loginRule.preLoginSteps', () => {
     expect(() =>
       validateSiteInput({
