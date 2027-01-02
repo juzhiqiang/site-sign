@@ -8,6 +8,8 @@ import {
   type SiteRunnerPort
 } from '../../src/main/engine/checkin-orchestrator'
 import { AppRepository } from '../../src/main/storage/repository'
+import { formatLocalDate } from '../../src/shared/date'
+import { formatLedgerKey } from '../../src/shared/site-utils'
 import type { SecretCipher } from '../../src/main/storage/secrets'
 import type { IdentityProvider, IdentityState, SiteRunResult } from '../../src/shared/types'
 import type { SiteExecutionContext } from '../../src/main/engine/site-executor'
@@ -653,6 +655,126 @@ describe('CheckinOrchestrator pre-flight auth gating', () => {
       github: { provider: 'github', status: 'unauthenticated' }
     })
     expect(orchestrator.getActiveRun().readyToResumeProviders).toEqual([])
+  })
+
+  it('isolates an unexpected task exception as a failed result without aborting the batch', async () => {
+    const repo = makeRepo()
+    const okSite = repo.upsertSite({
+      name: '正常站',
+      siteUrl: 'https://ok.example.com',
+      authType: 'password',
+      enabled: true,
+      loginRule: {},
+      checkinRule: { mode: 'click', successKeywords: [], alreadySignedKeywords: [] }
+    })
+    const crashSite = repo.upsertSite({
+      name: '异常站',
+      siteUrl: 'https://crash.example.com',
+      authType: 'password',
+      enabled: true,
+      loginRule: {},
+      checkinRule: { mode: 'click', successKeywords: [], alreadySignedKeywords: [] }
+    })
+    const orchestrator = new CheckinOrchestrator({
+      repo,
+      identity: {} as IdentityCheckerPort,
+      emit: () => {},
+      runner: {
+        executeAutoSite: async (ctx) => {
+          if (ctx.site.id === crashSite.id) throw new Error('写入任务日志失败')
+          const now = new Date().toISOString()
+          return {
+            siteId: ctx.site.id,
+            siteName: ctx.site.name,
+            authType: ctx.site.authType,
+            status: 'success',
+            message: '签到成功',
+            startedAt: now,
+            finishedAt: now,
+            durationMs: 5,
+            logs: []
+          }
+        }
+      }
+    })
+
+    const run = await orchestrator.runAll('manual_all')
+    expect(run).not.toBeNull()
+    expect(run?.results).toHaveLength(2)
+    const crashed = run?.results.find((result) => result.siteId === crashSite.id)
+    expect(crashed?.status).toBe('failed')
+    expect(crashed?.message).toContain('写入任务日志失败')
+    expect(run?.results.find((result) => result.siteId === okSite.id)?.status).toBe('success')
+    expect(repo.getRuns()[0]?.id).toBe(run?.id)
+    expect(repo.getRecoveryState()?.targets).toEqual([])
+    expect(orchestrator.isRunning()).toBe(false)
+  })
+
+  it('keeps a site skipped for auto-resume when another account succeeds but a sibling is still auth_required', async () => {
+    const repo = makeRepo()
+    const site = repo.upsertSite({
+      name: '双账号 Linux.do 站',
+      siteUrl: 'https://dual-ld.example.com',
+      authType: 'linuxdo',
+      enabled: true,
+      loginRule: {},
+      checkinRule: { mode: 'visit', successKeywords: [], alreadySignedKeywords: [] },
+      accounts: [
+        { id: 'a', label: '账号A', authType: 'linuxdo', enabled: true },
+        { id: 'b', label: '账号B', authType: 'linuxdo', enabled: true }
+      ]
+    })
+    let authed = false
+    const executed: string[] = []
+    const identity: IdentityCheckerPort = {
+      checkProvider: async (provider) => ({
+        provider,
+        status: provider === 'linuxdo' && authed ? 'authenticated' : 'unauthenticated'
+      }),
+      getStates: () => ({
+        linuxdo: { provider: 'linuxdo', status: authed ? 'authenticated' : 'unauthenticated' },
+        github: { provider: 'github', status: 'unauthenticated' }
+      }),
+      markUnauthenticated: () => ({ provider: 'linuxdo', status: 'unauthenticated' })
+    }
+    const runner: SiteRunnerPort = {
+      executeAutoSite: async (ctx) => {
+        executed.push(ctx.account?.id ?? 'site')
+        const now = new Date().toISOString()
+        return {
+          siteId: ctx.site.id,
+          siteName: ctx.site.name,
+          accountId: ctx.account?.id,
+          accountLabel: ctx.account?.label,
+          authType: ctx.account?.authType ?? ctx.site.authType,
+          status: 'success',
+          message: '签到成功',
+          startedAt: now,
+          finishedAt: now,
+          durationMs: 1,
+          logs: []
+        }
+      }
+    }
+    const orchestrator = new CheckinOrchestrator({ repo, identity, runner, emit: () => {} })
+    const b = site.accounts!.find((account) => account.id === 'b')!
+
+    await orchestrator.runAccount(site.id, b.id)
+    expect(executed).toEqual([])
+    expect(orchestrator.getActiveRun().skippedByProvider.linuxdo).toContain(site.id)
+    expect(repo.getDailyStatus(formatLocalDate())[formatLedgerKey(site.id, b.id)]?.status).toBe(
+      'auth_required'
+    )
+
+    authed = true
+    await orchestrator.runAccount(site.id, 'a')
+    expect(executed).toEqual(['a'])
+    expect(orchestrator.getActiveRun().skippedByProvider.linuxdo).toContain(site.id)
+
+    const resumed = await orchestrator.resumeSkipped('linuxdo')
+    expect(resumed?.results.map((result) => result.accountId)).toEqual(['b'])
+    expect(resumed?.results[0].status).toBe('success')
+    expect(orchestrator.getActiveRun().skippedByProvider.linuxdo).toEqual([])
   })
 })
 

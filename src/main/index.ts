@@ -205,7 +205,11 @@ if (!gotSingleInstanceLock) {
     trayManager = new TrayManager({
       onShowMainWindow: () => showMainWindow(),
       onRunAll: () => {
-        void orchestrator.runAll('manual_all')
+        void orchestrator
+          .runAll('manual_all')
+          .catch((error) =>
+            console.error('托盘一键签到失败', error instanceof Error ? error.message : '未知错误')
+          )
       },
       onOpenIdentityLogin: (provider) => {
         void identity.openLoginWindow(provider)

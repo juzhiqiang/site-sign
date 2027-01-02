@@ -675,6 +675,23 @@ export class CheckinOrchestrator {
     return { providerValidity, providerPromises }
   }
 
+  private hasAuthRequiredSibling(
+    site: SiteConfig,
+    provider: IdentityProvider,
+    currentAccountId: string | undefined,
+    today: string
+  ): boolean {
+    if (!site.accounts?.length) return false
+    const ledger = this.repo.getDailyStatus(today)
+    return site.accounts.some(
+      (account) =>
+        account.enabled &&
+        account.authType === provider &&
+        account.id !== currentAccountId &&
+        ledger[formatLedgerKey(site.id, account.id)]?.status === 'auth_required'
+    )
+  }
+
   private isTaskHttpFastPathEligible(task: ExecutionTask): boolean {
     const { site, ledgerKey } = task
     if ((task.account ?? site).workflows?.mode === 'custom') return false
@@ -959,6 +976,8 @@ export class CheckinOrchestrator {
         signal,
         worker: async (task): Promise<SiteRunResult | undefined> => {
           const { site, account, effectiveAuthType, ledgerKey, displayName } = task
+          const taskStartedAt = new Date().toISOString()
+          const taskStartedMs = Date.now()
 
           // Lazy provider gate: only tasks depending on linuxdo/github wait for their provider pre-flight
           if (effectiveAuthType === 'linuxdo' || effectiveAuthType === 'github') {
@@ -1039,13 +1058,15 @@ export class CheckinOrchestrator {
               dailyStatusPatch,
               activeRun: this.getActiveRun()
             })
-            await this.repo.recordTaskCompletedAsync(
-              runId,
-              ledgerKey,
-              today,
-              dailyStatusPatch,
-              this.activeRun.manualQueue
-            )
+            await this.repo
+              .recordTaskCompletedAsync(
+                runId,
+                ledgerKey,
+                today,
+                dailyStatusPatch,
+                this.activeRun.manualQueue
+              )
+              .catch(() => {})
             return skippedRes
           }
 
@@ -1075,7 +1096,8 @@ export class CheckinOrchestrator {
             (trigger !== 'recovery' && requiresReconciliation(todayLedger[ledgerKey]))
           let trial = false
           try {
-            await this.repo.recordTaskPhaseStartedAsync(runId, ledgerKey)
+            // WAL progress is a crash-recovery aid; a write failure must not fail the task.
+            await this.repo.recordTaskPhaseStartedAsync(runId, ledgerKey).catch(() => {})
             let executionSite = site
             if (
               !shouldReconcile &&
@@ -1183,6 +1205,38 @@ export class CheckinOrchestrator {
                 }
               }
             })
+          } catch (error) {
+            // Isolate an unexpected task failure so the rest of the batch still finishes and records.
+            const aborted = signal.aborted
+            const finishedAt = new Date().toISOString()
+            const detail = error instanceof Error ? error.message : String(error)
+            const message = aborted
+              ? '已取消本次签到'
+              : detail === 'CANCELLED'
+                ? '任务在执行中被中断，请确认站点状态'
+                : `任务执行异常：${detail}`
+            result = {
+              siteId: site.id,
+              siteName: site.name,
+              accountId: account?.id,
+              accountLabel: account?.label,
+              authType: effectiveAuthType,
+              status: aborted ? 'cancelled' : 'failed',
+              message,
+              startedAt: taskStartedAt,
+              finishedAt,
+              durationMs: Date.now() - taskStartedMs,
+              submitted: trial || shouldReconcile,
+              businessRejected: trial,
+              logs: [
+                {
+                  timestamp: finishedAt,
+                  level: 'error',
+                  phase: aborted ? 'cancelled' : 'failed',
+                  message
+                }
+              ]
+            }
           } finally {
             activeTasks.delete(ledgerKey)
             if (this.activeRun.cfManualSiteId === site.id) {
@@ -1194,10 +1248,17 @@ export class CheckinOrchestrator {
           }
 
           if (
+            (effectiveAuthType === 'linuxdo' || effectiveAuthType === 'github') &&
+            result.status === 'auth_required'
+          ) {
+            authBlockedSiteProviders.add(`${site.id}::${effectiveAuthType}`)
+          }
+          if (
             result.status !== 'auth_required' &&
             result.status !== 'cancelled' &&
             (effectiveAuthType === 'linuxdo' || effectiveAuthType === 'github') &&
-            !authBlockedSiteProviders.has(`${site.id}::${effectiveAuthType}`)
+            !authBlockedSiteProviders.has(`${site.id}::${effectiveAuthType}`) &&
+            !this.hasAuthRequiredSibling(site, effectiveAuthType, account?.id, today)
           ) {
             this.activeRun.skippedByProvider[effectiveAuthType] = this.activeRun.skippedByProvider[
               effectiveAuthType
@@ -1287,13 +1348,15 @@ export class CheckinOrchestrator {
           })
 
           // Persist durable progress in a single ~200B WAL append; full JSON compaction runs once at batch end.
-          await this.repo.recordTaskCompletedAsync(
-            runId,
-            ledgerKey,
-            today,
-            dailyStatusPatch,
-            this.activeRun.manualQueue
-          )
+          await this.repo
+            .recordTaskCompletedAsync(
+              runId,
+              ledgerKey,
+              today,
+              dailyStatusPatch,
+              this.activeRun.manualQueue
+            )
+            .catch(() => {})
           return result
         }
       })
