@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react'
+import { useState } from 'react'
+import { parseSettingNumberDraft } from './setting-number'
 
 interface SettingsSectionCardProps {
   title: string
@@ -82,7 +84,8 @@ interface SettingNumberRowProps {
   max: number
   unit?: string
   testId?: string
-  onChange: (value: number) => void
+  /** Return false to reject the value and restore the previous draft. */
+  onChange: (value: number) => boolean | void
 }
 
 export function SettingNumberRow({
@@ -95,6 +98,31 @@ export function SettingNumberRow({
   testId,
   onChange
 }: SettingNumberRowProps) {
+  const [draft, setDraft] = useState<{ base: number; text: string }>({
+    base: value,
+    text: String(value)
+  })
+  // An external value change (import, restore, another window) replaces the local draft.
+  const text = draft.base === value ? draft.text : String(value)
+  const reset = (): void => setDraft({ base: value, text: String(value) })
+
+  const commit = (): void => {
+    const parsed = parseSettingNumberDraft(text, min, max)
+    if (parsed === undefined) {
+      reset()
+      return
+    }
+    if (parsed === value) {
+      setDraft({ base: value, text: String(parsed) })
+      return
+    }
+    if (onChange(parsed) === false) {
+      reset()
+      return
+    }
+    setDraft({ base: value, text: String(parsed) })
+  }
+
   return (
     <div className="setting-row">
       <div className="setting-copy">
@@ -108,10 +136,16 @@ export function SettingNumberRow({
           max={max}
           aria-label={title}
           className="number-input tabular"
-          value={value}
-          onChange={(e) => {
-            const v = Number(e.target.value)
-            if (v >= min && v <= max) onChange(v)
+          value={text}
+          onChange={(e) => setDraft({ base: value, text: e.target.value })}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              e.currentTarget.blur()
+            } else if (e.key === 'Escape') {
+              reset()
+            }
           }}
           data-testid={testId}
         />

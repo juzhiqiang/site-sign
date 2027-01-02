@@ -306,7 +306,15 @@ export function DataMaintenanceSection({
             max={365}
             unit="天"
             testId="input-log-retention-days"
-            onChange={(v) => void onUpdateSettings({ logRetentionDays: v })}
+            onChange={(v) => {
+              if (v < settings.logRetentionDays) {
+                const confirmed = window.confirm(
+                  `将保留天数从 ${settings.logRetentionDays} 天降低到 ${v} 天，会立即永久清理更早的历史执行记录、每日状态账本与失败截图，是否继续？`
+                )
+                if (!confirmed) return false
+              }
+              void onUpdateSettings({ logRetentionDays: v })
+            }}
           />
         </SettingsSectionCard>
       )}
