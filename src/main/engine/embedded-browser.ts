@@ -612,7 +612,8 @@ export class EmbeddedBrowserManager {
       wc,
       getMainWindow: this.getMainWindow,
       isPickerActive: () => this.inspector.isPickerActive(),
-      onTogglePicker: (enabled) => void this.setPickerActive(enabled)
+      // The context menu cannot display an error; picking off-site is rejected by the inspector.
+      onTogglePicker: (enabled) => void this.setPickerActive(enabled).catch(() => {})
     })
 
     attachEmbeddedKeyboardShortcuts({
