@@ -69,6 +69,8 @@ export function applyPickedElementToSite(
   const basePayload = buildSiteUpsertPayload(site)
   const shortText = picked.text.trim().length <= 24 ? picked.text.trim() : ''
   if (target === 'checkin_button') {
+    // The picked button is only read by click mode; switch the mode so the action takes effect.
+    basePayload.checkinRule.mode = 'click'
     basePayload.checkinRule.buttonSelector = picked.selector
     if (shortText) {
       basePayload.checkinRule.buttonText = shortText
