@@ -145,6 +145,64 @@ describe('AppRepository', () => {
     expect(repo.exportSitesJson()).not.toContain('workflows')
   })
 
+  it('preserves workflows and resources when the site URL only differs by a trailing slash or letter case', () => {
+    const dir = makeTempDir()
+    const repo = new AppRepository(dir, mockCipher)
+    const singleInput = {
+      name: '单账号归一化站',
+      siteUrl: 'https://single.test',
+      authType: 'manual' as const,
+      enabled: true,
+      loginRule: {},
+      checkinRule: { mode: 'manual' as const, successKeywords: [], alreadySignedKeywords: [] }
+    }
+    const single = repo.upsertSite(singleInput)
+    repo.saveWorkflows(single.id, undefined, {
+      mode: 'custom',
+      login: [],
+      balance: [],
+      checkin: [{ id: 'ok', action: 'success', selector: '#ok', name: '确认结果', text: '成功' }]
+    })
+    repo.editResource(single.id, undefined, { amount: 7 })
+    const singleUpdated = repo.upsertSite({
+      ...singleInput,
+      id: single.id,
+      siteUrl: 'https://SINGLE.test/'
+    })
+    expect(singleUpdated.workflows?.checkin[0].name).toBe('确认结果')
+    expect(singleUpdated.resource?.observation?.value).toBe(7)
+
+    const accountInput = {
+      name: '多账号归一化站',
+      siteUrl: 'https://demo.test',
+      authType: 'manual' as const,
+      enabled: true,
+      loginRule: {},
+      checkinRule: { mode: 'manual' as const, successKeywords: [], alreadySignedKeywords: [] },
+      accounts: [{ id: 'a', label: 'a', authType: 'manual' as const, enabled: true }]
+    }
+    const accountSite = repo.upsertSite(accountInput)
+    repo.saveWorkflows(accountSite.id, 'a', {
+      mode: 'custom',
+      login: [],
+      balance: [],
+      checkin: [{ id: 'ok', action: 'success', selector: '#ok', name: '账号流程', text: '成功' }]
+    })
+    repo.editResource(accountSite.id, 'a', { amount: 12 })
+    const accountUpdated = repo.upsertSite({
+      ...accountInput,
+      id: accountSite.id,
+      siteUrl: 'https://DEMO.test/'
+    })
+    expect(accountUpdated.accounts?.[0].workflows?.checkin[0].name).toBe('账号流程')
+    expect(accountUpdated.accounts?.[0].resource?.observation?.value).toBe(12)
+
+    const reloaded = new AppRepository(dir, mockCipher).getSitesForRenderer()
+    const reloadedAccount = reloaded.find((s) => s.id === accountSite.id)?.accounts?.[0]
+    expect(reloadedAccount?.workflows?.checkin[0].name).toBe('账号流程')
+    expect(reloadedAccount?.resource?.observation?.value).toBe(12)
+  })
+
   it('encrypts password on disk, strips ciphertext for renderer, and preserves password when omitted on update', async () => {
     const dir = makeTempDir()
     const repo = new AppRepository(dir, mockCipher)

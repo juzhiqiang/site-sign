@@ -285,6 +285,12 @@ export class AppRepository {
         ? 'shared'
         : (input.sessionScope ?? 'shared')
 
+    // Match the same URL identity used for import dedup so trailing slashes or
+    // letter case differences never silently discard local workflows or resources.
+    const sameSiteAddress =
+      Boolean(existing) &&
+      normalizeUrlForDedup(existing!.siteUrl) === normalizeUrlForDedup(trimmedSiteUrl)
+
     const existingAccounts = existing?.accounts ?? []
     const normalizedAccounts = input.accounts
       ? input.accounts
@@ -300,10 +306,9 @@ export class AppRepository {
             }
             return {
               id: acctId,
-              workflows: existing?.siteUrl === trimmedSiteUrl ? prev?.workflows : undefined,
+              workflows: sameSiteAddress ? prev?.workflows : undefined,
               resource:
-                existing?.siteUrl === trimmedSiteUrl &&
-                prev?.username === (a.username?.trim() || undefined)
+                sameSiteAddress && prev?.username === (a.username?.trim() || undefined)
                   ? prev?.resource
                   : undefined,
               label: a.label.trim(),
@@ -320,15 +325,12 @@ export class AppRepository {
 
     return {
       id: existing?.id ?? crypto.randomUUID(),
-      workflows:
-        existing?.siteUrl === trimmedSiteUrl && !input.accounts?.length
-          ? existing.workflows
-          : undefined,
+      workflows: sameSiteAddress && !input.accounts?.length ? existing?.workflows : undefined,
       resource:
-        existing?.siteUrl === trimmedSiteUrl &&
-        existing.loginRule.username === restLoginRule.username &&
+        sameSiteAddress &&
+        existing?.loginRule.username === restLoginRule.username &&
         !input.accounts?.length
-          ? existing.resource
+          ? existing?.resource
           : undefined,
       name: input.name.trim(),
       siteUrl: trimmedSiteUrl,
